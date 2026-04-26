@@ -1,10 +1,17 @@
-{"question": "What is the main topic or purpose of the documents in this collection?", "expected_answer": ""}
-{"question": "What are the key findings, conclusions, or recommendations?", "expected_answer": ""}
-{"question": "What time period, date range, or fiscal year does the data cover?", "expected_answer": ""}
-{"question": "Are there any numerical results, statistics, or financial figures mentioned?", "expected_answer": ""}
-{"question": "What methodology, data sources, or tools are described?", "expected_answer": ""}
-{"question": "Who are the authors, organisations, or stakeholders referenced?", "expected_answer": ""}
-{"question": "What risks, limitations, or caveats are identified?", "expected_answer": ""}
-{"question": "What action items, next steps, or future work are outlined?", "expected_answer": ""}
-{"question": "Are there any tables, charts, or figures summarised in the text?", "expected_answer": ""}
-{"question": "What terminology or domain-specific concepts are defined or used?", "expected_answer": ""}
+{"tier": "T1", "question": "What is the installed capacity of project PRJ-0000?", "expected_answer": "112.4 MW"}
+{"tier": "T1", "question": "Which company manages the Offshore Turbine project in Northern Region?", "expected_answer": "Kestrel Power Group"}
+{"tier": "T1", "question": "What is the project date for PRJ-0002?", "expected_answer": "2022-06-13"}
+{"tier": "T1", "question": "What is the installed capacity of the Battery Storage project in Southern Region (PRJ-0008)?", "expected_answer": "95.9 MW"}
+{"tier": "T1", "question": "What company manages project PRJ-0016 and what type of project is it?", "expected_answer": "Solent Grid Services, Hydroelectric Plant"}
+{"tier": "T1", "question": "What is the installed capacity of PRJ-0018?", "expected_answer": "306.0 MW"}
+{"tier": "T2", "question": "What installed capacity is reported for PRJ-0100 in both the PDF summary and the KPI spreadsheet?", "expected_answer": "160.5 MW"}
+{"tier": "T2", "question": "What company manages PRJ-0101 and what is the installed capacity reported in the documents?", "expected_answer": "Meridian Infrastructure Ltd, 267.5 MW"}
+{"tier": "T2", "question": "Do the PDF summary and Excel KPI for PRJ-0102 agree on the installed capacity, and what is it?", "expected_answer": "Yes, 303.3 MW"}
+{"tier": "T2", "question": "What is the installed capacity of the Battery Storage project in Midlands Region for PRJ-0104?", "expected_answer": "346.2 MW"}
+{"tier": "T2", "question": "According to the project documents, is the commissioning of PRJ-0102 on schedule?", "expected_answer": "Yes, on schedule"}
+{"tier": "T2", "question": "What is the KPI for the Hydroelectric Plant in Yorkshire Region (PRJ-0108)?", "expected_answer": "94.6 MW"}
+{"tier": "T3", "question": "For PRJ-0200, what is the installed capacity and how many time-series rows does the timeseries file contain?", "expected_answer": "235.0 MW, 24 rows"}
+{"tier": "T3", "question": "Which company manages the Pumped Storage project in Midlands Region (PRJ-0204) and what is its capacity?", "expected_answer": "Severn Power Holdings, 344.6 MW"}
+{"tier": "T3", "question": "What is the total installed capacity of all T3 projects located in Midlands Region?", "expected_answer": "1158.6 MW (PRJ-0203: 223.7 + PRJ-0204: 344.6 + PRJ-0208: 457.5 + PRJ-0219: 132.8)"}
+{"tier": "T3", "question": "Which T3 project in Eastern Region has the highest installed capacity?", "expected_answer": "PRJ-0211, Wind Farm, 491.8 MW"}
+{"tier": "T3", "question": "Which company appears most frequently across all T3 projects in the corpus?", "expected_answer": "Kestrel Power Group (5 projects: PRJ-0203, PRJ-0210, PRJ-0213, PRJ-0218, PRJ-0219)"}
