@@ -232,6 +232,8 @@ th { font-weight: 600; color: var(--muted); font-size: 12px; text-transform: upp
 .summary + .next, .next + .grid-2, .summary + .grid-2 { margin-top: 20px; }
 #gform input, #draft-form textarea { flex: 1; min-width: 200px; }
 #gform { margin-bottom: 14px; flex-wrap: nowrap; }
+#gform input { min-width: 0; }
+@media (max-width: 480px) { #gform { flex-wrap: wrap; } #gform input { flex-basis: 100%; } }
 .thread { min-height: calc(100vh - 260px); }
 fieldset { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 12px 14px; margin: 0; }
 legend { padding: 0 6px; }
