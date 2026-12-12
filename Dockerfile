@@ -32,12 +32,25 @@ RUN for dir in servers/document servers/prompt-engineering servers/guardrail ser
     cd /app/$dir/mcp_project && uv sync --no-dev 2>&1 && cd /app; \
     done
 
+# M2Lab Studio agent runtime (inbox agent, policy gateway, knowledge graph)
+COPY studio/ studio/
+RUN pip install --no-cache-dir -e "./studio[demo,preview]"
+
 # Copy the rest of the project (code changes land here — no reinstall needed)
 COPY . .
 
 # Entrypoint
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
+
+# Inside the container the app listens on all interfaces; docker-compose publishes
+# the port on 127.0.0.1 only, so it is still reachable from this computer alone.
+ENV HOST=0.0.0.0 \
+    M2LAB_INBOX=/data/inbox \
+    M2LAB_OUTBOX=/data/outbox \
+    M2LAB_GRAPH_DB=/app/client/kb_data/graph.db \
+    M2LAB_POLICY=/data/outbox/m2lab-policy.yaml \
+    M2LAB_INBOX_LABEL="the inbox folder next to docker-compose.yml"
 
 EXPOSE 5001
 

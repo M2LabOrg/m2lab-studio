@@ -26,6 +26,7 @@ steps the user can read and tweak. The default "Smart inbox" recipe is:
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import time
 import traceback
@@ -42,6 +43,8 @@ from .extract import extract_file
 from .graph_store import GraphStore
 from .ledger import Ledger
 from .settings import REPO_ROOT, Settings
+
+log = logging.getLogger("m2lab.pipeline")
 
 
 class JobState(TypedDict, total=False):
@@ -219,6 +222,9 @@ class Pipeline:
             self.ledger.event(job_id, "mode", "Offline mode: rules only. Connect a model in Settings for the full agent.", {})
             return {"mode": "offline", "mode_label": "Offline (rules only)"}
         decision = pol.decide(policy, self.s.provider, self.s.model, state.get("rel_root"))
+        if decision.allowed and self._params(state, "agent").get("local_only") and self.s.provider in pol.CLOUD_PROVIDERS:
+            decision = pol.Decision(allowed=False, reason="This recipe keeps files on this computer, and the model is a cloud model",
+                                    rule="recipe:local_only")
         if not decision.allowed and self.model is None:
             self.ledger.event(job_id, "gateway", f"Policy gateway: {decision.reason}", {"rule": decision.rule})
             pol.audit({"job": job_id, "provider": self.s.provider, "model": self.s.model, "blocked": True,
@@ -276,12 +282,25 @@ class Pipeline:
         payload = {
             "job_id": state["job_id"],
             "reasons": reasons,
-            "files": [{"file_id": f["file_id"], "name": f["name"], "doc_type": f.get("doc_type"),
+            "files": [{"file_id": f["file_id"], "name": f["name"], "rel_path": f.get("rel_path"), "kind": f.get("kind"),
+                       "doc_type": f.get("doc_type"),
                        "confidence": f.get("doc_type_confidence"),
                        "title_block": {k: v["value"] for k, v in f["title_block"].items()}} for f in state["files"]],
             "critical": [x["title"] for x in state["findings"] if x["severity"] == "critical"],
+            # what was found so far, so the reviewer sees it before anything is published
+            "findings": [{k: x.get(k) for k in ("id", "severity", "category", "title", "detail", "evidence",
+                                                "recommendation", "origin")} for x in state["findings"][:100]],
         }
         self.ledger.update(state["job_id"], review=payload)
+        # Keep what was read so far, so the reviewer can see each file next to the fields
+        try:
+            job_dir = Path(state["job_dir"])
+            job_dir.mkdir(parents=True, exist_ok=True)
+            (job_dir / "pending.json").write_text(json.dumps({
+                "files": [{k: v for k, v in f.items() if k != "previews_abs"} for f in state["files"]],
+                "findings": payload["findings"]}, default=str))
+        except OSError as exc:  # the review still works without the viewer
+            log.warning("Could not save review data: %s", exc)
         self.ledger.set_status(state["job_id"], "needs_review", "; ".join(reasons))
         decision = interrupt(payload)  # ← pauses here until a human answers
         decision = decision if isinstance(decision, dict) else {"action": str(decision)}

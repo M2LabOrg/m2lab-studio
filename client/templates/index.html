@@ -1006,6 +1006,9 @@
         </button>
       </div>
     </div>
+    <a class="status-pill" href="/studio" title="Open M2Lab Studio: inbox agent, review, knowledge graph" style="text-decoration:none;color:inherit">
+      <span>✦ Studio</span>
+    </a>
     <div class="status-pill" id="llmStatus" onclick="openConfigBar(event, 'llm')" title="Configure LLM">
       <span class="dot"></span>
       <span style="font-weight:500;opacity:.5;margin-right:2px">LLM</span>
@@ -3372,8 +3375,11 @@
         const isOllama = p.id === 'ollama';
         const isAzure  = p.id === 'azure_foundry';
         const isCopilot = p.id === 'github_copilot';
-        const label = isOllama ? 'Ollama (Local)' : (isAzure ? 'Azure Foundry' : 'GitHub Copilot');
-        const desc  = isOllama
+        const isOpenRouter = p.id === 'openrouter';
+        const label = isOpenRouter ? 'OpenRouter' : (isOllama ? 'Ollama (Local)' : (isAzure ? 'Azure Foundry' : 'GitHub Copilot'));
+        const desc  = isOpenRouter
+          ? 'Hundreds of models with your own key. Key and privacy policy are set in M2Lab Studio.'
+          : isOllama
           ? 'Run models privately on your machine — no API key required.'
           : (isAzure
             ? 'Connect to any model deployed on Azure Foundry (OpenAI-compatible).'
@@ -3388,7 +3394,12 @@
           + '</div>'
           + '<div style="font-size:.72rem;color:var(--ink-muted);margin-top:.2rem;">' + desc + '</div>'
           + '</div>';
-        if (isOllama) {
+        if (isOpenRouter) {
+          inner += p.available
+            ? '<button onclick="selectLLMProvider(config.llm_providers.find(x=>x.id===\'openrouter\'));document.getElementById(\'settingsModal\').remove();" '
+              + 'style="padding:.35rem .8rem;border-radius:8px;border:1px solid var(--glass-border);background:transparent;cursor:pointer;font-size:.75rem;color:var(--ink);">Select</button>'
+            : '<a href="/studio#/settings" style="padding:.35rem .8rem;border-radius:8px;border:1px solid var(--glass-border);font-size:.75rem;color:var(--ink);text-decoration:none;white-space:nowrap;">Set up in Studio</a>';
+        } else if (isOllama) {
           const modelVal = isSel ? (config.selected_model || '') : '';
           inner += '<div style="display:flex;gap:.4rem;align-items:center;">'
             + (isSel

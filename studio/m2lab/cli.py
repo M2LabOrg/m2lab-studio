@@ -1,5 +1,6 @@
 """``m2lab``: command line for M2Lab Studio's inbox agent.
 
+    m2lab studio               open the web Studio (inbox agent runs inside it)
     m2lab demo                 copy sample files into the inbox and start watching
     m2lab watch                watch the inbox folder and process what lands in it
     m2lab run PATH [PATH ...]  process files or folders once and print a summary
@@ -59,9 +60,39 @@ def cmd_demo(args) -> int:
     from .samples import generate
 
     s = load_settings(inbox=args.inbox, outbox=args.outbox)
-    made = generate(s.inbox / "samples")
-    print(f"Copied {len(made)} sample files into {s.inbox / 'samples'}")
+    made = generate(s.inbox)
+    print(f"Copied {len(made)} sample files into {s.inbox}")
     return cmd_watch(args)
+
+
+def cmd_studio(args) -> int:
+    """Run the web app (classic chat at /, Studio at /studio) with the inbox worker."""
+    import os
+    import runpy
+    import webbrowser
+
+    from .settings import REPO_ROOT
+
+    app_py = REPO_ROOT / "client" / "app.py"
+    if not app_py.exists():
+        print("The web app lives in the repository's client/ folder. Run this from a clone of the repository.")
+        return 1
+    if args.inbox:
+        os.environ["M2LAB_INBOX"] = str(Path(args.inbox).expanduser().resolve())
+    if args.outbox:
+        os.environ["M2LAB_OUTBOX"] = str(Path(args.outbox).expanduser().resolve())
+    os.environ.setdefault("HOST", "127.0.0.1")
+    os.environ["PORT"] = str(args.port)
+    url = f"http://localhost:{args.port}/studio"
+    print(f"{PRODUCT_NAME}: {url}")
+    if not args.no_browser:
+        threading_timer = __import__("threading").Timer(1.5, lambda: webbrowser.open(url))
+        threading_timer.daemon = True
+        threading_timer.start()
+    sys.path.insert(0, str(app_py.parent))
+    os.chdir(app_py.parent.parent)
+    runpy.run_path(str(app_py), run_name="__main__")
+    return 0
 
 
 def cmd_samples(args) -> int:
@@ -177,6 +208,11 @@ def main(argv: list[str] | None = None) -> int:
     common(w)
     w.add_argument("--reprocess", action="store_true", help="Process files again even if already seen")
     w.set_defaults(fn=cmd_watch)
+    st = sub.add_parser("studio", help="Open the web Studio")
+    common(st)
+    st.add_argument("--port", type=int, default=5001)
+    st.add_argument("--no-browser", action="store_true")
+    st.set_defaults(fn=cmd_studio)
     d = sub.add_parser("demo", help="Copy sample files into the inbox and watch")
     common(d)
     d.add_argument("--reprocess", action="store_true")

@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f7f6f2" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#151514" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'">
+  <title>{{ product }}</title>
+  <link rel="manifest" href="/studio/manifest.webmanifest">
+  <link rel="icon" href="/static/studio/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/studio/icon.svg">
+  <link rel="stylesheet" href="/static/studio/studio.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <div class="app">
+    <nav class="rail" aria-label="Main">
+      <a class="brand" href="#/inbox" aria-label="{{ product }} home">
+        <img src="/static/studio/icon.svg" alt="" width="28" height="28">
+        <span class="brand-name">{{ product }}</span>
+      </a>
+      <a class="nav" href="#/inbox" data-route="inbox"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 13l2-8h12l2 8M4 13v6h16v-6M4 13h5l1 2h4l1-2h5"/></svg><span>Inbox</span><b class="badge" id="badge-review" hidden></b></a>
+      <a class="nav" href="#/ask" data-route="ask"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5h14v10H9l-4 4z"/></svg><span>Ask</span></a>
+      <a class="nav" href="#/graph" data-route="graph"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="6" cy="7" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="17" r="2.5"/><path d="M8 8l3 7M16 8l-3 7M8.5 7h7"/></svg><span>Graph</span></a>
+      <a class="nav" href="#/recipes" data-route="recipes"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 5h12M6 12h12M6 19h8"/><circle cx="3" cy="5" r=".8"/><circle cx="3" cy="12" r=".8"/><circle cx="3" cy="19" r=".8"/></svg><span>Recipes</span></a>
+      <a class="nav" href="#/settings" data-route="settings"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg><span>Settings</span></a>
+      <div class="rail-foot">
+        <span class="model-pill" id="model-pill" title="Model">…</span>
+        <a class="classic" href="/">Classic chat</a>
+      </div>
+    </nav>
+    <main id="main" tabindex="-1"></main>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="sr" class="sr-only" aria-live="polite"></div>
+  <script src="/static/studio/studio.js"></script>
+</body>
+</html>

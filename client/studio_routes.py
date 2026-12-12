@@ -1,0 +1,595 @@
+"""M2Lab Studio web API and page, mounted on the existing Flask app.
+
+The Studio is a calm, mobile-friendly workspace on top of the inbox agent:
+drop files, watch the agent work, approve, ask questions, explore the graph,
+tweak recipes and policies. The classic chat stays at ``/``.
+
+Security
+* Bound to localhost by default (see app.py). Optional phone access requires a
+  pairing code for every request that does not come from this machine.
+* State-changing requests need the ``X-M2Lab: 1`` header (a simple CSRF guard:
+  browsers cannot send custom headers cross-site without CORS, which is off).
+* Uploads: safe file names, type allow-list, size limit, never executed.
+* Downloads: only known result files inside the job's own folder.
+* The API key is write-only: it is never sent back to the browser.
+"""
+
+from __future__ import annotations
+
+import hmac
+import ipaddress
+import json
+import logging
+import os
+import re
+import secrets
+import sys
+import threading
+from pathlib import Path
+
+from flask import Blueprint, abort, jsonify, make_response, redirect, render_template, request, send_from_directory
+from werkzeug.utils import secure_filename
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "studio"))
+
+from m2lab import policy as pol  # noqa: E402  (stdlib-only modules)
+from m2lab import recipes as rec  # noqa: E402
+from m2lab.graph_store import GraphStore  # noqa: E402
+from m2lab.ledger import Ledger  # noqa: E402
+from m2lab.settings import ALLOWED_EXTENSIONS, PRODUCT_NAME, load_settings, save_setup  # noqa: E402
+
+log = logging.getLogger("m2lab.studio")
+bp = Blueprint("studio", __name__)
+
+JOB_ID = re.compile(r"^[\w.-]{1,120}$")
+PREVIEW = re.compile(r"^previews/F\d+_?-?p\d+\.png$|^previews/F\d+-p\d+\.png$")
+RESULT_FILES = {"report.md", "extraction.xlsx", "result.json"}
+# Originals the browser may show inline in the review viewer (never html/svg/xml: they can carry scripts)
+INLINE_TYPES = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                ".webp": "image/webp", ".gif": "image/gif", ".bmp": "image/bmp"}
+VIEW_KIND = {"pdf", "image"}
+_watcher_started = False
+
+
+def S():
+    return load_settings()
+
+
+def ledger() -> Ledger:
+    return Ledger(S().ledger_db)
+
+
+# ── access control ──────────────────────────────────────────────────────────
+def _pairing_code() -> str:
+    path = S().state_dir / "pairing-code"
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(secrets.token_hex(4).upper())
+        os.chmod(path, 0o600)
+    return path.read_text().strip()
+
+
+def _is_local(addr: str | None) -> bool:
+    try:
+        return ipaddress.ip_address(addr or "").is_loopback
+    except ValueError:
+        return False
+
+
+def phone_access_enabled() -> bool:
+    return os.environ.get("M2LAB_PHONE_ACCESS", "0") == "1"
+
+
+@bp.before_app_request
+def _guard():
+    # Phone access: any request that is not from this machine must be paired.
+    if phone_access_enabled() and not _is_local(request.remote_addr):
+        if request.path.startswith("/pair") or request.path in {"/studio/manifest.webmanifest", "/studio/sw.js"} \
+                or request.path.startswith("/static/studio/"):
+            return None
+        token = request.cookies.get("m2lab_pair", "")
+        if not hmac.compare_digest(token, _pairing_code()):
+            return make_response("This M2Lab Studio needs a pairing code. Open the pairing link shown on your computer.", 401)
+    # CSRF guard for the Studio API
+    if request.path.startswith("/api/studio/") and request.method not in {"GET", "HEAD", "OPTIONS"}:
+        if request.headers.get("X-M2Lab") != "1":
+            abort(403)
+    return None
+
+
+@bp.after_app_request
+def _headers(resp):
+    if request.path.startswith(("/studio", "/api/studio/", "/pair")):
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("Referrer-Policy", "no-referrer")
+        if request.path.startswith("/api/studio/"):
+            resp.headers.setdefault("Cache-Control", "no-store")
+    return resp
+
+
+@bp.route("/pair")
+def pair():
+    code = (request.args.get("code") or "").strip().upper()
+    if not hmac.compare_digest(code, _pairing_code()):
+        return make_response("Wrong pairing code.", 401)
+    resp = redirect("/studio")
+    resp.set_cookie("m2lab_pair", code, max_age=60 * 60 * 24 * 90, httponly=True, samesite="Strict")
+    return resp
+
+
+# ── page + PWA ──────────────────────────────────────────────────────────────
+@bp.route("/studio")
+@bp.route("/studio/")
+def studio_page():
+    return render_template("studio.html", product=PRODUCT_NAME)
+
+
+@bp.route("/studio/manifest.webmanifest")
+def manifest():
+    data = {
+        "name": PRODUCT_NAME, "short_name": PRODUCT_NAME.split()[0], "start_url": "/studio", "display": "standalone",
+        "background_color": "#f7f6f2", "theme_color": "#f7f6f2",
+        "icons": [{"src": "/static/studio/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"}],
+    }
+    resp = make_response(json.dumps(data))
+    resp.headers["Content-Type"] = "application/manifest+json"
+    return resp
+
+
+@bp.route("/studio/sw.js")
+def service_worker():
+    resp = send_from_directory(Path(__file__).parent / "static" / "studio", "sw.js")
+    resp.headers["Service-Worker-Allowed"] = "/studio"
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+# ── state + first-run setup ─────────────────────────────────────────────────
+@bp.route("/api/studio/state")
+def state():
+    s = S()
+    lg = Ledger(s.ledger_db)
+    p = pol.load_policy()
+    setup_done = s.settings_file.exists() or bool(os.environ.get("OPENROUTER_API_KEY"))
+    return jsonify({
+        "product": PRODUCT_NAME,
+        "settings": s.public_dict(),
+        "setup_done": setup_done,
+        "stats": lg.stats(),
+        "graph": GraphStore(s.graph_db).stats(),
+        "policy": {"mode": p["mode"], "zdr": p["openrouter"].get("zdr"), "data_collection": p["openrouter"].get("data_collection")},
+        "watcher": _watcher_started,
+        "phone_access": phone_access_enabled(),
+        "allowed_extensions": sorted(ALLOWED_EXTENSIONS),
+    })
+
+
+@bp.route("/api/studio/setup", methods=["POST"])
+def setup():
+    data = request.get_json(force=True, silent=True) or {}
+    provider = data.get("provider", "none")
+    if provider not in {"openrouter", "ollama", "openai-compatible", "none"}:
+        return jsonify({"error": "Unknown provider"}), 400
+    clean = {"provider": provider}
+    for k in ("model", "base_url", "hitl"):
+        if isinstance(data.get(k), str):
+            clean[k] = data[k].strip()[:300]
+    if isinstance(data.get("api_key"), str) and data["api_key"].strip():
+        clean["api_key"] = data["api_key"].strip()[:300]
+    for k in ("redact", "vision"):
+        if isinstance(data.get(k), bool):
+            clean[k] = data[k]
+    if isinstance(data.get("inbox"), str) and data["inbox"].strip():
+        inbox = Path(data["inbox"]).expanduser()
+        if not inbox.is_absolute():
+            return jsonify({"error": "Use a full folder path, for example /Users/you/Documents/Inbox"}), 400
+        clean["inbox"] = str(inbox)
+    if clean.get("base_url") and not re.match(r"^https?://", clean["base_url"]):
+        return jsonify({"error": "The server address must start with http:// or https://"}), 400
+    save_setup(S().outbox, clean)
+    return jsonify({"ok": True, "settings": S().public_dict()})
+
+
+@bp.route("/api/studio/test-model", methods=["POST"])
+def test_model():
+    """Send a tiny prompt through the gateway to check the connection."""
+    s = S()
+    if not s.agent_enabled:
+        return jsonify({"ok": False, "message": "No model connected yet."})
+    p = pol.load_policy()
+    d = pol.decide(p, s.provider, s.model)
+    if not d.allowed:
+        return jsonify({"ok": False, "message": f"Blocked by your policy: {d.reason}"})
+    try:
+        from m2lab.llm import make_model
+
+        out = make_model(s, p, max_tokens=8).invoke("Reply with the single word: ready")
+        pol.audit({"purpose": "connection-test", "provider": s.provider, "model": s.model, "chars_sent": 40}, p)
+        return jsonify({"ok": True, "message": f"Connected to {s.describe_model()}: {str(out.content)[:40]}"})
+    except Exception as exc:
+        msg = pol.scrub(str(exc))[:200]
+        return jsonify({"ok": False, "message": f"Could not reach the model: {msg}"})
+
+
+# ── jobs ────────────────────────────────────────────────────────────────────
+def _job_dir(job_id: str) -> Path:
+    if not JOB_ID.match(job_id):
+        abort(404)
+    d = (S().outbox / job_id).resolve()
+    if not d.is_relative_to(S().outbox.resolve()):
+        abort(404)
+    return d
+
+
+@bp.route("/api/studio/jobs")
+def jobs():
+    return jsonify(ledger().list_jobs(limit=int(request.args.get("limit", 100))))
+
+
+def _slim_file(f: dict) -> dict:
+    keep = {k: f.get(k) for k in ("file_id", "name", "rel_path", "kind", "size", "page_count", "doc_type",
+                                  "doc_type_confidence", "doc_type_rationale", "classified_by", "skill", "previews",
+                                  "warnings", "metadata", "entities", "signals")}
+    keep["title_block"] = {k: {"value": v["value"], "evidence": v.get("evidence"), "loc": v.get("loc"), "by": v.get("by", "rules")}
+                           for k, v in f.get("title_block", {}).items()}
+    for sec in ("dimensions", "bom", "revisions", "notes", "key_facts"):
+        keep[sec] = f.get(sec, [])[:500]
+    keep["tables"] = [{**t, "rows": t.get("rows", [])[:50]} for t in f.get("tables", [])]
+    keep["evidence"] = {e["id"]: e.get("loc", "") for e in f.get("evidence", [])}
+    # the readable text of the file, line by line, so the viewer can highlight what a field came from
+    keep["evidence_lines"] = [{"id": e["id"], "kind": e.get("kind"), "loc": e.get("loc", ""),
+                               "text": str(e.get("text", ""))[:1200]} for e in f.get("evidence", [])[:600]]
+    keep["viewable"] = f.get("kind") in VIEW_KIND or Path(f.get("name", "")).suffix.lower() in INLINE_TYPES
+    return keep
+
+
+def _job_files(d: Path) -> tuple[list[dict], dict | None]:
+    """Full file records: final results, or what was read so far while waiting for review."""
+    for name in ("result.json", "pending.json"):
+        if (d / name).exists():
+            try:
+                data = json.loads((d / name).read_text())
+                return data.get("files", []), data
+            except (OSError, ValueError):
+                continue
+    return [], None
+
+
+@bp.route("/api/studio/jobs/<job_id>")
+def job(job_id):
+    lg = ledger()
+    row = lg.get_job(job_id)
+    if not row:
+        abort(404)
+    d = _job_dir(job_id)
+    result = None
+    if (d / "result.json").exists():
+        r = json.loads((d / "result.json").read_text())
+        r["files"] = [_slim_file(f) for f in r.get("files", [])]
+        result = r
+    if result is None and row["status"] == "needs_review":
+        files, _ = _job_files(d)
+        result = {"files": [_slim_file(f) for f in files],
+                  "findings": (row.get("review") or {}).get("findings", []), "pending": True}
+    return jsonify({"job": row, "result": result, "events": lg.events(job_id)})
+
+
+@bp.route("/api/studio/jobs/<job_id>/events")
+def job_events(job_id):
+    return jsonify(ledger().events(job_id, after_id=int(request.args.get("after", 0))))
+
+
+@bp.route("/api/studio/jobs/<job_id>/files/<path:name>")
+def job_file(job_id, name):
+    d = _job_dir(job_id)
+    if name not in RESULT_FILES and not PREVIEW.match(name):
+        abort(404)
+    target = (d / name).resolve()
+    if not target.is_relative_to(d) or not target.exists():
+        abort(404)
+    as_attachment = request.args.get("download") == "1"
+    return send_from_directory(d, name, as_attachment=as_attachment)
+
+
+@bp.route("/api/studio/jobs/<job_id>/source/<file_id>")
+def job_source(job_id, file_id):
+    """The original file, so a reviewer can look at it before approving.
+
+    Only files of this job, only from inside the inbox, never through a symlink.
+    PDFs and images are shown inline; everything else is a download (or plain
+    text with ?as=text), so nothing a dropped file contains can run in the page.
+    """
+    if not re.fullmatch(r"F\d{1,4}", file_id):
+        abort(404)
+    files, _ = _job_files(_job_dir(job_id))
+    rec_ = next((f for f in files if f.get("file_id") == file_id), None)
+    if not rec_ or not rec_.get("path"):
+        abort(404)
+    raw = Path(rec_["path"])
+    inbox = S().inbox.resolve()
+    try:
+        real = raw.resolve(strict=True)
+    except (OSError, RuntimeError):
+        abort(404)
+    if raw.is_symlink() or not real.is_relative_to(inbox) or not real.is_file():
+        abort(404)
+    ext = real.suffix.lower()
+    want_text = request.args.get("as") == "text"
+    if want_text:
+        if real.stat().st_size > 2 * 1024 * 1024:
+            abort(413)
+        resp = make_response(real.read_bytes().decode("utf-8", "replace"))
+        resp.headers["Content-Type"] = "text/plain; charset=utf-8"
+        resp.headers["Content-Disposition"] = "inline"
+    elif ext in INLINE_TYPES and request.args.get("download") != "1":
+        resp = make_response(send_from_directory(real.parent, real.name, mimetype=INLINE_TYPES[ext]))
+        resp.headers["Content-Disposition"] = "inline"
+    else:
+        resp = make_response(send_from_directory(real.parent, real.name, as_attachment=True,
+                                                 mimetype="application/octet-stream"))
+    # the file can be framed by the Studio page itself, and nothing in it may run scripts
+    resp.headers["X-Frame-Options"] = "SAMEORIGIN"
+    if ext == ".pdf" and not want_text:
+        # browsers refuse to render a PDF in a sandboxed document; their PDF viewers do not run page scripts
+        resp.headers["Content-Security-Policy"] = "frame-ancestors 'self'"
+    else:
+        resp.headers["Content-Security-Policy"] = "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'"
+    resp.headers["Cache-Control"] = "private, max-age=300"
+    return resp
+
+
+@bp.route("/api/studio/jobs/<job_id>/review")
+def job_review(job_id):
+    """What the paused job is waiting for (title blocks to confirm, reasons)."""
+    row = ledger().get_job(job_id)
+    if not row:
+        abort(404)
+    return jsonify(row.get("review") or {})
+
+
+@bp.route("/api/studio/jobs/<job_id>/decision", methods=["POST"])
+def decision(job_id):
+    lg = ledger()
+    row = lg.get_job(job_id)
+    if not row or row["status"] != "needs_review":
+        return jsonify({"error": "This job is not waiting for a review."}), 409
+    data = request.get_json(force=True, silent=True) or {}
+    action = data.get("action")
+    if action not in {"approve", "reject"}:
+        return jsonify({"error": "action must be approve or reject"}), 400
+    edits = []
+    for e in (data.get("edits") or [])[:50]:
+        if not isinstance(e, dict):
+            continue
+        tb = {str(k)[:40]: str(v)[:200] for k, v in (e.get("title_block") or {}).items() if isinstance(v, (str, int, float))}
+        edits.append({"file_id": str(e.get("file_id", ""))[:10], "title_block": tb, "doc_type": e.get("doc_type")})
+    lg.put_decision(job_id, {"action": action, "note": str(data.get("note", ""))[:500], "edits": edits})
+    lg.event(job_id, "review", "Your decision was sent to the agent", {"action": action})
+    return jsonify({"ok": True})
+
+
+@bp.route("/api/studio/jobs/<job_id>/rerun", methods=["POST"])
+def rerun(job_id):
+    row = ledger().get_job(job_id)
+    if not row:
+        abort(404)
+    src = Path(row["source"])
+    s = S()
+    if not src.exists() or not src.resolve().is_relative_to(s.inbox.resolve()):
+        return jsonify({"error": "The original file is no longer in the inbox."}), 409
+    if _inbox_ref is None:
+        return jsonify({"error": "The inbox worker is not running in this process."}), 409
+    data = request.get_json(force=True, silent=True) or {}
+    recipe = rec.RecipeBook(s.state_dir).get(data.get("recipe_id", "")) if data.get("recipe_id") else None
+    _inbox_ref.reprocess = True
+    new_id = _inbox_ref.submit(src, recipe=recipe)
+    _inbox_ref.reprocess = False
+    return jsonify({"ok": True, "job_id": new_id})
+
+
+# ── upload (also from a phone camera) and samples ──────────────────────────
+@bp.route("/api/studio/upload", methods=["POST"])
+def upload():
+    s = S()
+    limit = s.max_file_mb * 1024 * 1024
+    if request.content_length and request.content_length > limit * 5:
+        return jsonify({"error": f"Upload too large (max {s.max_file_mb} MB per file)."}), 413
+    files = request.files.getlist("files")
+    if not files:
+        return jsonify({"error": "No files received."}), 400
+    folder = secure_filename(request.form.get("folder", ""))[:60]
+    target = s.inbox / folder if folder and len(files) > 1 else s.inbox
+    staging = s.state_dir / "uploads"
+    staging.mkdir(parents=True, exist_ok=True)
+    saved, rejected = [], []
+    staged = []
+    for f in files[: s.max_files_per_job]:
+        name = secure_filename(f.filename or "")
+        if not name or Path(name).suffix.lower() not in ALLOWED_EXTENSIONS:
+            rejected.append(f"{f.filename}: this file type is not supported yet")
+            continue
+        tmp = staging / f"{secrets.token_hex(6)}-{name}"
+        f.save(tmp)
+        if tmp.stat().st_size > limit:
+            tmp.unlink()
+            rejected.append(f"{name}: larger than {s.max_file_mb} MB")
+            continue
+        staged.append((tmp, name))
+    # move into the inbox only once everything is written (the watcher sees complete files)
+    if staged:
+        target.mkdir(parents=True, exist_ok=True)
+        for tmp, name in staged:
+            dest = target / name
+            i = 1
+            while dest.exists():
+                dest = target / f"{Path(name).stem}-{i}{Path(name).suffix}"
+                i += 1
+            os.replace(tmp, dest)
+            saved.append(str(dest.relative_to(s.inbox)))
+    return jsonify({"saved": saved, "rejected": rejected})
+
+
+@bp.route("/api/studio/samples", methods=["POST"])
+def samples():
+    try:
+        from m2lab.samples import generate
+    except ImportError:
+        return jsonify({"error": "Sample generation needs the 'demo' extra (reportlab)."}), 500
+    s = S()
+    made = generate(s.inbox)  # each sample becomes its own job (the pump folder is one package)
+    return jsonify({"saved": [str(p.relative_to(s.inbox)) for p in made]})
+
+
+# ── ask, graph ──────────────────────────────────────────────────────────────
+@bp.route("/api/studio/ask", methods=["POST"])
+def ask():
+    data = request.get_json(force=True, silent=True) or {}
+    q = str(data.get("question", "")).strip()
+    if not q:
+        return jsonify({"error": "Type a question."}), 400
+    try:
+        from m2lab.ask import answer
+    except ImportError as exc:
+        return jsonify({"error": f"The agent runtime is not installed: {exc}"}), 500
+    history = [h for h in (data.get("history") or []) if isinstance(h, dict)][-6:]
+    return jsonify(answer(q, S(), history))
+
+
+@bp.route("/api/studio/graph")
+def graph():
+    g = GraphStore(S().graph_db)
+    q = request.args.get("q", "").strip()
+    if q:
+        res = g.search(q, hops=2)
+        return jsonify({"nodes": res["nodes"], "edges": res["edges"], "facts": res["facts"]})
+    return jsonify(g.export(limit=int(request.args.get("limit", 400))))
+
+
+@bp.route("/api/studio/graph/node")
+def graph_node():
+    g = GraphStore(S().graph_db)
+    nid = request.args.get("id", "")
+    node = g.get_node(nid)
+    if not node:
+        abort(404)
+    labels = {}
+    edges = g.edges_of(nid)
+    for e in edges:
+        for k in (e["src"], e["dst"]):
+            if k not in labels:
+                n = g.get_node(k)
+                labels[k] = n["label"] if n else k
+    return jsonify({"node": node, "edges": edges, "labels": labels})
+
+
+# ── recipes ─────────────────────────────────────────────────────────────────
+@bp.route("/api/studio/recipes")
+def recipes_list():
+    book = rec.RecipeBook(S().state_dir)
+    return jsonify({"recipes": [{**r, "steps_view": rec.describe(r)} for r in book.all()],
+                    "catalog": rec.STEPS, "agent_tools": rec.AGENT_TOOL_SERVERS})
+
+
+@bp.route("/api/studio/recipes", methods=["POST"])
+def recipes_save():
+    data = request.get_json(force=True, silent=True) or {}
+    r = rec.RecipeBook(S().state_dir).save(data)
+    return jsonify({**r, "steps_view": rec.describe(r)})
+
+
+@bp.route("/api/studio/recipes/<rid>", methods=["DELETE"])
+def recipes_delete(rid):
+    return jsonify({"ok": rec.RecipeBook(S().state_dir).delete(rid)})
+
+
+@bp.route("/api/studio/recipes/draft", methods=["POST"])
+def recipes_draft():
+    goal = str((request.get_json(force=True, silent=True) or {}).get("goal", "")).strip()
+    if not goal:
+        return jsonify({"error": "Describe what you want in a sentence."}), 400
+    try:
+        r = rec.draft_with_model(goal, S(), pol.load_policy())
+    except Exception:
+        r = rec.draft_offline(goal)
+    return jsonify({**r, "steps_view": rec.describe(r)})
+
+
+# ── policy gateway ──────────────────────────────────────────────────────────
+@bp.route("/api/studio/policy")
+def policy_get():
+    return jsonify({"policy": pol.load_policy(), "path": str(pol.policy_path()), "custom": pol.policy_path().exists()})
+
+
+@bp.route("/api/studio/policy", methods=["POST"])
+def policy_save():
+    data = request.get_json(force=True, silent=True) or {}
+    merged = pol._deep_merge(pol.DEFAULT_POLICY, data.get("policy") or {})
+    try:
+        pol.save_policy(merged)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify({"ok": True, "policy": pol.load_policy()})
+
+
+@bp.route("/api/studio/audit")
+def audit_log():
+    return jsonify(pol.read_audit(limit=min(int(request.args.get("limit", 100)), 500)))
+
+
+@bp.route("/api/studio/connections")
+def connections():
+    from m2lab import mcp_bridge
+
+    out = []
+    names = {"guardrail": "Guardrail (privacy and safety)", "indexer": "Indexer (knowledge base)",
+             "graph": "Knowledge graph", "document": "Document tools (OCR, tables)"}
+    for key, label in names.items():
+        out.append({"id": key, "name": label, "installed": mcp_bridge.available(key),
+                    "used_for": {"guardrail": "Hides personal data before the model sees it",
+                                 "indexer": "Makes processed files searchable in chat",
+                                 "graph": "Links files, parts, revisions and standards",
+                                 "document": "Optional extra tools for the agent"}[key]})
+    return jsonify(out)
+
+
+@bp.route("/api/studio/pairing")
+def pairing():
+    if not _is_local(request.remote_addr) and not request.cookies.get("m2lab_pair"):
+        abort(403)
+    return jsonify({"enabled": phone_access_enabled(), "code": _pairing_code() if phone_access_enabled() else None,
+                    "hint": "Set M2LAB_PHONE_ACCESS=1 and HOST=0.0.0.0, then open http://<this-computer's-IP>:5001/pair?code=CODE on your phone."})
+
+
+# ── background inbox worker (one process = one command to run everything) ─
+_inbox_ref = None
+
+
+def start_watcher() -> bool:
+    global _watcher_started, _inbox_ref
+    if _watcher_started or os.environ.get("M2LAB_EMBEDDED_WATCHER", "1") == "0":
+        return _watcher_started
+    try:
+        from m2lab.pipeline import Pipeline
+        from m2lab.watcher import Inbox
+    except ImportError as exc:
+        log.warning("M2Lab Studio inbox worker not started (agent runtime not installed: %s)", exc)
+        return False
+    s = S()
+    _inbox_ref = Inbox(s, lambda: Pipeline(s))
+    t = threading.Thread(target=_inbox_ref.run_forever, name="m2lab-inbox", daemon=True)
+    t.start()
+    _watcher_started = True
+    log.info("M2Lab Studio inbox: watching %s", s.inbox)
+    if phone_access_enabled():
+        print(f"\n📱 Phone access is on. Pairing code: {_pairing_code()}  (open /pair?code=CODE on your phone)\n")
+    return True
+
+
+def register(app) -> None:
+    app.register_blueprint(bp)
+    # With the debug reloader, only the child process (WERKZEUG_RUN_MAIN) runs the worker.
+    if os.environ.get("FLASK_DEBUG", "0") == "1" and os.environ.get("WERKZEUG_RUN_MAIN") != "true":
+        return
+    start_watcher()

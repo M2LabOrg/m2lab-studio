@@ -296,7 +296,7 @@ def redact_openai_messages(messages: list[dict], policy: dict) -> tuple[list[dic
     out = []
     for m in messages:
         m = dict(m)
-        if m.get("role") in {"user", "tool"} and isinstance(m.get("content"), str):
+        if m.get("role") in {"user", "tool", "system"} and isinstance(m.get("content"), str):
             m["content"], c = redact_text(m["content"], policy)
             for k, v in c.items():
                 total[k] = total.get(k, 0) + v
