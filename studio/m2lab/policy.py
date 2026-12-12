@@ -98,10 +98,26 @@ def _deep_merge(base: dict, over: dict) -> dict:
     return out
 
 
+_POLICY_CACHE: dict[str, tuple[tuple, dict]] = {}
+
+
+def _file_stamp(path: Path) -> tuple:
+    try:
+        st = path.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return ()
+
+
 def load_policy(path: Path | None = None) -> dict:
+    """The merged policy. Re-reads the file only when it changes; callers get their own copy."""
     path = path or policy_path()
+    stamp = _file_stamp(path)
+    hit = _POLICY_CACHE.get(str(path))
+    if hit and hit[0] == stamp:
+        return copy.deepcopy(hit[1])
     data: dict = {}
-    if path.exists():
+    if stamp:
         raw = path.read_text()
         try:
             import yaml  # type: ignore
@@ -109,7 +125,9 @@ def load_policy(path: Path | None = None) -> dict:
             data = yaml.safe_load(raw) or {}
         except ImportError:
             data = json.loads(raw)  # JSON is valid YAML: works without PyYAML
-    return _deep_merge(DEFAULT_POLICY, data)
+    merged = _deep_merge(DEFAULT_POLICY, data)
+    _POLICY_CACHE[str(path)] = (stamp, merged)
+    return copy.deepcopy(merged)
 
 
 def save_policy(policy: dict, path: Path | None = None) -> None:
