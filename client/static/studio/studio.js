@@ -2984,7 +2984,8 @@
       <p class="lede">${pr.builtin ? "Files in your inbox that are not in any project." : `Folder: <span class="mono">${h((app.state.settings.inbox_label || app.state.settings.inbox) + "/" + pr.folder)}</span>`}</p>
       <h2>Files <span class="st-count">${files.length || ""}</span></h2>
       <div class="card">${files.length ? `<ul class="pj-files">${files.map(row).join("")}</ul>` : `<p class="muted">No files yet.</p>`}
-        ${pr.builtin ? "" : `<div class="row"><button class="btn sm" type="button" id="pj-add"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add files from your inbox</button></div>
+        ${pr.builtin ? "" : `<button class="pj-add" type="button" id="pj-add"><span class="pj-plus"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span>
+          <span><strong>Add files from your inbox</strong><small>Pick files Studio has already read. They move into this project's folder.</small></span></button>
         <p class="small muted">Removing a file only takes it out of the project. It stays in your inbox with its results.</p>`}</div>
       ${pr.builtin ? "" : `<h2>Settings</h2>
       <div class="card stack">
