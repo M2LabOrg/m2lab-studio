@@ -24,6 +24,9 @@ DOC_TYPES = {
     "time_series": "Time series (dated numbers: sales, demand, KPIs)",
     "data_file": "Data file (JSON, XML, YAML, logs)",
     "image": "Image or photo",
+    "receipt": "Receipt or bill",
+    "book_pages": "Book or article pages (scanned)",
+    "notes": "Notes (scanned)",
     "general_document": "General document",
     "unknown": "Unknown",
 }
@@ -37,6 +40,9 @@ SKILL_FOR_TYPE = {
     "time_series": "time-series-forecasting",
     "data_file": "data-and-tables",
     "image": "image",
+    "receipt": "receipt",
+    "book_pages": "scanned-pages",
+    "notes": "scanned-pages",
     "general_document": "general-file",
     "unknown": "general-file",
 }
@@ -48,6 +54,16 @@ _TECH_WORDS = re.compile(r"(?i)\b(specification|datasheet|data sheet|test report
 def guess_type(fx: dict) -> tuple[str, float, str]:
     """(doc_type, confidence, rationale) from extraction signals only."""
     kind, score = fx["kind"], fx["signals"].get("drawing_score", 0)
+    scan_kind = (fx.get("scan") or {}).get("kind")
+    if scan_kind == "book":  # the person said what it is: that beats any guess
+        return "book_pages", 0.9, "Scanned as book pages."
+    if scan_kind == "note":
+        return "notes", 0.9, "Scanned as notes."
+    if scan_kind == "receipt" or scan_kind is None and fx["signals"].get("receipt_score", 0) >= 0.6 and fx.get("receipt") \
+            and set(fx["title_block"]) <= set(fx["receipt"]) | {"trip"}:
+        how = "Scanned as a receipt" if scan_kind == "receipt" else "Total, date and receipt wording"
+        return "receipt", 0.9 if scan_kind == "receipt" else min(0.5 + fx["signals"]["receipt_score"] / 2, 0.95), \
+            f"{how} (receipt score {fx['signals'].get('receipt_score', 0)})."
     if kind == "dxf":
         return "engineering_drawing", 0.85, "DXF CAD drawing file."
     if kind == "cad3d":
@@ -213,6 +229,54 @@ def data_findings(fx: dict, start: int = 0) -> list[dict]:
             n += 1
             out.append(_f(fx["file_id"], n, "minor", "data_quality", f"{t['name']}: {t['duplicate_rows']} duplicate row(s)",
                           "Identical rows appear more than once.", ev))
+    return out
+
+
+def receipt_findings(fx: dict, start: int = 0, duplicate_of: dict | None = None) -> list[dict]:
+    """What a person checking an expense claim would ask about this receipt."""
+    from datetime import date
+
+    from .extract.receipts import parse_amount
+
+    fid, tb, out = fx["file_id"], fx["title_block"], []
+    first = [fx["evidence"][0]["id"]] if fx["evidence"] else []
+
+    def ev(field: str) -> list[str]:
+        return [tb[field]["evidence"]] if tb.get(field, {}).get("evidence") else first
+
+    def add(*a, **k):
+        out.append(_f(fid, start + len(out) + 1, *a, **k))
+
+    total = parse_amount(tb.get("total", {}).get("value"))
+    if total is None:
+        add("major", "receipt", "No total found", "The amount paid could not be read from this receipt.", first,
+            "Type the total, or retake the photo flat and in good light.")
+    elif total <= 0:
+        add("major", "receipt", "Total is zero or negative", f"Total read as {total:.2f}.", ev("total"), "Check the amount.")
+    if not tb.get("date"):
+        add("minor", "receipt", "No date found", "Expense reports need the date of each receipt.", first, "Type the date.")
+    else:
+        try:
+            d = date.fromisoformat(str(tb["date"]["value"])[:10])
+            if d > date.today():
+                add("major", "receipt", "Date is in the future", f"Date read as {d.isoformat()}.", ev("date"),
+                    "Day and month may be swapped; check the date.")
+        except ValueError:
+            add("minor", "receipt", "Date not understood", f"“{tb['date']['value']}” is not a date like 2026-12-03.",
+                ev("date"), "Use the format YYYY-MM-DD.")
+    if not tb.get("currency") or "/" in str(tb["currency"]["value"]):
+        add("minor", "receipt", "Currency not certain", "The currency is missing or ambiguous (kr can be DKK, NOK or SEK).",
+            ev("currency"), "Pick the currency.")
+    tax = parse_amount(tb.get("tax", {}).get("value"))
+    if tax is not None and total is not None and tax >= total:
+        add("major", "receipt", "Tax is not smaller than the total", f"Tax {tax:.2f}, total {total:.2f}.", ev("tax"),
+            "Check which line is the tax.")
+    if not tb.get("merchant"):
+        add("info", "receipt", "Merchant name not found", "Add who you paid, it helps whoever approves the claim.", first)
+    if duplicate_of:
+        add("major", "receipt", "This looks like a receipt you already added",
+            f"Same merchant, date and total as “{duplicate_of.get('file', '')}” in trip “{duplicate_of.get('trip_name', '')}”.",
+            ev("total"), "Reject this one if it is the same receipt, so it is not claimed twice.")
     return out
 
 

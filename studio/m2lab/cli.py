@@ -7,7 +7,7 @@
     m2lab ask "question"       ask the knowledge graph + knowledge base
     m2lab forecast FILE        backtest, forecast and explain a CSV/Excel time series
     m2lab forecast --demo      the same on built-in sample planning data (no key needed)
-    m2lab samples DIR          write the sample files to DIR
+    m2lab samples DIR          write the sample files to DIR (--receipt-photos: phone photos of receipts)
     m2lab doctor               check the setup (model, MCP servers, folders)
 """
 
@@ -98,8 +98,12 @@ def cmd_studio(args) -> int:
 
 
 def cmd_samples(args) -> int:
-    from .samples import generate
+    from .samples import generate, write_receipt_photos
 
+    if args.receipt_photos:  # raw phone photos, to try the Scan page with
+        for p in write_receipt_photos(Path(args.target)):
+            print(p)
+        return 0
     for p in generate(Path(args.target)):
         print(p)
     return 0
@@ -322,6 +326,8 @@ def main(argv: list[str] | None = None) -> int:
     a.set_defaults(fn=cmd_ask)
     sm = sub.add_parser("samples", help="Write sample files")
     sm.add_argument("target")
+    sm.add_argument("--receipt-photos", action="store_true",
+                    help="Write three fictional receipt photos (as a phone would take them) instead")
     sm.set_defaults(fn=cmd_samples)
     f = sub.add_parser("forecast", help="Backtest, forecast and explain a time series (CSV or Excel)")
     f.add_argument("path", nargs="?")

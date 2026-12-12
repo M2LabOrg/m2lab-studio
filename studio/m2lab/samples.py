@@ -238,3 +238,130 @@ def generate(target: Path) -> list[Path]:
     except ImportError:
         pass
     return made
+
+
+# ── receipts (fictional), as phone photos: paper on a table, tilted, with a shadow ──
+SAMPLE_RECEIPTS = [
+    {"file": "pastelaria-aurora", "lines": [
+        ("PASTELARIA AURORA", "big"), ("Rua das Flores 12, 1200-195 Lisboa", ""), ("NIF 509 000 001", ""), ("", ""),
+        ("FATURA SIMPLIFICADA FS 2026/4471", ""), ("Data: 03/12/2026  08:41", ""), ("", ""),
+        ("2 x Pastel de nata        2,60", "mono"), ("1 x Cafe espresso         0,90", "mono"),
+        ("1 x Sumo laranja natural  3,50", "mono"), ("1 x Tosta mista           4,20", "mono"), ("", ""),
+        ("TOTAL EUR                11,20", "bold"), ("IVA 13%   incl.          1,29", "mono"),
+        ("Pagamento: VISA contactless", ""), ("", ""), ("Obrigado e volte sempre!", "")]},
+    {"file": "hotel-miradouro", "lines": [
+        ("HOTEL MIRADOURO", "big"), ("Largo do Chiado 5, Lisboa", ""), ("", ""), ("RECEIPT  No. 88213", ""),
+        ("Guest: M. Example   Room 304", ""), ("Arrival 02 Dec 2026  Departure 05 Dec 2026", ""), ("", ""),
+        ("Room 3 nights x 96.00      288.00", "mono"), ("City tax 3 x 4.00          12.00", "mono"),
+        ("Breakfast                   0.00", "mono"), ("", ""), ("Subtotal                  300.00", "mono"),
+        ("VAT 6% incl.               16.30", "mono"), ("AMOUNT DUE EUR            300.00", "bold"),
+        ("Paid by Mastercard ****4410", ""), ("", ""), ("Thank you for staying with us", "")]},
+    {"file": "cidade-taxi", "lines": [
+        ("CIDADE TAXI LISBOA", "big"), ("Licenca 3321", ""), ("", ""), ("Recibo de transporte", ""),
+        ("05/12/2026  06:10", ""), ("Hotel Miradouro -> Aeroporto", ""), ("Distancia 8,4 km", ""), ("", ""),
+        ("Tarifa                  14,30", "mono"), ("Bagagem                  1,60", "mono"),
+        ("TOTAL A PAGAR  EUR      15,90", "bold"), ("IVA 6% incl.             0,90", "mono"), ("Pagamento: Dinheiro", ""),
+        ("", ""), ("Boa viagem!", "")]},
+]
+
+
+def _font(size: int, bold: bool = False):
+    from PIL import ImageFont
+
+    for name in (("DejaVuSansMono-Bold.ttf", "DejaVuSans-Bold.ttf") if bold else ("DejaVuSansMono.ttf", "DejaVuSans.ttf")):
+        try:
+            return ImageFont.truetype(name, size)
+        except OSError:
+            continue
+    return ImageFont.load_default(size=size)
+
+
+def make_receipt_image(lines: list[tuple[str, str]], width: int = 620):
+    """The receipt itself: a narrow strip of thermal paper."""
+    from PIL import Image, ImageDraw
+
+    pad, gap = 36, 10
+    fonts = {"big": _font(34, True), "bold": _font(26, True), "mono": _font(23), "": _font(22)}
+    heights = [(fonts[s].getbbox("Ag")[3] if t else 14) + gap for t, s in lines]
+    im = Image.new("RGB", (width, pad * 2 + sum(heights)), (250, 249, 244))
+    d = ImageDraw.Draw(im)
+    y = pad
+    for (t, s), hgt in zip(lines, heights):
+        if t:
+            w = d.textlength(t, font=fonts[s])
+            x = (width - w) / 2 if s == "big" or not any(ch.isdigit() for ch in t[-4:]) and len(t) < 34 else pad
+            d.text((x, y), t, fill=(30, 30, 34), font=fonts[s])
+        y += hgt
+    return im
+
+
+def make_receipt_photo(lines: list[tuple[str, str]], seed: int = 0):
+    """A phone photo of the receipt: on a wooden table, tilted in perspective, with uneven light."""
+    import random
+
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageFilter
+
+    rnd = random.Random(seed)
+    paper = make_receipt_image(lines)
+    W, H = 1500, 2000
+    # table: warm wood with grain
+    yy, xx = np.mgrid[0:H, 0:W]
+    grain = (np.sin(xx / 9.0 + np.sin(yy / 140.0) * 3) * 10 + np.sin(xx / 2.3) * 3).astype("float32")
+    table = np.stack([120 + grain, 82 + grain * 0.8, 52 + grain * 0.6], axis=-1).clip(0, 255).astype("uint8")
+    bg = Image.fromarray(table)
+    # place the paper with a perspective tilt
+    scale = min((W * 0.62) / paper.width, (H * 0.8) / paper.height)
+    pw, ph = paper.width * scale, paper.height * scale
+    cx, cy = W / 2 + rnd.uniform(-60, 60), H / 2 + rnd.uniform(-40, 40)
+    ang = np.radians(rnd.uniform(-9, 9))
+    corners = []
+    for dx, dy, k in ((-1, -1, 0.93), (1, -1, 0.93), (1, 1, 1.0), (-1, 1, 1.0)):  # top edge further away
+        x, y = dx * pw / 2 * k, dy * ph / 2
+        corners.append((cx + x * np.cos(ang) - y * np.sin(ang), cy + x * np.sin(ang) + y * np.cos(ang)))
+    src = [(0, 0), (paper.width, 0), (paper.width, paper.height), (0, paper.height)]
+    A = []
+    for (x, y), (u, v) in zip(corners, src):
+        A.append([x, y, 1, 0, 0, 0, -u * x, -u * y]); A.append([0, 0, 0, x, y, 1, -v * x, -v * y])
+    coeffs = np.linalg.solve(np.array(A, dtype=float), np.array([c for p in src for c in p], dtype=float))
+    warped = paper.transform((W, H), Image.PERSPECTIVE, tuple(coeffs), Image.BICUBIC)
+    mask = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(mask).polygon(corners, fill=255)
+    shadow = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(shadow).polygon([(x + 18, y + 22) for x, y in corners], fill=110)
+    bg.paste((20, 14, 10), mask=shadow.filter(ImageFilter.GaussianBlur(18)))
+    bg.paste(warped, mask=mask)
+    # uneven light: brighter top-left, a soft shadow from the phone at the bottom right
+    light = (1.08 - 0.22 * ((xx / W) * 0.6 + (yy / H) * 0.4)).astype("float32")
+    arr = (np.asarray(bg).astype("float32") * light[..., None]).clip(0, 255).astype("uint8")
+    return Image.fromarray(arr).filter(ImageFilter.GaussianBlur(0.6))
+
+
+def write_receipt_photos(target: Path, prefix: str = "") -> list[Path]:
+    """Write the sample receipt photos as JPEGs (what a phone camera would send)."""
+    target = Path(target)
+    target.mkdir(parents=True, exist_ok=True)
+    out = []
+    for i, r in enumerate(SAMPLE_RECEIPTS):
+        p = target / f"{prefix}{r['file']}.jpg"
+        make_receipt_photo(r["lines"], seed=i).save(p, "JPEG", quality=90)
+        out.append(p)
+    return out
+
+
+def generate_receipts(inbox: Path, trip: str = "lisbon-trip") -> list[Path]:
+    """Drop the sample receipts into the inbox as if scanned with the phone for one trip."""
+    from . import scan
+
+    made = []
+    for i, r in enumerate(SAMPLE_RECEIPTS):
+        photo = make_receipt_photo(r["lines"], seed=i)
+        import io
+
+        buf = io.BytesIO()
+        photo.save(buf, "JPEG", quality=90)
+        clean, _ = scan.clean_page(buf.getvalue())
+        p = Path(inbox) / f"receipt--{trip}--sample-{r['file']}.jpg"
+        p.write_bytes(scan.to_jpeg(clean))
+        made.append(p)
+    return made

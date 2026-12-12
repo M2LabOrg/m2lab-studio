@@ -19,7 +19,8 @@ from pathlib import Path
 # The catalogue. `worker` is shown in the UI ("who does this").
 STEPS: dict[str, dict] = {
     "read": {"title": "Read the files", "worker": "Extractor", "icon": "doc",
-             "about": "Reads any file type: PDF, DXF, images, spreadsheets, Word, text. Finds title blocks, dimensions, BOMs, revisions."},
+             "about": "Reads any file type: PDF, DXF, images, spreadsheets, Word, text. Reads text in photos and scans on this "
+                     "computer. Finds title blocks, dimensions, BOMs, revisions and receipt totals."},
     "privacy": {"title": "Hide personal data", "worker": "Guardrail MCP server", "icon": "shield",
                 "about": "Hides personal data and secrets from the AI model. Flags text that tries to instruct an AI."},
     "checks": {"title": "Quick checks", "worker": "Rule checker", "icon": "check",
@@ -32,7 +33,7 @@ STEPS: dict[str, dict] = {
                  "about": "Pauses so you can approve, edit or reject before anything is saved to the knowledge base.",
                  "params": {"when": "auto"}},
     "export": {"title": "Save report and Excel", "worker": "Publisher", "icon": "download",
-               "about": "Writes a cited report, an Excel workbook and JSON for each drop."},
+               "about": "Writes a cited report, an Excel workbook and JSON for each drop. Receipts go into their trip's expense report."},
     "knowledge": {"title": "Add to knowledge base", "worker": "Indexer MCP server", "icon": "book",
                   "about": "Makes the content searchable with citations in chat."},
     "forecast_plan": {"title": "Plan the forecast", "worker": "Forecasting agent", "icon": "chart",
@@ -88,6 +89,29 @@ TEMPLATES: list[dict] = [
         "match": ["forecast/**", "forecasts/**", "planning/**"],
         "steps": [{"id": "read"}, {"id": "privacy"}, {"id": "checks"}, {"id": "forecast_plan"},
                   {"id": "approval", "params": {"when": "always"}}, {"id": "forecast"}, {"id": "export"}, {"id": "knowledge"}],
+    },
+    {
+        "id": "travel-expenses", "name": "Travel expenses", "builtin": True,
+        "description": "Receipts you snap with your phone: reads merchant, date, total, currency and tax, "
+                       "you check them, and each one lands in its trip's expense report (Excel and CSV).",
+        "match": ["receipt--*", "receipts/**", "*receipt*", "*recibo*"],
+        "steps": [{"id": "read"}, {"id": "privacy"}, {"id": "checks"},
+                  {"id": "agent", "params": {"instructions": "These are receipts for an expense report. Check merchant, "
+                                                             "date (YYYY-MM-DD), total, currency, tax and category against "
+                                                             "the photo and fix them with set_field. Never guess a total.",
+                                             "tools": []}},
+                  {"id": "approval", "params": {"when": "always"}}, {"id": "export"}],
+    },
+    {
+        "id": "scanned-pages", "name": "Scanned pages", "builtin": True,
+        "description": "Book pages and notes from the phone scanner: text read on this computer, a short summary, "
+                       "and everything searchable in Ask.",
+        "match": ["book--*", "note--*", "document--*", "scans/**"],
+        "steps": [{"id": "read"}, {"id": "privacy"},
+                  {"id": "agent", "params": {"instructions": "Scanned pages: summarise them, list key ideas and quotes "
+                                                             "with their page, and note anything the OCR could not read.",
+                                             "tools": []}},
+                  {"id": "export"}, {"id": "knowledge"}, {"id": "graph"}],
     },
     {
         "id": "index-only", "name": "Index only (no AI)", "builtin": True,
@@ -245,7 +269,8 @@ def draft_offline(goal: str) -> dict:
         steps += ["graph"]
     match = []
     for word, glob in (("drawing", "drawings/**"), ("bom", "bom/**"), ("spec", "docs/**"), ("invoice", "invoices/**"),
-                       ("forecast", "forecast/**"), ("sales", "sales/**")):
+                       ("forecast", "forecast/**"), ("sales", "sales/**"),
+                       ("receipt", "receipts/**")):
         if word in g:
             match.append(glob)
     name = goal.strip().split(".")[0]
