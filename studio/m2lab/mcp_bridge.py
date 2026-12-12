@@ -93,6 +93,110 @@ def call(name: str, tool: str, args: dict, settings: Settings, timeout: float = 
     return asyncio.run(acall(name, tool, args, settings, timeout))
 
 
+# ── long-lived sessions ─────────────────────────────────────────────────────
+class _Pool:
+    """Keeps one server process per (server, launch config) alive between calls.
+
+    Every session lives on one background event loop, so callers on any thread
+    can use it. A call that fails closes that session; the next call starts a
+    fresh process, and a failed call is retried once on a fresh session.
+    """
+
+    def __init__(self) -> None:
+        import atexit
+        import threading
+
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._lock = threading.Lock()
+        self._sessions: dict[str, tuple] = {}  # key -> (exit stack, session, asyncio.Lock)
+        atexit.register(self.close)
+
+    def _ensure_loop(self) -> asyncio.AbstractEventLoop:
+        import threading
+
+        with self._lock:
+            if self._loop is None or self._loop.is_closed():
+                self._loop = asyncio.new_event_loop()
+                threading.Thread(target=self._loop.run_forever, name="mcp-pool", daemon=True).start()
+            return self._loop
+
+    async def _open(self, key: str, name: str, settings: Settings):
+        from contextlib import AsyncExitStack
+
+        for other in [k for k in self._sessions if k.split("\0", 1)[0] == name]:
+            await self._drop(other)  # one process per server: settings changed, retire the old one
+        stack = AsyncExitStack()
+        session = await stack.enter_async_context(client_for([name], settings).session(name))
+        entry = (stack, session, asyncio.Lock())
+        self._sessions[key] = entry
+        return entry
+
+    async def _drop(self, key: str) -> None:
+        entry = self._sessions.pop(key, None)
+        if entry:
+            try:
+                await entry[0].aclose()
+            except Exception:
+                pass
+
+    async def _call(self, name: str, settings: Settings, calls: list[tuple[str, dict]], timeout: float) -> list[str]:
+        key = name + "\0" + json.dumps(connection(name, settings), sort_keys=True, default=str)
+        for attempt in (1, 2):
+            entry = self._sessions.get(key) or await self._open(key, name, settings)
+            try:
+                async with entry[2]:
+                    out = []
+                    for tool, args in calls:
+                        result = await asyncio.wait_for(entry[1].call_tool(tool, args), timeout=timeout)
+                        text = "\n".join(getattr(b, "text", "") or "" for b in (result.content or []))
+                        if getattr(result, "isError", False):
+                            raise _ToolError(text or f"MCP tool {tool} failed")
+                        out.append(text)
+                    return out
+            except _ToolError:
+                raise  # the server answered: the session is fine
+            except Exception:
+                await self._drop(key)
+                if attempt == 2:
+                    raise
+        raise RuntimeError("unreachable")
+
+    def call_many(self, name: str, calls: list[tuple[str, dict]], settings: Settings, timeout: float = 120) -> list[str]:
+        fut = asyncio.run_coroutine_threadsafe(self._call(name, settings, calls, timeout), self._ensure_loop())
+        return fut.result(timeout=timeout * max(len(calls), 1) * 2 + 30)
+
+    def close(self) -> None:
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+
+        async def _all():
+            for key in list(self._sessions):
+                await self._drop(key)
+
+        try:
+            asyncio.run_coroutine_threadsafe(_all(), loop).result(timeout=10)
+        except Exception:
+            pass
+        loop.call_soon_threadsafe(loop.stop)
+
+
+class _ToolError(RuntimeError):
+    """The server ran the tool and reported an error."""
+
+
+_pool = _Pool()
+
+
+def pooled_call(name: str, tool: str, args: dict, settings: Settings, timeout: float = 60) -> str:
+    """Like call(), but reuses a running server process."""
+    return _pool.call_many(name, [(tool, args)], settings, timeout)[0]
+
+
+def pooled_call_many(name: str, calls: list[tuple[str, dict]], settings: Settings, timeout: float = 120) -> list[str]:
+    return _pool.call_many(name, calls, settings, timeout)
+
+
 def call_many(name: str, calls: list[tuple[str, dict]], settings: Settings) -> list[str]:
     return asyncio.run(acall_many(name, calls, settings))
 
