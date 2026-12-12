@@ -300,8 +300,8 @@ def projects_create():
     data = request.get_json(force=True, silent=True) or {}
     try:
         return jsonify(projects().create(str(data.get("name", "")), _bool(data.get("keep_history"), True)))
-    except ValueError as exc:
-        return jsonify({"error": str(exc)}), 400
+    except ValueError:
+        return jsonify({"error": "Give the project a name (letters or numbers)."}), 400
 
 
 @bp.route("/api/studio/projects/<pid>", methods=["POST", "DELETE"])
