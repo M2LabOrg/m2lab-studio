@@ -170,8 +170,8 @@ class Ledger:
         if not sets:
             return
         vals += [time.time(), job_id]
-        with self._lock, self._conn() as c:
-            c.execute(f"UPDATE jobs SET {', '.join(sets)}, updated_at=? WHERE id=?", vals)
+        with self._lock, self._conn() as c:  # column names come from `allowed` above
+            c.execute(f"UPDATE jobs SET {', '.join(sets)}, updated_at=? WHERE id=?", vals)  # nosec B608
 
     def relocate(self, old_source: str, new_source: str, old_fp: str | None, new_fp: str | None) -> int:
         """A file moved inside the inbox (into or out of a project): point its jobs at the new place.

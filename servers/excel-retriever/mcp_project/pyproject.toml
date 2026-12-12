@@ -5,7 +5,7 @@ description = "MCP Server for Excel data extraction using docling"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    "mcp>=1.26.0",
+    "mcp>=1.27.0,<2",
     "docling>=2.0.0",
     "pandas>=2.0.0",
     "openpyxl>=3.1.0",

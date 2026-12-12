@@ -16,7 +16,7 @@ dependencies = [
     "langchain-openrouter>=0.3.0",
     "langchain-openai>=1.8.8",
     "langchain-mcp-adapters>=0.3.2",
-    "mcp>=1.27.0",
+    "mcp>=1.27.0,<2",
     # Watched folder
     "watchdog>=7.1.1",
     # Extraction (permissive licences only: no AGPL PyMuPDF)

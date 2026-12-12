@@ -53,7 +53,8 @@ def slim(raw: dict) -> dict | None:
 
 def _fetch() -> list[dict]:
     req = urllib.request.Request(MODELS_URL, headers={"Accept": "application/json", "User-Agent": "m2lab-studio"})
-    with urllib.request.urlopen(req, timeout=10) as r:  # noqa: S310 - fixed https URL
+    # MODELS_URL is a fixed https address
+    with urllib.request.urlopen(req, timeout=10) as r:  # noqa: S310  # nosec B310
         body = r.read(MAX_BYTES + 1)
     if len(body) > MAX_BYTES:
         raise ValueError("model list too large")
