@@ -660,7 +660,7 @@
       <h1>Scan</h1>
       <p class="lede">${isPhone()
         ? `Snap receipts, book pages or notes. They go to the computer that runs ${h(app.state.product)}, which reads and files them. Check the results there.`
-        : `Snap receipts, book pages or notes with your phone. ${h(app.state.product)} flattens each page, reads it on this computer and files it.`}</p>
+        : `Snap receipts, book pages or notes with your phone. ${h(app.state.product)} flattens each page, reads it on this computer and files it. <button type="button" class="pair-link" data-pair>${PHONE_ICON}<span>Use your phone</span></button>`}</p>
       <div class="seg scan-kinds" role="group" aria-label="What are you scanning?">${SCAN_KINDS.map(([k, l]) => `<button type="button" data-kind="${k}" aria-pressed="${k === st.kind}">${h(l)}</button>`).join("")}</div>
       <p class="small muted scan-about">${h(kindInfo[2])}</p>
       <div class="scan-meta">
@@ -842,7 +842,7 @@
     try { data = await api("/expenses"); } catch (e) { main.innerHTML = `<div class="empty"><h1>Expenses</h1><p>${h(e.message)}</p></div>`; return; }
     main.innerHTML = `
       <h1>Expenses</h1>
-      <p class="lede">Receipts you scan go into a trip. Check them, then download the report as Excel or CSV.</p>
+      <p class="lede">Receipts you scan go into a trip. Check them, then download the report as Excel or CSV. <button type="button" class="pair-link" data-pair>${PHONE_ICON}<span>Use your phone</span></button></p>
       ${data.trips.length ? `<div class="cards">${data.trips.map((t) => `
         <a class="card trip" href="#/expenses/${enc(t.slug)}">
           <h3>${h(t.name)}</h3>
@@ -2671,6 +2671,106 @@
     });
   }
 
+  // ── pair a phone (QR code) ────────────────────────────────────────────────
+  const PHONE_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M11 18.5h2"/></svg>`;
+  const agoS = (t) => { const s = Date.now() / 1000 - t; return s < 90 ? "just now" : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`; };
+  function phonesList(phones) {
+    if (!phones || !phones.length) return `<p class="small muted">No phones paired yet.</p>`;
+    return `<ul class="pair-phones">${phones.map((p) => `<li>${PHONE_ICON}<span><strong>${h(p.name)}</strong><small>Paired ${h(agoS(p.paired))} · last used ${h(agoS(p.seen))}</small></span>
+      <button type="button" class="btn ghost sm" data-unpair="${h(p.id)}">Unpair</button></li>`).join("")}</ul>`;
+  }
+  function phoneOffSteps(pairing) {
+    return `<div class="pair-off stack">
+      <p><strong>Phone access is off</strong>, so phones cannot reach this computer yet. That's the safe default.</p>
+      <p class="small">To turn it on${pairing && pairing.docker ? " (Docker)" : ""}:</p>
+      ${pairing && pairing.docker
+        ? `<ol class="small"><li>In the Studio folder, open <span class="mono">.env</span> and set <span class="mono">M2LAB_PHONE_ACCESS=1</span> and <span class="mono">BIND_ADDRESS=0.0.0.0</span>.</li><li>Restart Studio: <span class="mono">make studio</span> (or <span class="mono">docker compose up -d</span>).</li><li>Come back here and press <em>Use your phone</em> again.</li></ol>`
+        : `<ol class="small"><li>Stop Studio.</li><li>Start it with <span class="mono">M2LAB_PHONE_ACCESS=1 HOST=0.0.0.0 make run-local</span>.</li><li>Come back here and press <em>Use your phone</em> again.</li></ol>`}
+      <p class="small muted">Your phone and this computer must be on the same Wi-Fi, or both on Tailscale when you are away.</p></div>`;
+  }
+  async function openPairDialog() {
+    let pairing;
+    try { pairing = await api("/pairing"); } catch (e) { toast(e.message); return; }
+    let timer = null, poll = null;
+    const stop = () => { clearInterval(timer); clearInterval(poll); };
+    await openSheet(`<div class="row"><h2 id="sheet-h">Use your phone</h2><span class="spacer"></span><button class="btn ghost sm" type="button" data-x aria-label="Close">✕</button></div>
+      <p class="small muted">Your phone becomes a scanner for receipts, book pages and notes. It can only send pages in: it cannot see your files, answers or settings.</p>
+      ${!pairing.enabled ? phoneOffSteps(pairing) : `
+      <div class="pair-addr">
+        <label class="field small">This computer's address on your network
+          <input type="text" id="pair-addr" value="${h(pairing.address || "")}" placeholder="192.168.1.20:5001" autocomplete="off" spellcheck="false"></label>
+        <p class="small muted" id="pair-addr-help">${pairing.address ? "Studio guessed this. Change it if your phone can't open the page." : "Find it in System Settings → Wi-Fi → Details (Mac), <span class=\"mono\">ipconfig</span> (Windows) or <span class=\"mono\">hostname -I</span> (Linux). Away from home, use your Tailscale address (100.…)."}</p>
+        <button class="btn primary" type="button" id="pair-go">Show QR code</button>
+      </div>
+      <div class="pair-qr" id="pair-qr" hidden></div>`}
+      <h3 class="pair-h">Paired phones</h3>
+      <div id="pair-phones">${phonesList(pairing.phones)}</div>`, null, (d, done) => {
+      const close = $("[data-x]", d);
+      close.addEventListener("click", stop);
+      d.addEventListener("keydown", (e) => { if (e.key === "Escape") stop(); });
+      d.addEventListener("click", (e) => { if (e.target === d) { stop(); done(null); } });
+      const bindUnpair = () => $$("[data-unpair]", d).forEach((b) => b.addEventListener("click", async () => {
+        b.disabled = true;
+        try { await api(`/pairing/phones/${enc(b.dataset.unpair)}`, { method: "DELETE" }); const p = await api("/pairing"); $("#pair-phones", d).innerHTML = phonesList(p.phones); bindUnpair(); toast("That phone is unpaired. It must scan a new QR code to send pages again."); }
+        catch (e) { toast(e.message); b.disabled = false; }
+      }));
+      bindUnpair();
+      const go = $("#pair-go", d);
+      $("form", d).addEventListener("submit", (e) => { e.preventDefault(); if (go && !go.disabled) go.click(); });
+      if (!go) return;
+      go.addEventListener("click", async () => {
+        go.disabled = true;
+        stop();
+        const before = new Set((pairing.phones || []).map((p) => p.id));
+        try {
+          const r = await api("/pairing/invite", { method: "POST", body: { address: $("#pair-addr", d).value } });
+          const box = $("#pair-qr", d);
+          box.hidden = false;
+          box.innerHTML = `<div class="pair-code" role="img" aria-label="QR code to pair your phone">${r.qr}</div>
+            <div class="pair-how stack">
+              <p><strong>Point your phone's camera at the code</strong> and tap the link that appears.</p>
+              <p class="small muted">It opens the scanner. Then choose <em>Add to Home Screen</em> to keep it like an app.</p>
+              ${r.kind === "tailscale" ? `<p class="small muted">Tailscale address: works anywhere, as long as Tailscale is on on both devices.</p>` : `<p class="small muted">Your phone must be on the same Wi-Fi as this computer.</p>`}
+              <p class="small pair-left" id="pair-left" aria-live="polite"></p>
+              <p class="small"><button type="button" class="linkish" id="pair-copy">Copy the link</button> to send it to your phone yourself.</p>
+            </div>`;
+          $("#pair-copy", d).addEventListener("click", async () => { try { await navigator.clipboard.writeText(r.url); toast("Link copied. It works once, for 10 minutes."); } catch { toast(r.url, 8000); } });
+          const tick = () => {
+            const left = Math.max(0, Math.round(r.expires - Date.now() / 1000));
+            const el = $("#pair-left", d);
+            if (!el) return stop();
+            if (!left) { el.textContent = "This code has expired."; $(".pair-code", d).classList.add("gone"); go.textContent = "Show a new QR code"; go.disabled = false; return stop(); }
+            el.textContent = `Works once, for ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} more.`;
+          };
+          tick();
+          timer = setInterval(tick, 1000);
+          poll = setInterval(async () => {
+            if (!d.isConnected) return stop();
+            try {
+              const p = await api("/pairing");
+              const fresh = (p.phones || []).filter((x) => !before.has(x.id));
+              if (fresh.length) {
+                stop();
+                box.innerHTML = `<div class="pair-done"><span class="pair-tick" aria-hidden="true">✓</span><p><strong>${h(fresh[0].name)} is paired.</strong> It can now send pages to this computer.</p></div>`;
+                $("#pair-phones", d).innerHTML = phonesList(p.phones);
+                bindUnpair();
+                go.textContent = "Pair another phone"; go.disabled = false;
+              }
+            } catch { /* keep waiting */ }
+          }, 2500);
+          go.textContent = "Show a new QR code";
+          go.disabled = false;
+        } catch (e) { toast(e.message); go.disabled = false; }
+      });
+      if ($("#pair-addr", d).value) go.focus(); else $("#pair-addr", d).focus();
+    });
+    stop();
+  }
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-pair]");
+    if (b && !isPhone()) { e.preventDefault(); openPairDialog(); }
+  });
+
   // ── ask: projects, saved chats, and the work running beside them ──────────
   const chat = { id: null, saved: true, history: [], turns: [], focus: null };
   const newChatState = () => Object.assign(chat, { id: null, saved: curProject().keep_history, history: [], turns: [], focus: null });
@@ -2722,6 +2822,7 @@
             <label class="ws-attach" title="Add files to this project"><span class="sr-only">Add files to this project</span>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/></svg>
               <input type="file" id="ws-files" multiple accept="${h(exts)}" class="sr-only"></label>
+            <button type="button" class="ws-attach ws-phone" data-pair title="Send pages from your phone"><span class="sr-only">Send pages from your phone</span>${PHONE_ICON}</button>
             <label for="q" class="sr-only">Ask a question</label>
             <textarea id="q" rows="1" placeholder="Ask about ${h(curProject().builtin ? "your files" : curProject().name)}, or type @ for one file" title="Ask a question. Drop a file from the list on the right to ask about it, or drop new files to add them" aria-autocomplete="list" aria-controls="ws-mention"></textarea>
             <button class="btn primary" type="submit" aria-label="Send">Ask</button>
@@ -3505,10 +3606,22 @@
       <div class="card"><ul class="small plain">${conns.map((c) => `<li><span class="dot ${c.installed ? "done" : ""}" aria-hidden="true"></span> <strong>${h(c.name)}</strong>: ${h(c.used_for)} ${c.installed ? "" : '<span class="muted">(not installed)</span>'}</li>`).join("")}</ul></div>
 
       <h2>Phone</h2>
-      <div class="card stack">${pairing && pairing.enabled
-        ? `<p>${pairing.phone_access ? "Phone access is on." : "Other devices can reach this app, so they need pairing."} Pairing code: <strong class="mono">${h(pairing.code)}</strong></p><p class="small muted">On your phone (same Wi-Fi), open <span class="mono">http://&lt;this computer's address&gt;:5001/pair?code=${h(pairing.code)}</span>, then "Add to Home Screen". A paired phone can only scan: it sends pages and receipts in, and cannot see results, files or settings.</p>${pairing.owner_code ? `<p class="small muted">If this computer's own browser is asked to pair (with Docker it arrives over the network), use the owner code instead, which gives full access: <strong class="mono">${h(pairing.owner_code)}</strong>. Never use it on a phone.</p>` : ""}`
-        : `<p class="small">Phone access is off, so the Studio only answers this computer. ${h(pairing ? pairing.hint : "")}</p>`}</div>`;
+      <div class="card stack">
+        <p>${pairing && pairing.enabled ? "Phone access is on." : "Phone access is off, so the Studio only answers this computer."} Your phone becomes a scanner: it can send pages in, and cannot see your files, answers or settings.</p>
+        <div class="row"><button class="btn primary" type="button" data-pair>${PHONE_ICON}Use your phone</button>
+          ${pairing && pairing.phones && pairing.phones.length ? `<button class="btn ghost" type="button" id="unpair-all">Unpair all phones</button>` : ""}</div>
+        ${pairing && pairing.phones && pairing.phones.length ? `<p class="small muted">${pairing.phones.length} phone${pairing.phones.length === 1 ? "" : "s"} paired: ${h(pairing.phones.map((p) => p.name).join(", "))}.</p>` : ""}
+        ${pairing && pairing.enabled && pairing.code ? `<details class="small"><summary>Pair by typing a code instead</summary>
+          <p>On the phone, open <span class="mono">http://${h(pairing.address || "<this computer's address>:5001")}/pair?code=${h(pairing.code)}</span>. This code does not expire, so the QR code is safer.</p>
+          ${pairing.owner_code ? `<p class="muted">If this computer's own browser is asked to pair (with Docker it arrives over the network), use the owner code instead, which gives full access: <strong class="mono">${h(pairing.owner_code)}</strong>. Never use it on a phone.</p>` : ""}</details>` : ""}
+      </div>`;
 
+    $("#unpair-all")?.addEventListener("click", async (ev) => {
+      if (!confirm("Unpair every phone? Each one must scan a new QR code to send pages again, and the typed pairing code changes.")) return;
+      ev.target.disabled = true;
+      try { const r = await api("/pairing/unpair-all", { method: "POST" }); toast(`Unpaired ${r.removed} phone${r.removed === 1 ? "" : "s"}. The typed code changed too.`); viewSettings(); }
+      catch (e) { toast(e.message); ev.target.disabled = false; }
+    });
     $$("[data-prov]").forEach((b) => b.addEventListener("click", () => {
       provider = b.dataset.prov;
       $$("[data-prov]").forEach((x) => x.setAttribute("aria-pressed", x === b));
