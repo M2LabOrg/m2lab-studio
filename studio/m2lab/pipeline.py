@@ -317,9 +317,15 @@ class Pipeline:
                         prev = f["title_block"].get(k, {})
                         f["title_block"][k] = {"value": str(v)[:200], "evidence": prev.get("evidence", ""),
                                                "loc": prev.get("loc", ""), "by": "human"}
+        # the reviewer's verdict on each issue, and the notes they put on the pages
+        verdicts = {v["finding_id"]: v for v in decision.get("verdicts", []) or [] if isinstance(v, dict) and v.get("finding_id")}
+        findings = [dict(x, review=verdicts[x["id"]]) if x.get("id") in verdicts else x for x in state["findings"]]
+        markups = [m for m in decision.get("markups", []) or [] if isinstance(m, dict)][:200]
         self.ledger.event(state["job_id"], "review", f"You chose: {decision.get('action', 'approve')}",
-                          {"note": decision.get("note", "")[:500]})
-        return {"files": files, "review": {"action": decision.get("action", "approve"), "note": decision.get("note", "")[:500]},
+                          {"note": decision.get("note", "")[:500], "verdicts": len(verdicts), "markups": len(markups)})
+        return {"files": files, "findings": findings,
+                "review": {"action": decision.get("action", "approve"), "note": decision.get("note", "")[:500],
+                           "verdicts": list(verdicts.values()), "markups": markups},
                 "review_reasons": reasons}
 
     def _job(self, state: JobState) -> dict:

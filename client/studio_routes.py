@@ -354,6 +354,38 @@ def job_review(job_id):
     return jsonify(row.get("review") or {})
 
 
+def _frac(v) -> float:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return 0.0
+    return min(1.0, max(0.0, x)) if x == x else 0.0  # NaN becomes 0
+
+
+def _review_marks(data: dict) -> tuple[list[dict], list[dict]]:
+    """The reviewer's verdict on each issue and the notes they put on the pages, cleaned and bounded."""
+    verdicts = []
+    for v in (data.get("verdicts") or [])[:200]:
+        if isinstance(v, dict) and v.get("verdict") in {"agree", "dismiss"}:
+            verdicts.append({"finding_id": str(v.get("finding_id", ""))[:60], "verdict": v["verdict"],
+                             "reason": str(v.get("reason", ""))[:300]})
+    markups = []
+    for m in (data.get("markups") or [])[:200]:
+        if not isinstance(m, dict) or m.get("kind") not in {"pin", "box"}:
+            continue
+        try:
+            page = max(1, min(9999, int(m.get("page", 1))))
+        except (TypeError, ValueError):
+            page = 1
+        mk = {"kind": m["kind"], "file_id": str(m.get("file_id", ""))[:10], "page": page,
+              "x": _frac(m.get("x")), "y": _frac(m.get("y")), "text": str(m.get("text", ""))[:300],
+              "finding_id": str(m.get("finding_id", ""))[:60]}
+        if m["kind"] == "box":
+            mk["w"], mk["h"] = _frac(m.get("w")), _frac(m.get("h"))
+        markups.append(mk)
+    return verdicts, markups
+
+
 @bp.route("/api/studio/jobs/<job_id>/decision", methods=["POST"])
 def decision(job_id):
     lg = ledger()
@@ -370,7 +402,9 @@ def decision(job_id):
             continue
         tb = {str(k)[:40]: str(v)[:200] for k, v in (e.get("title_block") or {}).items() if isinstance(v, (str, int, float))}
         edits.append({"file_id": str(e.get("file_id", ""))[:10], "title_block": tb, "doc_type": e.get("doc_type")})
-    lg.put_decision(job_id, {"action": action, "note": str(data.get("note", ""))[:500], "edits": edits})
+    verdicts, markups = _review_marks(data)
+    lg.put_decision(job_id, {"action": action, "note": str(data.get("note", ""))[:500], "edits": edits,
+                             "verdicts": verdicts, "markups": markups})
     lg.event(job_id, "review", "Your decision was sent to the agent", {"action": action})
     return jsonify({"ok": True})
 

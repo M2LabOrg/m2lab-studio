@@ -459,6 +459,11 @@
           ${picker}
           <span class="spacer"></span>
           <div class="seg st-views" role="tablist" aria-label="How to view the file" id="st-views"></div>
+          <div class="seg st-tools" role="group" aria-label="Page tools" id="st-tools">
+            <button type="button" data-tool="select" aria-pressed="true" title="Select (V)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4l12 7-5.5 1.5L10 18z"/></svg><span>Select</span></button>
+            <button type="button" data-tool="pin" aria-pressed="false" title="Add a note (N)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10z"/><circle cx="12" cy="11" r="2"/></svg><span>Note</span></button>
+            <button type="button" data-tool="box" aria-pressed="false" title="Draw a box (B)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="1.5" stroke-dasharray="3 2.5"/></svg><span>Box</span></button>
+          </div>
           <div class="st-zoom" role="group" aria-label="Zoom" id="st-zoom">
             <button class="st-ic" type="button" data-zoom="-1" aria-label="Zoom out" title="Zoom out (−)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
             <button class="st-zval" type="button" data-zoom="fit" title="Fit to width (0)" id="st-zval">Fit</button>
@@ -480,6 +485,10 @@
             <h2 class="st-h">What was read</h2>
             <p class="st-hint">Fix anything that is wrong. Click a value to see it on the page, then tick it.</p>
             ${fileForms}
+          </section>
+          <section class="st-sec">
+            <h2 class="st-h">Your notes <span class="st-count" id="st-mcount"></span></h2>
+            <ol class="st-marklist" id="st-marklist"></ol>
           </section>
           <section class="st-sec">
             <label class="st-flabel st-plain" for="rv-note">Note for the record (optional)</label>
@@ -542,6 +551,7 @@
       <a class="st-ic" href="${src}?download=1" aria-label="Download the original" title="Download"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></a>`;
     $$("[data-vtab]", views).forEach((b) => b.addEventListener("click", () => { js.vtab = b.dataset.vtab; drawViewer(js); }));
     $("#st-zoom").hidden = js.vtab !== "pages";
+    $("#st-tools").hidden = js.vtab !== "pages";
     $(".studio")?.classList.toggle("no-strip", js.vtab !== "pages" || !(f.previews || []).length);
     const pages = f.previews || [];
     js.page = Math.min(Math.max(1, js.page || 1), Math.max(1, pages.length));
@@ -557,12 +567,14 @@
         </button>`).join("");
       $$("[data-page]", strip).forEach((b) => b.addEventListener("click", () => goPage(js, +b.dataset.page)));
     }
+    if (js.closePop) { js.closePop(true); }
     if (js.vtab === "pages") {
       box.innerHTML = `
         <div class="st-canvas" id="st-canvas" tabindex="0" aria-label="Page ${js.page} of ${pages.length}. Use arrow keys for pages, plus and minus to zoom.">
           <div class="st-page" id="st-page">
             <img src="${pageUrl(js, pages[js.page - 1])}" alt="Page ${js.page} of ${h(f.name)}" draggable="false">
             <div class="st-boxes" id="st-boxes"></div>
+            <div class="st-marks" id="st-marks"></div>
           </div>
         </div>
         <div class="st-pager" aria-live="polite">
@@ -573,9 +585,10 @@
         <p class="st-status" id="viewer-status" aria-live="polite"></p>`;
       $$("[data-step]", box).forEach((b) => b.addEventListener("click", () => goPage(js, js.page + +b.dataset.step)));
       const img = $("#st-page img");
-      img.addEventListener("load", () => { applyZoom(js); drawBoxes(js, f); }, { once: true });
-      if (img.complete) { applyZoom(js); drawBoxes(js, f); }
+      img.addEventListener("load", () => { applyZoom(js); drawBoxes(js, f); drawMarks(js); }, { once: true });
+      if (img.complete) { applyZoom(js); drawBoxes(js, f); drawMarks(js); }
       bindPan(js);
+      bindMarkTools(js);
     } else {
       box.innerHTML = `<div class="st-doc viewer-body" role="tabpanel">${viewerBody(js, f, src)}</div><p class="st-status" id="viewer-status" aria-live="polite"></p>`;
       applyHighlight(js, f);
@@ -645,7 +658,8 @@
     page.style.width = `${Math.round(base * z)}px`;
     const zv = $("#st-zval");
     if (zv) zv.textContent = z === 1 ? "Fit" : `${Math.round(z * 100)}%`;
-    c.classList.toggle("can-pan", z > 1);
+    c.classList.toggle("can-pan", z > 1 && (js.tool || "select") === "select");
+    c.dataset.tool = js.tool || "select";
   }
   function zoomBy(js, dir) {
     const z = js.zoom || 1;
@@ -662,7 +676,7 @@
     if (!c) return;
     let drag = null;
     c.addEventListener("pointerdown", (e) => {
-      if ((js.zoom || 1) <= 1 || e.target.closest(".st-box") || e.button !== 0) return;
+      if ((js.zoom || 1) <= 1 || (js.tool || "select") !== "select" || e.target.closest(".st-box, .st-mark, .st-pop") || e.button !== 0) return;
       drag = { x: e.clientX, y: e.clientY, l: c.scrollLeft, t: c.scrollTop };
       c.setPointerCapture(e.pointerId); c.classList.add("panning");
     });
@@ -687,7 +701,7 @@
     const box = (f.boxes || {})[id];
     js.sel = id;
     $$(".st-field").forEach((el) => el.classList.toggle("on", el.dataset.evid === id && el.dataset.fid === f.file_id));
-    $$(".st-issue").forEach((el) => el.classList.toggle("on", (el.dataset.evs || "").split(" ").includes(id)));
+    $$(".st-icard").forEach((el) => el.classList.toggle("on", ($(".st-issue", el)?.dataset.evs || "").split(" ").includes(id)));
     if (box && (f.previews || []).length) {
       js.hl = null;
       const redraw = js.vtab !== "pages" || js.page !== box.page;
@@ -776,6 +790,145 @@
     updateProgress(js);
   }
 
+  /* ── markup: the reviewer's own notes and boxes on the page ──────────── */
+  function setTool(js, t) {
+    if (!$("#st-tools")) return;
+    js.tool = t;
+    $$("[data-tool]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tool === t)));
+    const c = $("#st-canvas");
+    if (c) { c.dataset.tool = t; c.classList.toggle("can-pan", t === "select" && (js.zoom || 1) > 1); }
+    if (t !== "select") announce(t === "pin" ? "Note tool: click the page to add a note." : "Box tool: drag on the page to draw a box.");
+  }
+  function pageFrac(e) {
+    const r = $("#st-page").getBoundingClientRect();
+    return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
+  }
+  function newMark(js, props) {
+    const f = viewerFile(js);
+    js.marks = js.marks || [];
+    js.markSeq = (js.markSeq || 0) + 1;
+    const cur = (js.issues || [])[js.issueIdx];
+    const m = { n: js.markSeq, file_id: f.file_id, page: js.page, text: "", finding_id: cur && cur.id ? cur.id : "", ...props };
+    js.marks.push(m);
+    return m;
+  }
+  function bindMarkTools(js) {
+    const page = $("#st-page");
+    if (!page) return;
+    let draft = null;
+    page.addEventListener("pointerdown", (e) => {
+      const tool = js.tool || "select";
+      if (tool === "select" || e.button !== 0 || e.target.closest(".st-mark, .st-pop")) return;
+      e.preventDefault(); e.stopPropagation();
+      closePop(js);
+      const p = pageFrac(e);
+      if (tool === "pin") {
+        const m = newMark(js, { kind: "pin", x: p.x, y: p.y });
+        drawMarks(js); openPop(js, m, true);
+        return;
+      }
+      draft = { x0: p.x, y0: p.y, el: document.createElement("div") };
+      draft.el.className = "st-mark box drawing";
+      $("#st-marks").appendChild(draft.el);
+      page.setPointerCapture(e.pointerId);
+    });
+    page.addEventListener("pointermove", (e) => {
+      if (!draft) return;
+      const p = pageFrac(e);
+      Object.assign(draft, { x: Math.min(p.x, draft.x0), y: Math.min(p.y, draft.y0), w: Math.abs(p.x - draft.x0), h: Math.abs(p.y - draft.y0) });
+      placeEl(draft.el, draft);
+    });
+    const end = () => {
+      if (!draft) return;
+      const d = draft; draft = null;
+      d.el.remove();
+      if (!(d.w > 0.008 && d.h > 0.006)) return;
+      const m = newMark(js, { kind: "box", x: d.x, y: d.y, w: d.w, h: d.h });
+      drawMarks(js); openPop(js, m, true);
+    };
+    page.addEventListener("pointerup", end);
+    page.addEventListener("pointercancel", () => { if (draft) { draft.el.remove(); draft = null; } });
+  }
+  function placeEl(el, m) {
+    el.style.left = `${m.x * 100}%`; el.style.top = `${m.y * 100}%`;
+    if (m.w != null) { el.style.width = `${m.w * 100}%`; el.style.height = `${m.h * 100}%`; }
+  }
+  function drawMarks(js) {
+    const layer = $("#st-marks");
+    const f = viewerFile(js);
+    if (!layer || !f) return;
+    const mine = (js.marks || []).filter((m) => m.file_id === f.file_id && m.page === js.page);
+    layer.innerHTML = mine.map((m) => `<button type="button" class="st-mark ${m.kind}${js.openMark === m.n ? " on" : ""}" data-mark="${m.n}"
+      aria-label="Your ${m.kind === "pin" ? "note" : "box"} ${m.n}${m.text ? `: ${h(m.text)}` : ""}" title="${h(m.text || "Note " + m.n)}"><b>${m.n}</b></button>`).join("");
+    $$(".st-mark", layer).forEach((el) => {
+      const m = js.marks.find((x) => x.n === +el.dataset.mark);
+      placeEl(el, m);
+      el.addEventListener("pointerdown", (e) => e.stopPropagation());
+      el.addEventListener("click", (e) => { e.stopPropagation(); openPop(js, m, false); });
+    });
+  }
+  function openPop(js, m, isNew) {
+    closePop(js, true);
+    const page = $("#st-page");
+    if (!page) return;
+    js.openMark = m.n;
+    const issues = (js.issues || []).filter((x) => x.id);
+    const pop = document.createElement("div");
+    pop.className = "st-pop";
+    pop.setAttribute("role", "dialog");
+    pop.setAttribute("aria-label", `Note ${m.n}`);
+    pop.innerHTML = `
+      <div class="st-pop-h"><span class="st-mark-dot">${m.n}</span>${m.kind === "pin" ? "Note" : "Box"} on page ${m.page}</div>
+      <textarea rows="3" maxlength="300" placeholder="What should change here?" aria-label="Note text">${h(m.text)}</textarea>
+      ${issues.length ? `<label class="st-pop-about">About
+        <select aria-label="Which issue this note is about"><option value="">No issue, a general note</option>${issues.map((x) => `<option value="${h(x.id)}"${x.id === m.finding_id ? " selected" : ""}>${h(x.title.length > 60 ? x.title.slice(0, 57) + "…" : x.title)}</option>`).join("")}</select></label>` : ""}
+      <div class="st-pop-row"><button type="button" class="btn sm ghost danger" data-pop="del">Delete</button><span class="spacer"></span><button type="button" class="btn sm primary" data-pop="ok">Done</button></div>`;
+    placeEl(pop, { x: m.x, y: m.y + (m.h || 0) });
+    pop.classList.toggle("left", m.x > 0.6);
+    pop.classList.toggle("up", m.y + (m.h || 0) > 0.7);
+    pop.addEventListener("pointerdown", (e) => e.stopPropagation());
+    page.appendChild(pop);
+    const ta = $("textarea", pop);
+    const save = () => {
+      m.text = ta.value.trim();
+      const sel = $("select", pop);
+      if (sel) m.finding_id = sel.value;
+    };
+    js.closePop = (silent) => { save(); pop.remove(); js.openMark = null; js.closePop = null; if (!silent) { drawMarks(js); drawMarkList(js); drawIssues(js); } };
+    $('[data-pop="ok"]', pop).addEventListener("click", () => { closePop(js); setTool(js, "select"); });
+    $('[data-pop="del"]', pop).addEventListener("click", () => {
+      js.marks = js.marks.filter((x) => x !== m);
+      pop.remove(); js.openMark = null; js.closePop = null;
+      drawMarks(js); drawMarkList(js); drawIssues(js);
+      toast(`${m.kind === "pin" ? "Note" : "Box"} ${m.n} deleted.`);
+    });
+    ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); closePop(js); } if (e.key === "Escape") { e.stopPropagation(); closePop(js); } });
+    drawMarks(js);
+    ta.focus({ preventScroll: true });
+    if (!isNew) centreOn(pop);
+  }
+  function closePop(js, silent) { if (js && js.closePop) js.closePop(silent); }
+  function drawMarkList(js) {
+    const list = $("#st-marklist");
+    if (!list) return;
+    const marks = js.marks || [];
+    const names = Object.fromEntries(((js.data.result && js.data.result.files) || []).map((f) => [f.file_id, f.name]));
+    const many = ((js.data.job.review || {}).files || []).length > 1;
+    $("#st-mcount").textContent = marks.length ? String(marks.length) : "";
+    list.innerHTML = marks.length ? marks.map((m) => `<li><button type="button" class="st-mrow" data-goto="${m.n}">
+        <span class="st-mark-dot">${m.n}</span><span class="st-mtext">${m.text ? h(m.text) : '<em>No text yet</em>'}</span>
+        <span class="st-mwhere">${many ? `${h(names[m.file_id] || "")} · ` : ""}page ${m.page}</span></button></li>`).join("")
+      : `<li class="st-none">Use <strong>Note</strong> or <strong>Box</strong> above the page to mark what should change. Notes go into the report.</li>`;
+    $$("[data-goto]", list).forEach((b) => b.addEventListener("click", () => {
+      const m = marks.find((x) => x.n === +b.dataset.goto);
+      const idx = ((js.data.job.review || {}).files || []).findIndex((x) => x.file_id === m.file_id);
+      if (idx >= 0 && idx !== (js.vfi || 0)) selectReviewFile(js, idx);
+      js.vtab = "pages";
+      if (js.page !== m.page || !$("#st-page")) { js.page = m.page; drawViewer(js); }
+      setTimeout(() => openPop(js, m, false), 60);
+    }));
+  }
+
   function drawIssues(js) {
     const list = $("#st-issues");
     if (!list) return;
@@ -784,15 +937,37 @@
     const items = f ? fileFindings(js, f.file_id) : [];
     js.issues = items;
     $("#st-icount").textContent = items.length ? String(items.length) : "";
-    list.innerHTML = items.length ? items.map((x, i) => `
-      <li><button type="button" class="st-issue${js.issueIdx === i ? " on" : ""}" data-issue="${i}" data-evs="${h((x.evidence || []).join(" "))}">
-        <span class="sev ${h(x.severity)}">${h(x.severity)}</span>
-        <strong>${h(x.title)}</strong>
-        ${x.detail ? `<span class="st-idetail">${h(x.detail)}</span>` : ""}
-        ${x.recommendation ? `<span class="st-ifix">Suggested fix: ${h(x.recommendation)}</span>` : ""}
-      </button></li>`).join("")
+    js.verdicts = js.verdicts || {};
+    list.innerHTML = items.length ? items.map((x, i) => {
+      const v = js.verdicts[x.id] || {};
+      const nMarks = (js.marks || []).filter((m) => m.finding_id === x.id).length;
+      return `
+      <li class="st-icard${v.verdict ? ` is-${v.verdict}` : ""}${js.issueIdx === i ? " on" : ""}" data-icard="${i}">
+        <button type="button" class="st-issue" data-issue="${i}" data-evs="${h((x.evidence || []).join(" "))}">
+          <span class="sev ${h(x.severity)}">${h(x.severity)}</span>
+          <strong>${h(x.title)}</strong>
+          ${x.detail ? `<span class="st-idetail">${h(x.detail)}</span>` : ""}
+          ${x.recommendation ? `<span class="st-ifix">Suggested fix: ${h(x.recommendation)}</span>` : ""}
+          ${nMarks ? `<span class="st-inotes">${nMarks} note${nMarks > 1 ? "s" : ""} on the page</span>` : ""}
+        </button>
+        ${x.id ? `<div class="st-verdict" role="group" aria-label="Your verdict on this issue">
+          <button type="button" data-verdict="agree" data-fid="${h(x.id)}" aria-pressed="${v.verdict === "agree"}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Agree</button>
+          <button type="button" data-verdict="dismiss" data-fid="${h(x.id)}" aria-pressed="${v.verdict === "dismiss"}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>Dismiss</button>
+        </div>
+        ${v.verdict === "dismiss" ? `<input class="st-reason" type="text" data-reason="${h(x.id)}" maxlength="300" placeholder="Why is it not an issue? (optional)" value="${h(v.reason || "")}" aria-label="Why you dismissed it">` : ""}` : ""}
+      </li>`; }).join("")
       : `<li class="st-none">${(rv.reasons || []).length ? h(rv.reasons.join(" · ")) : "No issues found. Check the values and approve."}</li>`;
     $$("[data-issue]", list).forEach((b) => b.addEventListener("click", () => selectIssue(js, +b.dataset.issue)));
+    $$("[data-verdict]", list).forEach((b) => b.addEventListener("click", () => {
+      const cur = js.verdicts[b.dataset.fid] || {};
+      js.verdicts[b.dataset.fid] = cur.verdict === b.dataset.verdict ? {} : { ...cur, verdict: b.dataset.verdict };
+      drawIssues(js);
+      updateProgress(js);
+      if (js.verdicts[b.dataset.fid].verdict === "dismiss") $(`[data-reason="${CSS.escape(b.dataset.fid)}"]`)?.focus();
+    }));
+    $$("[data-reason]", list).forEach((inp) => inp.addEventListener("input", () => {
+      js.verdicts[inp.dataset.reason] = { ...(js.verdicts[inp.dataset.reason] || {}), reason: inp.value };
+    }));
   }
   function selectIssue(js, i) {
     const items = js.issues || [];
@@ -801,12 +976,12 @@
     const x = items[js.issueIdx];
     js.seenIssues = js.seenIssues || new Set();
     js.seenIssues.add(`${viewerFile(js)?.file_id}:${js.issueIdx}`);
-    $$(".st-issue").forEach((b) => b.classList.toggle("on", +b.dataset.issue === js.issueIdx));
-    $(`.st-issue[data-issue="${js.issueIdx}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    $$(".st-icard").forEach((b) => b.classList.toggle("on", +b.dataset.icard === js.issueIdx));
+    $(`.st-icard[data-icard="${js.issueIdx}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     const f = viewerFile(js);
     const ev = (x.evidence || []).find((e) => (f.boxes || {})[e]) || (x.evidence || [])[0];
     if (ev) selectEvidence(js, ev);
-    $$(".st-issue").forEach((b) => b.classList.toggle("on", +b.dataset.issue === js.issueIdx));
+    $$(".st-icard").forEach((b) => b.classList.toggle("on", +b.dataset.icard === js.issueIdx));
     updateProgress(js);
   }
 
@@ -816,13 +991,14 @@
     const done = oks.filter((b) => b.getAttribute("aria-pressed") === "true").length;
     const fid = viewerFile(js)?.file_id;
     const nIss = (js.issues || []).length;
-    const seen = [...(js.seenIssues || [])].filter((k) => k.startsWith(fid + ":")).length;
+    const seen = (js.issues || []).filter((x) => (js.verdicts || {})[x.id]?.verdict).length;
     const total = oks.length + nIss;
     const got = done + seen;
     const m = $("#st-meter");
     if (m) m.style.width = `${total ? Math.round(100 * got / total) : 100}%`;
     const t = $("#st-ptext");
-    if (t) t.textContent = total ? `${got} of ${total} checked${nIss ? ` · ${seen} of ${nIss} issues looked at` : ""}` : "Nothing to check";
+    if (t) t.textContent = total ? `${got} of ${total} checked${nIss ? ` · ${seen} of ${nIss} issues decided` : ""}` : "Nothing to check";
+    void fid;
   }
 
   function bindReview(js) {
@@ -833,6 +1009,9 @@
     updateProgress(js);
     $$("[data-vfi]").forEach((b) => b.addEventListener("click", () => selectReviewFile(js, +b.dataset.vfi)));
     $$("[data-zoom]").forEach((b) => b.addEventListener("click", () => zoomBy(js, b.dataset.zoom === "fit" ? "fit" : +b.dataset.zoom)));
+    $$("[data-tool]").forEach((b) => b.addEventListener("click", () => setTool(js, b.dataset.tool)));
+    setTool(js, js.tool || "select");
+    drawMarkList(js);
     $$(".st-field").forEach((row) => {
       const go = () => { if (row.dataset.evid) selectEvidence(js, row.dataset.evid); };
       $("[data-locate]", row)?.addEventListener("click", () => {
@@ -867,6 +1046,10 @@
     else if (k === "+" || k === "=") zoomBy(js, 1);
     else if (k === "-" || k === "_") zoomBy(js, -1);
     else if (k === "0") zoomBy(js, "fit");
+    else if (k === "v" || k === "V") setTool(js, "select");
+    else if (k === "n" || k === "N") setTool(js, "pin");
+    else if (k === "b" || k === "B") setTool(js, "box");
+    else if (k === "Escape") { closePop(js); setTool(js, "select"); }
     else if (k === "a" || k === "A") { $("#approve")?.focus(); toast("Press Enter to approve and publish."); }
   });
 
@@ -998,7 +1181,9 @@
       return e;
     }).filter((e) => Object.keys(e.title_block).length || e.doc_type);
     try {
-      await api(`/jobs/${enc(js.id)}/decision`, { method: "POST", body: { action, edits, note: $("#rv-note")?.value || "" } });
+      const verdicts = Object.entries(js.verdicts || {}).filter(([, v]) => v.verdict).map(([finding_id, v]) => ({ finding_id, verdict: v.verdict, reason: v.reason || "" }));
+      const markups = (js.marks || []).map(({ kind, file_id, page, x, y, w, h: hh, text, finding_id }) => ({ kind, file_id, page, x, y, w, h: hh, text, finding_id }));
+      await api(`/jobs/${enc(js.id)}/decision`, { method: "POST", body: { action, edits, note: $("#rv-note")?.value || "", verdicts, markups } });
       toast(action === "approve" ? "Approved. Publishing now." : "Rejected. Nothing will be published.");
       $$("#approve, #reject").forEach((b) => { b.disabled = true; });
     } catch (e) { toast(e.message); }
