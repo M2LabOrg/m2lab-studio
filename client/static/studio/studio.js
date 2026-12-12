@@ -102,7 +102,7 @@
 
   // ── app state, polling, routing ───────────────────────────────────────────
   const app = { state: null, timers: [], view: "" };
-  const every = (ms, fn) => { const id = setInterval(fn, ms); app.timers.push(id); return id; };
+  const every = (ms, fn) => { const id = setInterval(() => { if (!document.hidden) fn(); }, ms); app.timers.push(id); return id; };  // no polling in a hidden tab
   const stopTimers = () => { app.timers.forEach(clearInterval); app.timers = []; };
 
   const isPhone = () => !!app.state && app.state.access === "phone";
@@ -1540,10 +1540,6 @@
     }
     return showInViewer(js, f.file_id, { ev: id, loc: i.loc, label: i.label });
   }
-  function labelFor(f, id) {
-    const tb = Object.entries(f.title_block || {}).find(([, v]) => v.evidence === id);
-    return tb ? tb[0].replace(/_/g, " ") : evInfo(pageJs, id).label;
-  }
 
   /* Highlight a value (or one evidence line) in the shown text, without innerHTML. */
   function markText(root, needle) {
@@ -2789,10 +2785,9 @@
       });
       ctx.globalAlpha = 1;
     }
-    let raf;
-    const loop = () => { tick(); paint(); raf = requestAnimationFrame(loop); };
+    // stops by itself once the graph leaves the page
+    const loop = () => { if (!canvas.isConnected) return; tick(); paint(); requestAnimationFrame(loop); };
     loop();
-    app.timers.push(setInterval(() => { if (!document.body.contains(canvas)) cancelAnimationFrame(raf); }, 1000));
 
     const toWorld = (e) => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left - view.x) / view.k, y: (e.clientY - r.top - view.y) / view.k }; };
     const hit = (p) => nodes.find((n) => (n.x - p.x) ** 2 + (n.y - p.y) ** 2 < ((radius(n) + 4) / view.k) ** 2);

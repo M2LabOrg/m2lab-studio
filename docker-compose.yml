@@ -23,8 +23,7 @@ services:
       # Where the port is published: anything beyond 127.0.0.1 means other devices need pairing
       - M2LAB_PUBLISHED_ON=${BIND_ADDRESS:-127.0.0.1}
     volumes:
-      # Persist logs and the search index outside the container
-      - ./client/logs:/app/client/logs
+      # Persist the search index outside the container
       - ./client/kb_data:/app/client/kb_data
       - ./inbox:/data/inbox
       - ./outbox:/data/outbox

@@ -20,7 +20,6 @@ from datetime import datetime
 
 import numpy as np
 
-from . import models as mdl
 from .data import parse_date
 
 _CHANGE = re.compile(

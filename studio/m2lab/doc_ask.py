@@ -12,7 +12,6 @@ and file content is marked untrusted.
 
 from __future__ import annotations
 
-import json
 import math
 import re
 from collections import Counter
@@ -90,17 +89,6 @@ def pick(question: str, passages: list[dict], k: int = MAX_PASSAGES) -> list[dic
     return [passages[i] for i in best]
 
 
-def _text(resp) -> str:
-    """The answer text, also from models that return a list of content blocks (reasoning plus text)."""
-    c = getattr(resp, "content", "")
-    if isinstance(c, str):
-        return c
-    if isinstance(c, list):
-        return "".join(b.get("text", "") if isinstance(b, dict) and b.get("type") == "text" else b if isinstance(b, str) else ""
-                       for b in c)
-    return json.dumps(c)
-
-
 def _source(p: dict) -> dict:
     return {"id": p["id"], "file": p["file"], "file_id": p["file_id"], "page": p["page"], "loc": p["loc"],
             "label": p["label"], "excerpt": p["text"][:300]}
@@ -148,6 +136,7 @@ def answer_document(question: str, s: Settings, files: list[dict], history: list
 
     from langchain_core.messages import AIMessage, HumanMessage
 
+    from .ask import message_text
     from .llm import make_model
 
     ctx = "\n\n".join(f"[{p['id']}] ({p['loc'] or p['kind']})\n{p['text']}" for p in chosen)
@@ -166,16 +155,12 @@ def answer_document(question: str, s: Settings, files: list[dict], history: list
 
     def call(tokens: int):
         # thinking models spend tokens before they answer: give room, and ask for little thinking where supported
-        try:
-            model = make_model(s, policy, max_tokens=tokens, reasoning={"effort": "low"})
-        except TypeError:
-            model = make_model(s, policy, max_tokens=tokens)
-        return model.invoke(msgs)
+        return make_model(s, policy, max_tokens=tokens, reasoning={"effort": "low"}).invoke(msgs)
 
     try:
         budget.before_call()
         resp = call(4000)
-        if not _text(resp).strip():
+        if not message_text(resp).strip():
             budget.before_call()
             resp = call(12000)
     except Exception as exc:
@@ -186,7 +171,7 @@ def answer_document(question: str, s: Settings, files: list[dict], history: list
     pol.audit({"purpose": "ask_document", "provider": s.provider, "model": s.model, "chars_sent": len(context),
                "redactions": counts, "input_tokens": usage.get("input_tokens"),
                "output_tokens": usage.get("output_tokens"), "blocked": False}, policy)
-    text = _text(resp).strip()
+    text = message_text(resp).strip()
     if not text:
         flat = [(" ".join(p["text"].split()), p["id"]) for p in chosen[:4]]
         text = "The model returned an empty answer. These passages match best:\n\n" + "\n".join(

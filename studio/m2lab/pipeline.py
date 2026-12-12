@@ -63,7 +63,6 @@ class JobState(TypedDict, total=False):
     mode_label: str
     agent_stats: dict
     guard: dict
-    review_reasons: list[str]
     review: dict
     status: str
     outputs: dict
@@ -302,7 +301,7 @@ class Pipeline:
             else:
                 reasons.append("This recipe asks you to approve every drop")
         if self.s.hitl == "off" or not reasons:
-            return {"review": {"action": "auto", "note": ""}, "review_reasons": reasons}
+            return {"review": {"action": "auto", "note": ""}}
         payload = {
             "job_id": state["job_id"],
             "reasons": reasons,
@@ -367,7 +366,7 @@ class Pipeline:
         return {"files": files, "findings": findings,
                 "review": {"action": decision.get("action", "approve"), "note": decision.get("note", "")[:500],
                            "verdicts": list(verdicts.values()), "markups": markups},
-                "review_reasons": reasons, "forecast_plans": out_plans}
+                "forecast_plans": out_plans}
 
     # ── forecasting ─────────────────────────────────────────────────────────
     def _forecastable(self, state: JobState) -> list[tuple[dict, str]]:

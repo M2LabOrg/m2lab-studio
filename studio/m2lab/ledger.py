@@ -41,6 +41,8 @@ STATUS_TEXT = {
 # so stopping there would leave them in place while the job said nothing was published.
 STOPPABLE = {"queued", "extracting", "checking", "planning", "thinking", "forecasting"}
 FINAL = {"done", "rejected", "skipped", "failed", "cancelled"}
+# Still being worked on: the file must not be moved yet.
+BUSY = STOPPABLE | {"publishing", "stopping"}
 
 
 class JobCancelled(BaseException):
@@ -219,11 +221,6 @@ class Ledger:
             d["detail"] = json.loads(d["detail"] or "{}")
             out.append(d)
         return out
-
-    def latest_event_id(self) -> int:
-        with self._conn() as c:
-            row = c.execute("SELECT MAX(id) AS m FROM events").fetchone()
-        return int(row["m"] or 0)
 
     # ── human-in-the-loop decisions ─────────────────────────────────────────
     def put_decision(self, job_id: str, decision: dict) -> None:

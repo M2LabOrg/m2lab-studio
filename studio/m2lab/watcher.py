@@ -42,10 +42,6 @@ def _slug(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "-", name).strip("-")[:40].lower() or "file"
 
 
-class InboxError(ValueError):
-    pass
-
-
 PROJECT_MARKER = ".m2lab-project"
 
 
@@ -328,15 +324,3 @@ class Inbox:
         finally:
             observer.stop()
             observer.join(timeout=5)
-
-    def drain(self) -> None:
-        """Process everything queued now (used by `m2lab run` and tests)."""
-        self.scan_existing()
-        time.sleep(0)  # entries are settled immediately below
-        with self.lock:
-            entries = list(self.pending)
-            self.pending.clear()
-        for e in entries:
-            self.submit(e)
-        while self.work_once(timeout=0.1):
-            pass

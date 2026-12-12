@@ -259,4 +259,3 @@ def parse_receipt(lines: list[tuple[str, str]], ocr: list[dict] | None = None) -
     return {"score": round(min(score, 1.0), 2), "fields": fields}
 
 
-FIELD_ORDER = ["merchant", "date", "total", "currency", "tax", "category", "payment", "trip"]

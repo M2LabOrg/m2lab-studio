@@ -42,7 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # access_guard, next t
 from m2lab import policy as pol  # noqa: E402  (stdlib-only modules)
 from m2lab import recipes as rec  # noqa: E402
 from m2lab.graph_store import GraphStore  # noqa: E402
-from m2lab.ledger import Ledger  # noqa: E402
+from m2lab.ledger import BUSY, Ledger  # noqa: E402
 from m2lab.settings import ALLOWED_EXTENSIONS, PRODUCT_NAME, load_settings, save_setup  # noqa: E402
 
 log = logging.getLogger("m2lab.studio")
@@ -366,27 +366,27 @@ def _job_dir(job_id: str) -> Path:
 @bp.route("/api/studio/jobs")
 def jobs():
     rows = ledger().list_jobs(limit=max(1, min(500, request.args.get("limit", 100, type=int) or 100)))
-    pr = projects()
-    for r in rows:
-        r["project"] = pr.project_for_path(r.get("source", ""))
+    for r, pid in zip(rows, projects().projects_for_paths([r.get("source", "") for r in rows])):
+        r["project"] = pid
     pid = request.args.get("project")
     if pid and pid != "all":
         rows = [r for r in rows if r["project"] == pid]
+    outbox = S().outbox
     for r in rows:
-        r["doc"] = _doc_card(r["id"])
+        r["doc"] = _doc_card(r["id"], outbox)
     return jsonify(rows)
 
 
 _DOC_CARDS: dict[str, tuple[float, dict]] = {}
 
 
-def _doc_card(job_id: str) -> dict:
+def _doc_card(job_id: str, outbox: Path) -> dict:
     """What the inbox shows for a job's file: its own title, page count and a first-page thumbnail.
 
     Read from the job's result (or what was read while waiting for review), cached until that file changes."""
     if not JOB_ID.match(job_id):
         return {}
-    d = S().outbox / job_id
+    d = outbox / job_id
     src = next((d / n for n in ("result.json", "pending.json") if (d / n).exists()), None)
     if src is None:
         return {}
@@ -629,15 +629,6 @@ def job_source(job_id, file_id):
     return resp
 
 
-@bp.route("/api/studio/jobs/<job_id>/review")
-def job_review(job_id):
-    """What the paused job is waiting for (title blocks to confirm, reasons)."""
-    row = ledger().get_job(job_id)
-    if not row:
-        abort(404)
-    return jsonify(row.get("review") or {})
-
-
 def _frac(v) -> float:
     try:
         x = float(v)
@@ -770,9 +761,6 @@ def rerun(job_id):
     return jsonify({"ok": True, "job_id": new_id})
 
 
-_BUSY = {"queued", "extracting", "checking", "planning", "thinking", "forecasting", "publishing", "stopping"}
-
-
 @bp.route("/api/studio/jobs/<job_id>/move", methods=["POST"])
 def move_job(job_id):
     """Move a job's file into another project (or out of every project, back to the inbox).
@@ -781,7 +769,7 @@ def move_job(job_id):
     row = ledger().get_job(job_id)
     if not row:
         abort(404)
-    if row["status"] in _BUSY:
+    if row["status"] in BUSY:
         return jsonify({"error": "This file is still being worked on. Wait until it is done, or stop it first."}), 409
     pid = str((request.get_json(force=True, silent=True) or {}).get("project") or "all")
     pr = projects()
@@ -894,7 +882,6 @@ def upload():
 
 
 # ── phone scanner: clean a page photo, then file receipts / pages into the inbox ─────────
-SCAN_KINDS = {"receipt", "book", "note", "document"}
 MAX_SCAN_PAGES = 30
 
 
@@ -937,7 +924,7 @@ def scan_file():
 
     s = S()
     kind = request.form.get("kind", "document")
-    if kind not in SCAN_KINDS:
+    if kind not in scan.KINDS:
         return jsonify({"error": "Unknown kind of scan."}), 400
     photos = request.files.getlist("pages")[:MAX_SCAN_PAGES]
     if not photos:
