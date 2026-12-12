@@ -3,9 +3,9 @@
 Lets the existing chat (or Claude Desktop, VS Code ...) ask relationship
 questions across every file processed by the inbox agent:
 
-    graph_search("which assemblies use DV-1042?")
-    where_used("DV-1042")
-    revisions("DV-1042")
+    graph_search("which assemblies use AC-1042?")
+    where_used("AC-1042")
+    revisions("AC-1042")
 
 Every fact comes with its source file and location, so answers can be cited.
 
