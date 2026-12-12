@@ -3556,13 +3556,11 @@
     const LAYOUT_NAMES = [["cloud", "Cloud"], ["tree", "Tree"], ["radial", "Radial"]];
     main.innerHTML = `
       <div class="row g-head"><h1>Knowledge graph</h1>
+        <form class="g-tools" id="gform" role="search"><label class="sr-only" for="gq">Search the graph</label>
+          <input type="search" id="gq" placeholder="Find a person, figure, part, concept…"><button class="btn" type="submit">Find</button></form>
         <div class="seg g-looks" role="group" aria-label="Look">${LOOKS.map(([k, l]) => `<button type="button" data-look="${k}" aria-pressed="${k === look}">${l}</button>`).join("")}</div>
         <label class="g-scope"><span class="sr-only">Show</span><select id="gproj" aria-label="Which project">${proj.list.map((p) => `<option value="${h(p.id)}"${p.id === scope.project ? " selected" : ""}>${p.builtin ? "All projects" : h(p.name)}</option>`).join("")}</select></label></div>
-      <p class="lede">Everything Studio found in your files and how it connects: people, sections, figures, formulas, references, parts and drawings. Click anything to see where it comes from.</p>
-      <form class="row g-tools" id="gform" role="search"><label class="sr-only" for="gq">Search the graph</label>
-        <input type="search" id="gq" placeholder="Find a person, figure, part, concept…"><button class="btn" type="submit">Find</button>
-        <span class="spacer"></span><span class="small muted" id="gstat"></span></form>
-      <div class="g-chips" id="gchips" role="group" aria-label="Show these kinds"></div>
+      <p class="small muted g-sub">Everything Studio found in your files and how it connects. Click anything to see where it comes from. <span id="gstat"></span></p>
       <div class="graph-box" id="gbox"><canvas id="gc" role="img" aria-label="Knowledge graph"></canvas>
         <div class="g-ctl"><button type="button" class="btn sm ghost" id="gfit" title="Fit everything in view">Fit</button><button type="button" class="btn sm ghost" id="gplus" aria-label="Zoom in">+</button><button type="button" class="btn sm ghost" id="gminus" aria-label="Zoom out">−</button>
           <span class="g-sep" aria-hidden="true"></span>
@@ -3571,7 +3569,8 @@
         <div class="g-time" id="gtime" hidden><button type="button" class="btn sm ghost" id="gplay" aria-label="Play: watch the graph grow">▶</button>
           <label class="sr-only" for="grange">Show the graph as it was</label><input type="range" id="grange" min="0" max="1000" value="1000"><span class="small" id="gwhen">Now</span></div>
         <p class="g-hint small" id="ghint" hidden></p>
-        <div class="side card" id="gside" hidden></div></div>`;
+        <div class="side card" id="gside" hidden></div>
+        <div class="g-chips" id="gchips" role="group" aria-label="Show these kinds"></div></div>`;
     let data = { nodes: [], edges: [] }, g = null, times = [];
     const fmtTime = (t) => new Date(t).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
     const load = async (q) => {

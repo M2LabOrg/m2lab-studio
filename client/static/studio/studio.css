@@ -1127,3 +1127,20 @@ ul.lessons li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .g-time input[type=range] { width: 180px; accent-color: #1d1d1f; }
 .g-time #gwhen { min-width: 90px; color: #6e6c66; }
 .ans-gbox { position: relative; height: 280px; margin: 8px 0 4px; border: 1px solid rgba(0, 0, 0, 0.08); border-radius: 12px; background: #fff; overflow: hidden; }
+/* graph page: one header row, the kinds as a slim list inside the map, the map fills the screen */
+.g-head { flex-wrap: wrap; row-gap: 8px; }
+.g-head h1 { margin: 0 8px 0 0; }
+.g-head .g-tools { display: flex; gap: 6px; flex: 1 1 280px; margin-left: auto; max-width: 440px; }
+.g-head .g-tools input[type=search] { flex: 1 1 auto; min-width: 0; }
+.g-head .g-looks { margin-left: 0; }
+.g-sub { margin: 4px 0 10px; }
+.g-sub #gstat::before { content: "· "; }
+.g-sub #gstat:empty::before { content: ""; }
+#gbox.graph-box { height: max(420px, calc(100vh - 150px)); }
+#gbox .g-chips { position: absolute; top: 10px; right: 10px; z-index: 2; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 2px; margin: 0;
+  max-height: calc(100% - 20px); overflow: auto; padding: 6px; background: rgba(255, 255, 255, 0.88); border: 1px solid var(--line); border-radius: 12px; }
+#gbox .g-chip { border: 0; background: none; padding: 3px 8px; font-size: 12px; border-radius: 8px; justify-content: flex-start; }
+#gbox .g-chip:hover { background: rgba(0, 0, 0, 0.04); }
+#gbox .g-chip span { margin-left: auto; padding-left: 10px; }
+#gbox .side:not([hidden]) ~ .g-chips { display: none; }
+#gbox .side { z-index: 3; }
