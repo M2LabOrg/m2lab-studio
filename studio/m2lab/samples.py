@@ -1,11 +1,11 @@
 """Generate realistic sample files for the quickstart demo.
 
-* ``DV-1042_mounting-bracket.pdf``  a part drawing with a deliberate revision
+* ``AC-1042_mounting-bracket.pdf``  a part drawing with a deliberate revision
   mismatch and missing general tolerance (the review should catch both)
 * ``pump-assembly/``                a package: assembly drawing with a BOM, the
   purchasing BOM spreadsheet (quantity mismatch!) and a spec with an e-mail
   address (redacted before any model sees it)
-* ``DV-1050_drive-shaft.dxf``       a CAD drawing with real DIMENSION entities
+* ``AC-1050_drive-shaft.dxf``       a CAD drawing with real DIMENSION entities
 * ``supplier-note.txt``             contains a prompt-injection attempt; the
                                     agent must treat it as data
 
@@ -54,7 +54,7 @@ def make_bracket_pdf(path: Path) -> None:
 
     W, H = landscape(A3)
     c = canvas.Canvas(str(path), pagesize=(W, H))
-    c.setTitle("DV-1042 Mounting bracket")
+    c.setTitle("AC-1042 Mounting bracket")
     _border(c, W, H)
     # front view: plate with holes
     c.rect(140, 330, 420, 220)
@@ -91,7 +91,7 @@ def make_bracket_pdf(path: Path) -> None:
     for i, (r, d, dt, by) in enumerate(rows):
         c.drawString(820, 746 - i * 12, f"{r}      {d:<36} {dt}    {by}")
     _title_block(c, 820, 40, 330, [
-        ("DRAWING NO", "DV-1042"), ("TITLE", "MOUNTING BRACKET"),
+        ("DRAWING NO", "AC-1042"), ("TITLE", "MOUNTING BRACKET"),
         ("REV", "B"), ("SCALE", "1:2"),
         ("MATERIAL", "S355JR"), ("SHEET", "1 OF 1"),
         ("DATE", "2026-10-07"), ("UNITS", "MM"),
@@ -108,7 +108,7 @@ def make_assembly_pdf(path: Path) -> None:
 
     W, H = landscape(A3)
     c = canvas.Canvas(str(path), pagesize=(W, H))
-    c.setTitle("DV-2000 Pump assembly")
+    c.setTitle("AC-2000 Pump assembly")
     _border(c, W, H)
     c.circle(330, 450, 120)
     c.circle(330, 450, 40)
@@ -125,13 +125,13 @@ def make_assembly_pdf(path: Path) -> None:
     c.setFont("Helvetica-Bold", 8)
     c.drawString(820, 520, "ITEM   PART NO        DESCRIPTION                  QTY")
     c.setFont("Helvetica", 8)
-    bom = [("1", "DV-2001", "PUMP HOUSING EN-GJL-250", "1"), ("2", "DV-1042", "MOUNTING BRACKET", "2"),
-           ("3", "DV-1050", "DRIVE SHAFT 42CrMo4", "1"), ("4", "ISO-4017-M8x30", "HEX BOLT M8x30 8.8", "8"),
+    bom = [("1", "AC-2001", "PUMP HOUSING EN-GJL-250", "1"), ("2", "AC-1042", "MOUNTING BRACKET", "2"),
+           ("3", "AC-1050", "DRIVE SHAFT 42CrMo4", "1"), ("4", "ISO-4017-M8x30", "HEX BOLT M8x30 8.8", "8"),
            ("5", "SKF-6205-2RS", "DEEP GROOVE BALL BEARING", "2")]
     for i, (it, pn, d, q) in enumerate(bom):
         c.drawString(820, 506 - i * 12, f"{it:<6} {pn:<16} {d:<30} {q}")
     _title_block(c, 820, 40, 330, [
-        ("DRAWING NO", "DV-2000"), ("TITLE", "CENTRIFUGAL PUMP ASSEMBLY"),
+        ("DRAWING NO", "AC-2000"), ("TITLE", "CENTRIFUGAL PUMP ASSEMBLY"),
         ("REV", "A"), ("SCALE", "1:5"), ("SHEET", "1 OF 1"), ("DATE", "2026-11-20"),
         ("UNITS", "MM"), ("PROJECTION", "FIRST ANGLE"), ("DRAWN", "A. KOVAC"), ("CHECKED", "M. LEE"),
     ])
@@ -146,11 +146,11 @@ def make_bom_xlsx(path: Path) -> None:
     ws = wb.active
     ws.title = "BOM"
     ws.append(["Item", "Part No", "Description", "Material", "Qty", "Supplier"])
-    for row in [(1, "DV-2001", "Pump housing", "EN-GJL-250", 1, "Castings Ltd"),
-                (2, "DV-1042", "Mounting bracket", "S355JR", 4, "In-house"),
-                (3, "DV-1050", "Drive shaft", "42CrMo4", 1, "In-house"),
+    for row in [(1, "AC-2001", "Pump housing", "EN-GJL-250", 1, "Castings Ltd"),
+                (2, "AC-1042", "Mounting bracket", "S355JR", 4, "In-house"),
+                (3, "AC-1050", "Drive shaft", "42CrMo4", 1, "In-house"),
                 (4, "ISO-4017-M8x30", "Hex bolt M8x30 8.8", "Steel 8.8", 8, "Fasteners Co"),
-                (6, "DV-2009", "Shaft seal kit", "FKM", 1, "SealTech")]:
+                (6, "AC-2009", "Shaft seal kit", "FKM", 1, "SealTech")]:
         ws.append(list(row))
     wb.save(path)
 
@@ -165,8 +165,8 @@ def make_spec_docx(path: Path) -> None:
     for t in [
         "The pump shall deliver 12 m3/h at 32 m head.",
         "Drawings shall follow ISO 128 and ISO 7200 and state general tolerances per ISO 2768-m.",
-        "Bracket DV-1042 shall be hot dip galvanised per ISO 1461.",
-        "Shaft DV-1050 material shall be 42CrMo4, quenched and tempered.",
+        "Bracket AC-1042 shall be hot dip galvanised per ISO 1461.",
+        "Shaft AC-1050 material shall be 42CrMo4, quenched and tempered.",
         "Bearings shall be SKF-6205-2RS or approved equivalent.",
         "Each delivery shall include a material certificate EN 10204 3.1.",
     ]:
@@ -195,7 +195,7 @@ def make_shaft_dxf(path: Path) -> None:
     msp.add_linear_dim(base=(60, 30), p1=(60, 15), p2=(180, 15), dxfattribs={"layer": "DIMS"}).render()
     msp.add_linear_dim(base=(-25, 0), p1=(0, -12.5), p2=(0, 12.5), angle=90, text="Ø25 g6",
                        dxfattribs={"layer": "DIMS"}).render()
-    for i, t in enumerate(["DRAWING NO: DV-1050", "TITLE: DRIVE SHAFT", "REV: A", "SCALE: 1:1",
+    for i, t in enumerate(["DRAWING NO: AC-1050", "TITLE: DRIVE SHAFT", "REV: A", "SCALE: 1:1",
                            "MATERIAL: 42CrMo4", "DATE: 2026-11-02", "UNITS: MM",
                            "GENERAL TOLERANCES: ISO 2768-m", "DRAWN: A. KOVAC"]):
         msp.add_text(t, height=3, dxfattribs={"layer": "TITLE"}).set_placement((150, -40 - i * 5))
@@ -222,11 +222,11 @@ def generate(target: Path) -> list[Path]:
     pkg = target / "pump-assembly"
     pkg.mkdir(exist_ok=True)
     made = []
-    for fn, p in [(make_bracket_pdf, target / "DV-1042_mounting-bracket.pdf"),
-                  (make_assembly_pdf, pkg / "DV-2000_pump-assembly.pdf"),
-                  (make_bom_xlsx, pkg / "DV-2000_purchasing-BOM.xlsx"),
+    for fn, p in [(make_bracket_pdf, target / "AC-1042_mounting-bracket.pdf"),
+                  (make_assembly_pdf, pkg / "AC-2000_pump-assembly.pdf"),
+                  (make_bom_xlsx, pkg / "AC-2000_purchasing-BOM.xlsx"),
                   (make_spec_docx, pkg / "TS-2000_pump-specification.docx"),
-                  (make_shaft_dxf, target / "DV-1050_drive-shaft.dxf"),
+                  (make_shaft_dxf, target / "AC-1050_drive-shaft.dxf"),
                   (make_injection_note, target / "supplier-note.txt")]:
         fn(p)
         made.append(p)
