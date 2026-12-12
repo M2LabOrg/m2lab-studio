@@ -221,7 +221,7 @@ class Inbox:
             return None
         fp = fingerprint(sources)
         if not reprocess:
-            prev = self.ledger.seen_fingerprint(fp)
+            prev = self.ledger.seen_fingerprint(fp, folder=str(entry.parent))
             if prev:
                 log.info("Already processed %s as %s", entry.name, prev)
                 return prev
