@@ -66,3 +66,13 @@ updates:
       github-actions:
         patterns: ["*"]
     open-pull-requests-limit: 1
+
+  # Docker — the pinned python base image in the Dockerfile
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
+    rebase-strategy: disabled
+    labels:
+      - dependencies
+    open-pull-requests-limit: 1

@@ -2,6 +2,8 @@ services:
 
   # ── Main application ────────────────────────────────────────────────────────
   app:
+    # `make demo` downloads this ready-made image; if it can't, it builds one from this folder instead.
+    image: ${M2LAB_IMAGE:-ghcr.io/m2laborg/m2lab-studio:latest}
     build: .
     ports:
       # Localhost only. For phone access on your Wi-Fi, see docs/studio/phone-access.md.

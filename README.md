@@ -31,6 +31,7 @@ get processed. The first run takes a few minutes; if Python is missing, it offer
 
 **Prefer Docker?** Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) ("Apple silicon" on an M-series Mac),
 open it once and wait for *Engine running*. Then open a **new** Terminal window and run `make demo`.
+It downloads a ready-made image instead of building one, so it starts much sooner.
 
 Stuck? See [the install guide](docs/studio/install.md).
 

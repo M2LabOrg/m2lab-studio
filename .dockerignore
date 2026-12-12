@@ -17,3 +17,7 @@ outbox/
 m2lab-policy.yaml
 **/.state/
 client/kb_data/
+**/.venv/
+**/.env
+**/*.db
+.github/

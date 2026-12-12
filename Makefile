@@ -4,7 +4,7 @@ USER_PATH := $(PATH)
 export M2LAB_USER_PATH := $(USER_PATH)
 export PATH := $(PATH):/usr/local/bin:/opt/homebrew/bin:$(HOME)/.docker/bin:/Applications/Docker.app/Contents/Resources/bin
 
-.PHONY: setup start stop restart logs shell build studio demo hooks check-data security test need-docker run-local demo-local
+.PHONY: setup start stop restart logs shell build studio studio-build pull demo hooks check-data security test need-docker run-local demo-local
 
 ## First-time setup: choose model, build image, pull model
 setup: hooks need-docker
@@ -65,8 +65,24 @@ build: need-docker
 shell: need-docker
 	docker compose exec app /bin/bash
 
-## M2Lab Studio: build and start, then open http://localhost:5001/studio
-studio: need-docker
+## Download the ready-made image (falls back to building it here if the download fails)
+pull: need-docker
+	@if docker compose pull app 2>/dev/null; then echo "Using the ready-made image."; \
+	elif docker image inspect "$${M2LAB_IMAGE:-ghcr.io/m2laborg/m2lab-studio:latest}" >/dev/null 2>&1; then \
+		echo "Couldn't check for a newer image, so using the one you already have."; \
+	else echo "Couldn't download the ready-made image, so building it here (5 to 10 minutes, first time only)."; \
+		docker compose build app; fi
+
+## M2Lab Studio: get the image and start, then open http://localhost:5001/studio
+studio: need-docker pull
+	@mkdir -p inbox outbox
+	docker compose up -d
+	@echo ""
+	@echo "M2Lab Studio is running at http://localhost:$${PORT:-5001}/studio"
+	@echo "Drop files in ./inbox or drag them onto the page."
+
+## Same, but built from this folder (use after changing the code)
+studio-build: need-docker
 	@mkdir -p inbox outbox
 	docker compose up -d --build
 	@echo ""
