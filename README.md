@@ -64,6 +64,8 @@ Every AI call, from the agent and from the chat, passes a **local policy gateway
 - Dropped files are treated as untrusted: prompt-injection text is flagged and the file is held for you; the agent has no shell and cannot write outside its workspace.
 - Binds to `localhost`. Phone access is opt-in with a pairing code.
 
+**Privacy:** M2Lab collects nothing. Cloud models see the (redacted) text you send them; use a local model to keep everything on your computer. See [PRIVACY.md](PRIVACY.md).
+
 Details: [docs/studio/security-model.md](docs/studio/security-model.md) · [docs/studio/policy-gateway.md](docs/studio/policy-gateway.md)
 
 > **Use at your own risk.** M2Lab Studio is free software provided "as is", without warranty (see [LICENSE](LICENSE)).

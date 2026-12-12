@@ -24,6 +24,10 @@ updates:
     rebase-strategy: disabled
     labels:
       - dependencies
+    ignore:
+      # mcp 2.x removes mcp.server.fastmcp, which every server uses
+      - dependency-name: mcp
+        update-types: ["version-update:semver-major"]
     groups:
       studio:
         patterns: ["*"]
@@ -41,6 +45,10 @@ updates:
     rebase-strategy: disabled
     labels:
       - dependencies
+    ignore:
+      # mcp 2.x removes mcp.server.fastmcp, which every server uses
+      - dependency-name: mcp
+        update-types: ["version-update:semver-major"]
     groups:
       mcp-servers:
         patterns: ["*"]
