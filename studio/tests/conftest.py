@@ -20,6 +20,13 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("M2LAB_POLICY", str(tmp_path / "policy.yaml"))
     monkeypatch.setenv("M2LAB_LLM_PROVIDER", "none")
     (tmp_path / "inbox").mkdir()
+
+    import m2lab.models as om
+
+    def _no_network():
+        raise OSError("tests never fetch the OpenRouter model list")
+
+    monkeypatch.setattr(om, "_fetch", _no_network)
     return tmp_path
 
 
