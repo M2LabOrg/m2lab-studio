@@ -1,7 +1,7 @@
 # Policy gateway
 
 One local policy decides what may leave your computer. It applies to **every** AI
-call: the inbox agent and its subagents, recipe drafting, *Ask*, and the classic chat.
+call: the inbox agent and its subagents, recipe drafting, forecast planning and *Ask*.
 Edit it in **Studio → Settings → Privacy and safety policy**, or in
 `m2lab-policy.yaml` (start from [`m2lab-policy.example.yaml`](../../m2lab-policy.example.yaml);
 `M2LAB_POLICY` points to another path). With no file, safe defaults apply.

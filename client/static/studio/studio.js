@@ -105,8 +105,12 @@
   const every = (ms, fn) => { const id = setInterval(fn, ms); app.timers.push(id); return id; };
   const stopTimers = () => { app.timers.forEach(clearInterval); app.timers = []; };
 
+  const isPhone = () => !!app.state && app.state.access === "phone";
+
   async function loadState() {
     app.state = await api("/state");
+    document.body.classList.toggle("phone-mode", isPhone());
+    if (isPhone()) return app.state;  // a paired phone is a scanner: no settings, stats or files
     $("#model-pill").textContent = app.state.settings.model_label;
     const n = app.state.stats.needs_review || 0;
     const b = $("#badge-review");
@@ -136,6 +140,13 @@
       await loadState();
     } catch (e) {
       main.innerHTML = `<div class="empty"><h1>Can't reach ${h("the Studio")}</h1><p>${h(e.message)}</p></div>`;
+      return;
+    }
+    if (isPhone()) {
+      if (r.name !== "scan") history.replaceState(null, "", "#/scan");
+      $$(".nav").forEach((a) => a.toggleAttribute("aria-current", a.dataset.route === "scan"));
+      viewScan();
+      document.title = `Scan · ${app.state.product}`;
       return;
     }
     const skipped = localStorage.getItem("m2lab.setup") === "skipped";
@@ -538,7 +549,9 @@
     const kindInfo = SCAN_KINDS.find(([k]) => k === st.kind) || SCAN_KINDS[0];
     main.innerHTML = `
       <h1>Scan</h1>
-      <p class="lede">Snap receipts, book pages or notes with your phone. ${h(app.state.product)} flattens each page, reads it on this computer and files it.</p>
+      <p class="lede">${isPhone()
+        ? `Snap receipts, book pages or notes. They go to the computer that runs ${h(app.state.product)}, which reads and files them. Check the results there.`
+        : `Snap receipts, book pages or notes with your phone. ${h(app.state.product)} flattens each page, reads it on this computer and files it.`}</p>
       <div class="seg scan-kinds" role="group" aria-label="What are you scanning?">${SCAN_KINDS.map(([k, l]) => `<button type="button" data-kind="${k}" aria-pressed="${k === st.kind}">${h(l)}</button>`).join("")}</div>
       <p class="small muted scan-about">${h(kindInfo[2])}</p>
       <div class="scan-meta">
@@ -553,10 +566,10 @@
         <label class="btn">From photos<input type="file" id="scan-lib" accept="image/*" multiple class="sr-only"></label>
         ${st.kind === "receipt" ? `<button class="btn ghost sm" type="button" id="scan-sample">Try a sample receipt</button>` : ""}
       </div>
-      ${sc.ocr ? "" : `<p class="small muted">Text in photos is read by your AI model. To read it on this computer instead, install the scan extra (see Settings).</p>`}
+      ${sc.ocr || isPhone() ? "" : `<p class="small muted">Text in photos is read by your AI model. To read it on this computer instead, install the scan extra (see Settings).</p>`}
       <ol class="scan-pages" id="scan-pages" aria-live="polite"></ol>
       <div class="scan-go" id="scan-go"></div>
-      <h2 class="scan-h">Recent scans</h2>
+      <h2 class="scan-h">${isPhone() ? "Sent from this phone" : "Recent scans"}</h2>
       <div class="jobs" id="scan-jobs"></div>`;
     $$("[data-kind]").forEach((b) => b.addEventListener("click", () => {
       st.kind = b.dataset.kind; localStorage.setItem("m2lab.scan.kind", st.kind); viewScan();
@@ -676,16 +689,33 @@
       const n = st.pages.length;
       toast(st.kind === "receipt" ? `${n} receipt${n === 1 ? "" : "s"} sent. You'll be asked to check ${n === 1 ? "it" : "them"} in a moment.`
         : "Pages saved. The text is being read now.");
+      if (isPhone()) rememberSent(st.kind, group, n);
       st.pages = [];
-      if (!r.ocr && app.state.settings.provider === "none") setTimeout(() => toast("No OCR or AI model is set up, so the text can't be read yet."), 3300);
+      if (!r.ocr && app.state.settings && app.state.settings.provider === "none") setTimeout(() => toast("No OCR or AI model is set up, so the text can't be read yet."), 3300);
     } catch (e) { toast(e.message); }
     st.busy = false;
     viewScan();
   }
 
+  // A paired phone cannot list jobs (results stay on the computer), so it keeps
+  // its own short note of what it sent, on the phone only.
+  const SENT_KEY = "m2lab.scan.sent";
+  const sentList = () => { try { return JSON.parse(localStorage.getItem(SENT_KEY) || "[]"); } catch { return []; } };
+  function rememberSent(kind, group, n) {
+    localStorage.setItem(SENT_KEY, JSON.stringify([{ kind, group, n, at: Date.now() }, ...sentList()].slice(0, 8)));
+  }
+
   async function drawScanJobs() {
     const box = $("#scan-jobs");
     if (!box) return;
+    if (isPhone()) {
+      const sent = sentList();
+      const what = (e) => e.kind === "receipt" ? `${e.n} receipt${e.n === 1 ? "" : "s"}` : `${e.n} page${e.n === 1 ? "" : "s"} (${e.kind})`;
+      box.innerHTML = sent.length
+        ? `<ul class="plain small">${sent.map((e) => `<li>${h(what(e))}${e.group ? ` · ${h(e.group)}` : ""} · <span class="muted">${h(new Date(e.at).toLocaleString())}</span></li>`).join("")}</ul>`
+        : `<p class="small muted">Nothing sent from this phone yet.</p>`;
+      return;
+    }
     let jobs;
     try { jobs = await api("/jobs"); } catch { return; }
     if (!box.isConnected) return;
@@ -2977,7 +3007,7 @@
 
       <h2>Phone</h2>
       <div class="card stack">${pairing && pairing.enabled
-        ? `<p>Phone access is on. Pairing code: <strong class="mono">${h(pairing.code)}</strong></p><p class="small muted">On your phone (same Wi-Fi), open <span class="mono">http://&lt;this computer's address&gt;:5001/pair?code=${h(pairing.code)}</span>, then "Add to Home Screen".</p>`
+        ? `<p>${pairing.phone_access ? "Phone access is on." : "Other devices can reach this app, so they need pairing."} Pairing code: <strong class="mono">${h(pairing.code)}</strong></p><p class="small muted">On your phone (same Wi-Fi), open <span class="mono">http://&lt;this computer's address&gt;:5001/pair?code=${h(pairing.code)}</span>, then "Add to Home Screen". A paired phone can only scan: it sends pages and receipts in, and cannot see results, files or settings.</p>${pairing.owner_code ? `<p class="small muted">If this computer's own browser is asked to pair (with Docker it arrives over the network), use the owner code instead, which gives full access: <strong class="mono">${h(pairing.owner_code)}</strong>. Never use it on a phone.</p>` : ""}`
         : `<p class="small">Phone access is off, so the Studio only answers this computer. ${h(pairing ? pairing.hint : "")}</p>`}</div>`;
 
     $$("[data-prov]").forEach((b) => b.addEventListener("click", () => {

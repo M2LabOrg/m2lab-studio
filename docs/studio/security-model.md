@@ -44,24 +44,24 @@ retention and no training, and writes an audit log without content.
 **Secrets**
 - API keys come from `.env`, environment variables, or the first-run screen, which saves
   them to `outbox/.state/settings.json` with file mode 600. They are never written to the
-  repository, never sent back to the browser (the classic chat's `/api/config` now masks
-  them too), and are scrubbed from logs and the audit file.
+  repository, never sent back to the browser, and are scrubbed from logs and the audit
+  file.
 - MCP servers are started with a minimal environment that does not include API keys.
 
 **Web app**
 - Listens on `127.0.0.1` by default; Docker publishes the port on localhost only.
-- Debug mode is off by default; the Flask secret key is random unless you set one;
-  websockets are same-origin.
+- Debug mode is off by default; the Flask secret key is random unless you set one.
+- The app is the Studio only. The older classic chat (folder browser, script runner,
+  software installers, web scraping UI) was removed, and `/` opens the Studio.
 - Studio API: state-changing requests need an `X-M2Lab: 1` header (a cross-site page
   cannot send it), strict Content Security Policy, no inline scripts, frame and sniffing
   protection, downloads limited to known result files in the job's own folder.
-- Writes from another website are refused for the whole app, classic chat included: a
-  request whose `Origin` or `Sec-Fetch-Site` shows it came from another site gets a 403,
-  so a web page cannot make the app install software, run code or change settings.
+- Writes from another website are refused: a request whose `Origin` or `Sec-Fetch-Site`
+  shows it came from another site gets a 403, so a web page cannot change anything here.
 - Whenever other devices can reach the app (phone access on, or `BIND_ADDRESS` / `HOST`
-  beyond 127.0.0.1), every non-local request needs the pairing code, including the
-  classic chat and its websocket ([phone-access.md](phone-access.md)). Wrong codes are
-  rate limited. If the Studio cannot load, the classic chat refuses other devices.
+  beyond 127.0.0.1), every non-local request needs pairing
+  ([phone-access.md](phone-access.md)). Wrong codes are rate limited. The app does not
+  start without these checks.
 - DNS rebinding is blocked: requests must name `localhost`, an IP address, a `*.local`
   name, or a host you list in `M2LAB_ALLOWED_HOSTS`.
 - A saved API key is only used with the provider and server it was entered for:
@@ -75,12 +75,11 @@ retention and no training, and writes an audit log without content.
 - Images sent to a vision model (off by default) are not redacted.
 - Prompt-injection detection is heuristic. The design limits what a manipulated agent can
   do, and a human approves; it does not make injection impossible.
-- There are no user accounts: a paired device can do everything this computer can,
-  including changing settings and, in the classic chat, running scripts. Pair only your
-  own devices, keep the app on localhost or a trusted network, and delete the pairing
-  code to revoke them.
-- The classic chat (`/`) is older code with a wider feature set (folder access, scripts,
-  web scraping); the hardening above applies to its LLM calls, binding and key handling.
+- There are no user accounts. A paired phone is a scanner: it can send in pages and
+  receipts, and cannot read results, ask questions, approve or change settings. Only
+  this computer (or a browser paired with the separate owner code) has full access.
+  Pair only your own devices, keep the app on localhost or a trusted network, and delete
+  the pairing code to revoke phones.
 
 M2Lab Studio is free software provided "as is", without warranty. You use it at your
 own risk and are responsible for the data you send to third-party AI providers.

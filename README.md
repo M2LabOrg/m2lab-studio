@@ -109,8 +109,6 @@ M2Lab Studio is built on the DEVAN MCP servers in this repository. Each is an in
 { "mcpServers": { "devan-document": { "command": "python", "args": ["-m", "mcp_project.server"] } } }
 ```
 
-The classic chat UI is still at http://localhost:5001/.
-
 ## Contributing
 
 Contributions are welcome! Please open an issue first to discuss what you'd like to change. See [CONTRIBUTING.md](CONTRIBUTING.md).

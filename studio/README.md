@@ -13,7 +13,7 @@ then starts it. Afterwards, `source .venv/bin/activate` gives you the `m2lab` co
 
 | Command | What it does |
 |---|---|
-| `m2lab studio` | Start the web app (Studio at `/studio`, classic chat at `/`) with the inbox worker |
+| `m2lab studio` | Start the web app (the Studio at `/studio`) with the inbox worker |
 | `m2lab demo` | Copy sample files into the inbox and watch it (no browser) |
 | `m2lab watch` | Watch the inbox and process what lands in it |
 | `m2lab run PATH...` | Process files or folders once and print a summary (`--hitl always` to review on the terminal) |

@@ -14,8 +14,6 @@ services:
       # Point to native Ollama on the Mac host — uses Apple GPU (Metal) automatically.
       # Start it with: ollama serve   (in a separate terminal before make start)
       - OLLAMA_HOST=http://host.docker.internal:11434
-      # Host home path — lets the app translate container paths back to host paths for citations
-      - HOST_HOME=${HOME}
       # Persist the RAG index across container restarts
       - INDEXER_DB=/app/client/kb_data/indexer.db
       # M2Lab Studio: drop files in ./inbox, results appear in ./outbox
@@ -24,19 +22,11 @@ services:
       - M2LAB_PHONE_ACCESS=${M2LAB_PHONE_ACCESS:-0}
       # Where the port is published: anything beyond 127.0.0.1 means other devices need pairing
       - M2LAB_PUBLISHED_ON=${BIND_ADDRESS:-127.0.0.1}
-      # Optional: set your GitHub Copilot PAT here (or in .env)
-      # - github_copilot_token=your_token_here
     volumes:
-      # Persist user projects, logs, and KB index outside the container
-      - ./client/projects:/app/client/projects
+      # Persist logs and the search index outside the container
       - ./client/logs:/app/client/logs
       - ./client/kb_data:/app/client/kb_data
       - ./inbox:/data/inbox
       - ./outbox:/data/outbox
-      # Mount host home directory read-only so users can index any local folder.
-      # Inside the container, host paths appear under /host/home/.
-      # Example: ~/Documents/reports → /host/home/Documents/reports
-      - ~/:/host/home:ro
-      # Mount external volumes (LaCie and other /Volumes drives)
-      - /Volumes:/host/volumes:ro
+      # Only the inbox and outbox are shared: the container cannot see the rest of your computer.
     restart: unless-stopped

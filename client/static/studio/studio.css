@@ -67,11 +67,13 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .badge { margin-left: auto; background: var(--accent); color: var(--accent-ink); font-size: 12px; border-radius: 99px; padding: 0 7px; font-weight: 600; }
 .rail-foot { margin-top: auto; display: grid; gap: 8px; padding: 0 10px; font-size: 13px; color: var(--muted); }
 .model-pill { display: block; max-width: 100%; overflow-wrap: anywhere; }
-.classic { color: var(--muted); }
 .theme-switch { justify-self: start; border: 0; background: none; padding: 0; color: var(--muted); text-decoration: underline; cursor: pointer; font-size: 13px; }
 .theme-switch:hover { color: var(--ink); }
 main:focus-visible { outline: none; }  /* main takes focus on navigation; the skip link and controls carry the visible focus */
 main { padding: 40px clamp(16px, 5vw, 64px) 96px; max-width: 1080px; width: 100%; margin: 0 auto; outline: none; }
+
+/* a paired phone is a scanner: only the Scan view */
+body.phone-mode .nav:not([data-route="scan"]), body.phone-mode .model-pill { display: none; }
 
 @media (max-width: 760px) {
   .app { grid-template-columns: minmax(0, 1fr); }
@@ -83,6 +85,8 @@ main { padding: 40px clamp(16px, 5vw, 64px) 96px; max-width: 1080px; width: 100%
   .nav[aria-current="page"] { box-shadow: none; background: transparent; color: var(--accent-text); }
   .badge { position: absolute; top: 0; right: 2px; margin: 0; }
   main { padding: 20px 16px 110px; }
+  body.phone-mode .rail { display: none; }  /* one view: no tab bar */
+  body.phone-mode main { padding-bottom: 40px; }
 }
 
 /* ── type & primitives ──────────────────────────────────── */

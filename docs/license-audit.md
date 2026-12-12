@@ -104,18 +104,14 @@
 
 ---
 
-## Client UI (`client/`)
+## Web app (`client/`)
 
 | Package | Version spec | License | Compatible? |
 |---|---|---|---|
-| flask | ≥3.0.0 | BSD-3-Clause | ✅ |
-| flask-socketio | ≥5.3.5 | MIT | ✅ |
-| python-socketio | ≥5.10.0 | MIT | ✅ |
-| requests | ≥2.32.3 | Apache 2.0 | ✅ |
-| mcp | ≥1.0.0 | MIT | ✅ |
-| python-dotenv | ≥1.0.0 | BSD-3-Clause | ✅ |
-| httpx | ≥0.27.0 | BSD-3-Clause | ✅ |
-| python-docx | ≥1.1.0 | MIT | ✅ |
+| flask | ≥3.1.3 | BSD-3-Clause | ✅ |
+| python-dotenv | ≥1.2.2 | BSD-3-Clause | ✅ |
+
+The older classic chat and its Socket.IO, requests, httpx and python-docx dependencies were removed.
 
 ---
 

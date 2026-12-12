@@ -12,7 +12,7 @@ servers/           Production MCP servers (each with mcp_project/ subdirectory)
   prompt-engineering/ Prompt templates and PDF summarisation
   guardrail/       LLM output safety validation
   webdesign/       React website generation
-client/            DEVAN Agent web UI (Flask + Socket.IO)
+client/            M2Lab Studio web app (Flask): app.py, studio_routes.py, access_guard.py
 misc/              Demos, learning notebooks, scratch work
 docs/              Project documentation
 ```
@@ -27,12 +27,12 @@ uv sync
 uv run <server_name>.py
 ```
 
-## Running the Client UI
+## Running the Studio
 
 ```bash
-cd client
-./start.sh
-# Opens at http://localhost:5001
+pip install -e "./studio[dev]" -r client/requirements.txt
+m2lab studio
+# Opens at http://localhost:5001/studio (the old classic chat has been removed)
 ```
 
 ## Conventions
@@ -42,4 +42,3 @@ cd client
 - Package manager: `uv`
 - Each server has its own `pyproject.toml` and `uv.lock` in `mcp_project/`
 - Design system: "Zen Design System" (Japanese minimalist)
-- Server paths in `client/config.json` use absolute paths

@@ -46,7 +46,7 @@ EOF
 | pydantic | 2.14 | MIT | Structured outputs |
 | PyYAML | 6.0 | MIT | Policy file |
 | python-dotenv | 1.2 | BSD-3-Clause | `.env` loading |
-| Flask / Flask-SocketIO | 3.1 / 5.7 | BSD-3-Clause / MIT | Web app (existing) |
+| Flask | 3.1 | BSD-3-Clause | Web app |
 | requests / httpx | 2.34 / 0.29 | Apache-2.0 / BSD-3-Clause | HTTP |
 | numpy | 2.5 | BSD-3-Clause (and 0BSD, MIT, Zlib, CC0 parts) | Forecasting harness models and metrics |
 
@@ -90,19 +90,6 @@ the files.
 |---|---|---|
 | Fraunces (The Fraunces Project Authors) | SIL OFL 1.1 | Headings and the wordmark |
 | Inter (The Inter Project Authors) | SIL OFL 1.1 | Body text |
-
-## Scripts bundled with the classic chat
-
-Served from `client/static/vendor/` instead of public CDNs, so the classic chat
-loads no third-party code and works offline. Copied unchanged from npm; see
-`client/static/vendor/LICENSES.md`.
-
-| Package | Version | Licence | Used for |
-|---|---|---|---|
-| socket.io-client | 4.5.4 | MIT | Chat connection |
-| marked | 18.4.1 | MIT | Markdown in answers |
-| DOMPurify | 3.5.1 | Apache-2.0 (dual MPL-2.0) | Strips scripts from rendered answers |
-| highlight.js (@highlightjs/cdn-assets) | 11.9.0 | BSD-3-Clause | Code highlighting |
 
 ## Other parts of the repository
 

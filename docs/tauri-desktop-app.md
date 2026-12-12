@@ -1,5 +1,9 @@
 # Tauri Desktop App
 
+> **On hold.** This desktop wrapper was built for the older classic chat, which has been
+> removed, and it is not maintained or security reviewed. Use `m2lab studio` or Docker
+> instead. The notes below describe how it used to work.
+
 Wraps the existing Flask + Socket.IO backend in a native desktop application using [Tauri](https://tauri.app). No changes were needed to `client/app.py`.
 
 ## How it works
