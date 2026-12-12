@@ -1830,7 +1830,7 @@
       e.preventDefault();
       try {
         const c = await api(`/chats/${enc(a.dataset.chat)}`);
-        Object.assign(chat, { id: c.id, saved: c.saved, history: [], turns: c.messages.map((m) => (m.role === "user" ? { role: "user", text: m.text } : { role: "bot", text: m.text, sources: m.sources, suggestions: m.suggestions, note: m.mode === "offline" ? "No model connected: these are the matching facts, not a summary." : m.note })) });
+        Object.assign(chat, { id: c.id, saved: c.saved, history: [], turns: c.messages.map((m) => (m.role === "user" ? { role: "user", text: m.text } : { role: "bot", text: m.text || "No answer came back from the model. Ask again to get one.", sources: m.sources, suggestions: m.suggestions, note: m.mode === "offline" ? "No model connected: these are the matching facts, not a summary." : m.note })) });
         $("#ws-temp").checked = !chat.saved;
         drawThread(); drawChats();
       } catch (err) { toast(err.message); }
@@ -1966,7 +1966,7 @@
     drawThread();
     try {
       const r = await api("/ask", { method: "POST", body: { question: text, project: proj.id, chat_id: chat.id, history: chat.saved ? [] : chat.history } });
-      Object.assign(bot, { pending: false, text: r.answer, sources: r.sources, suggestions: r.suggestions, note: r.mode === "offline" ? "No model connected: these are the matching facts, not a summary." : r.note || "" });
+      Object.assign(bot, { pending: false, text: r.answer || "No answer came back from the model. Try again, or pick another model in Settings.", sources: r.sources, suggestions: r.suggestions, note: r.mode === "offline" ? "No model connected: these are the matching facts, not a summary." : r.note || "" });
       chat.history.push({ role: "user", content: text }, { role: "assistant", content: r.answer });
     } catch (e) {
       Object.assign(bot, { pending: false, text: e.message });
