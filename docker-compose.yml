@@ -22,6 +22,9 @@ services:
       - M2LAB_INBOX=/data/inbox
       - M2LAB_OUTBOX=/data/outbox
       - M2LAB_PHONE_ACCESS=${M2LAB_PHONE_ACCESS:-0}
+      # For the "Use your phone" QR code: the port phones use, and optionally this computer's address
+      - M2LAB_PUBLIC_PORT=${PORT:-5001}
+      - M2LAB_LAN_ADDRESS=${M2LAB_LAN_ADDRESS:-}
       # Where the port is published: anything beyond 127.0.0.1 means other devices need pairing
       - M2LAB_PUBLISHED_ON=${BIND_ADDRESS:-127.0.0.1}
     volumes:
