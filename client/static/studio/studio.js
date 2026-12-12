@@ -3197,11 +3197,244 @@
   const nodeName = (n) => (/^(figure|table|formula)$/.test(n.type) && String(n.label).includes(" · ") ? String(n.label).split(" · ").pop() : String(n.label));
   const HUBS = new Set(["project", "document", "drawing"]);
 
+  /* ── graph looks: Glow (2D, force-graph) and 3D space (3d-force-graph), both MIT, served from this computer ── */
+  const GLOW = {
+    project: "#ffb547", document: "#5ee08a", file: "#a8b0bf", person: "#5cc8ff", journal: "#c6e06a", section: "#e8c98a",
+    figure: "#3ff0e0", table: "#f0d24a", formula: "#c58cff", reference: "#ff7ab8", concept: "#8fe0b0", drawing: "#ff9d4a",
+    part: "#ffb86b", revision: "#c58cff", material: "#f0d24a", standard: "#6fa8ff", assembly: "#ff9d4a", supplier: "#a8b0bf",
+  };
+  const glowOf = (t) => GLOW[t] || "#cfd6e4";
+  const _scripts = {};
+  const loadScript = (src) => _scripts[src] || (_scripts[src] = new Promise((ok, fail) => {
+    const s = document.createElement("script");
+    s.src = src; s.onload = ok; s.onerror = () => { delete _scripts[src]; fail(new Error("Could not load the graph view. Reload the page.")); };
+    document.head.appendChild(s);
+  }));
+  const VENDOR = "/static/studio/vendor/";
+
+  /* What both new looks share: filtering by kind, the side panel, "How is it connected to…", and clean-up. */
+  function lookModel(data, scope) {
+    const all = data.nodes.map((n) => ({ ...n }));
+    const byId = Object.fromEntries(all.map((n) => [n.id, n]));
+    const allLinks = data.edges.filter((e) => byId[e.src] && byId[e.dst]).map((e) => ({ source: e.src, target: e.dst, rel: e.rel }));
+    const m = { byId, focus: null, path: null, linking: null, near: new Set() };
+    m.view = () => {
+      const keep = all.filter((n) => !scope.hidden.has(n.type));
+      const ok = new Set(keep.map((n) => n.id));
+      const links = allLinks.filter((l) => ok.has(l.source.id || l.source) && ok.has(l.target.id || l.target));
+      const deg = {};
+      links.forEach((l) => { const a = l.source.id || l.source, b = l.target.id || l.target; deg[a] = (deg[a] || 0) + 1; deg[b] = (deg[b] || 0) + 1; });
+      keep.forEach((n) => { n.deg = deg[n.id] || 0; });
+      $("#gstat").textContent = keep.length ? `${keep.length} things · ${links.length} links` : "";
+      return { nodes: keep, links };
+    };
+    const lid = (x) => (x && x.id) || x;
+    m.setFocus = (n, links) => {
+      m.focus = n; m.near = new Set();
+      if (m.path) { m.path.forEach((id) => m.near.add(id)); return; }
+      if (!n) return;
+      m.near.add(n.id);
+      links.forEach((l) => { if (lid(l.source) === n.id) m.near.add(lid(l.target)); if (lid(l.target) === n.id) m.near.add(lid(l.source)); });
+    };
+    m.onPath = (l) => m.path && Math.abs(m.path.indexOf(lid(l.source)) - m.path.indexOf(lid(l.target))) === 1 && m.path.includes(lid(l.source)) && m.path.includes(lid(l.target));
+    m.lit = (l) => (m.path ? m.onPath(l) : m.focus && (lid(l.source) === m.focus.id || lid(l.target) === m.focus.id));
+    m.connect = (a, b) => {
+      const adj = {};
+      allLinks.forEach((l) => { const s = lid(l.source), t = lid(l.target); (adj[s] = adj[s] || []).push(t); (adj[t] = adj[t] || []).push(s); });
+      const prev = { [a.id]: null }, q = [a.id];
+      while (q.length && !(b.id in prev)) { const c = q.shift(); (adj[c] || []).forEach((d) => { if (!(d in prev)) { prev[d] = c; q.push(d); } }); }
+      m.linking = null;
+      const hint = $("#ghint");
+      hint.hidden = false;
+      if (!(b.id in prev)) { m.path = null; hint.textContent = `“${nodeName(a)}” and “${nodeName(b)}” are not connected in this view.`; return null; }
+      const ids = [];
+      for (let c = b.id; c; c = prev[c]) ids.unshift(c);
+      m.path = ids;
+      const steps = ids.map((id) => nodeName(byId[id]));
+      hint.innerHTML = `${h(steps.join(" → "))} <button type="button" class="linkish" data-ask="${h(`How is ${steps[0]} connected to ${steps[steps.length - 1]}? Explain the link in plain words.`)}">Explain it</button>`;
+      $("#gside").hidden = true;
+      return ids;
+    };
+    m.startLink = (n) => {
+      m.linking = n;
+      const hint = $("#ghint");
+      hint.hidden = false;
+      hint.textContent = `Now click another thing to see how it connects to “${nodeName(n)}”. Press Esc to stop.`;
+    };
+    m.clear = () => { m.path = null; m.linking = null; $("#ghint").hidden = true; };
+    // stop the animation once the graph leaves the page
+    m.watch = (box, destroy) => {
+      const t = setInterval(() => { if (!box.isConnected || !box.querySelector(".g-live")) { clearInterval(t); try { destroy(); } catch { /* gone */ } } }, 1000);
+      const esc = (e) => { if (!box.isConnected) return document.removeEventListener("keydown", esc); if (e.key === "Escape") m.clear(); };
+      document.addEventListener("keydown", esc);
+    };
+    return m;
+  }
+
+  async function drawGlow(data, scope) {
+    await loadScript(VENDOR + "force-graph.min.js");
+    const box = $("#gbox"), host = document.createElement("div");
+    host.className = "g-live";
+    box.prepend(host);
+    const m = lookModel(data, scope);
+    let v = m.view();
+    const fg = window.ForceGraph()(host)
+      .width(box.clientWidth).height(box.clientHeight)
+      .backgroundColor("rgba(0,0,0,0)")
+      .graphData(v)
+      .nodeId("id").nodeLabel(() => "")
+      .nodeRelSize(1)
+      .nodeVal((n) => (n.type === "project" ? 260 : HUBS.has(n.type) ? 150 : 22 + n.deg * 10))
+      .linkColor((l) => (m.lit(l) ? "rgba(255,255,255,0.85)" : m.focus || m.path ? "rgba(140,160,200,0.08)" : "rgba(140,170,220,0.22)"))
+      .linkWidth((l) => (m.lit(l) ? 1.6 : 0.6))
+      .linkCurvature(0.12)
+      .linkDirectionalParticles((l) => (m.lit(l) ? 4 : 1))
+      .linkDirectionalParticleWidth((l) => (m.lit(l) ? 3 : 1.6))
+      .linkDirectionalParticleSpeed(0.005)
+      .linkDirectionalParticleColor((l) => glowOf((m.byId[(l.target && l.target.id) || l.target] || {}).type))
+      .d3VelocityDecay(0.3)
+      .cooldownTime(6000)
+      .nodeCanvasObject((n, ctx, k) => {
+        const r = Math.sqrt(n.type === "project" ? 260 : HUBS.has(n.type) ? 150 : 22 + n.deg * 10);
+        const dim = (m.focus || m.path) && !m.near.has(n.id);
+        const c = glowOf(n.type);
+        ctx.globalAlpha = dim ? 0.18 : 1;
+        // glow: a soft halo, then a bright core
+        const g = ctx.createRadialGradient(n.x, n.y, r * 0.2, n.x, n.y, r * 2.6);
+        g.addColorStop(0, c + "cc"); g.addColorStop(0.35, c + "44"); g.addColorStop(1, c + "00");
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(n.x, n.y, r * 2.6, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = c; ctx.beginPath(); ctx.arc(n.x, n.y, r * 0.75, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "#ffffff"; ctx.globalAlpha *= 0.85; ctx.beginPath(); ctx.arc(n.x - r * 0.2, n.y - r * 0.2, r * 0.25, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = dim ? 0.18 : 1;
+        if (n === m.focus) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5 / k; ctx.beginPath(); ctx.arc(n.x, n.y, r * 1.25, 0, Math.PI * 2); ctx.stroke(); }
+        const show = HUBS.has(n.type) || m.near.has(n.id) || k > 3.2 || (n.type === "person" && k > 1.4);
+        if (show && !dim) {
+          const fs = (HUBS.has(n.type) ? 13 : 11) / k;
+          ctx.font = `${HUBS.has(n.type) ? 600 : 400} ${fs}px system-ui, sans-serif`;
+          const txt = nodeName(n).slice(0, HUBS.has(n.type) ? 42 : 28) + (nodeName(n).length > (HUBS.has(n.type) ? 42 : 28) ? "…" : "");
+          ctx.fillStyle = HUBS.has(n.type) ? "#ffffff" : "rgba(220,230,245,0.85)";
+          ctx.shadowColor = "rgba(0,0,0,0.9)"; ctx.shadowBlur = 4;
+          ctx.fillText(txt, n.x + r + 3 / k, n.y + fs / 3);
+          ctx.shadowBlur = 0;
+        }
+        ctx.globalAlpha = 1;
+      })
+      .nodePointerAreaPaint((n, color, ctx) => { const r = Math.sqrt(HUBS.has(n.type) ? 150 : 22 + n.deg * 10) + 3; ctx.fillStyle = color; ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, Math.PI * 2); ctx.fill(); })
+      .onNodeHover((n) => { host.style.cursor = n ? "pointer" : "grab"; if (!m.focus && !m.path) { m.setFocus(n || null, v.links); } })
+      .onNodeClick((n) => {
+        if (m.linking && n.id !== m.linking.id) { m.connect(m.linking, n); m.setFocus(null, v.links); refresh(); fg.zoomToFit(900, 80, (x) => m.near.has(x.id)); return; }
+        select(n.id);
+      })
+      .onBackgroundClick(() => { m.clear(); m.setFocus(null, v.links); $("#gside").hidden = true; refresh(); });
+    fg.d3Force("charge").strength((n) => (HUBS.has(n.type) ? -320 : -60));
+    fg.d3Force("link").distance((l) => (HUBS.has((l.source || {}).type) && HUBS.has((l.target || {}).type) ? 140 : 45));
+    let fitted = false;
+    fg.onEngineStop(() => { if (!fitted) { fitted = true; fg.zoomToFit(800, 50); } });
+    setTimeout(() => { if (!fitted) fg.zoomToFit(800, 50); }, 1500);
+    const refresh = () => fg.linkDirectionalParticles(fg.linkDirectionalParticles()).nodeCanvasObject(fg.nodeCanvasObject());
+    function select(id) {
+      m.clear();
+      const n = id && m.byId[id];
+      if (!n) return;
+      m.setFocus(n, v.links); refresh();
+      fg.centerAt(n.x + 60 / Math.max(1, fg.zoom()), n.y, 900); fg.zoom(Math.max(2.4, fg.zoom()), 900);
+      showNode(n.id, { focus: () => fg.zoomToFit(900, 80, (x) => m.near.has(x.id)), link: () => m.startLink(n) });
+    }
+    m.watch(box, () => fg._destructor());
+    return {
+      refilter: () => { v = m.view(); fg.graphData(v); },
+      fit: () => fg.zoomToFit(700, 50),
+      zoom: (f) => fg.zoom(fg.zoom() * f, 400),
+      select,
+    };
+  }
+
+  async function draw3D(data, scope) {
+    await loadScript(VENDOR + "graph3d.js");
+    const { ForceGraph3D, SpriteText, UnrealBloomPass, THREE } = window.M2Graph3D;
+    const box = $("#gbox"), host = document.createElement("div");
+    host.className = "g-live";
+    box.prepend(host);
+    const m = lookModel(data, scope);
+    let v = m.view();
+    const size = (n) => (n.type === "project" ? 9 : HUBS.has(n.type) ? 6.5 : 2.4 + Math.min(4, n.deg * 0.6));
+    const fg = ForceGraph3D({ controlType: "orbit" })(host)
+      .width(box.clientWidth).height(box.clientHeight)
+      .backgroundColor("#020309")
+      .showNavInfo(false)
+      .graphData(v)
+      .nodeId("id").nodeLabel(() => "")
+      .nodeThreeObject((n) => {
+        const g = new THREE.Group();
+        const dim = (m.focus || m.path) && !m.near.has(n.id);
+        const mat = new THREE.MeshBasicMaterial({ color: glowOf(n.type), transparent: true, opacity: dim ? 0.15 : 1 });
+        g.add(new THREE.Mesh(new THREE.SphereGeometry(size(n), 20, 20), mat));
+        if (!dim && (HUBS.has(n.type) || n.type === "person" || m.near.has(n.id))) {
+          const t = new SpriteText(nodeName(n).slice(0, 40), HUBS.has(n.type) ? 5 : 3.4, "#ffffff");
+          t.fontFace = "system-ui, sans-serif"; t.fontWeight = HUBS.has(n.type) ? "600" : "400";
+          t.material.depthWrite = false;
+          t.position.set(0, size(n) + 4, 0);
+          g.add(t);
+        }
+        return g;
+      })
+      .linkColor((l) => (m.lit(l) ? "#ffffff" : "#5a78b0"))
+      .linkOpacity(0.35)
+      .linkWidth((l) => (m.lit(l) ? 1.2 : 0))
+      .linkDirectionalParticles((l) => (m.lit(l) ? 5 : 2))
+      .linkDirectionalParticleWidth((l) => (m.lit(l) ? 2.4 : 1.3))
+      .linkDirectionalParticleSpeed(0.006)
+      .linkDirectionalParticleColor((l) => glowOf((m.byId[(l.target && l.target.id) || l.target] || {}).type))
+      .onNodeHover((n) => { host.style.cursor = n ? "pointer" : "grab"; })
+      .onNodeClick((n) => {
+        if (m.linking && n.id !== m.linking.id) { m.connect(m.linking, n); refresh(); return; }
+        select(n.id);
+      })
+      .onBackgroundClick(() => { m.clear(); m.setFocus(null, v.links); $("#gside").hidden = true; refresh(); });
+    fg.d3Force("charge").strength((n) => (HUBS.has(n.type) ? -260 : -40));
+    const bloom = new UnrealBloomPass(new THREE.Vector2(box.clientWidth, box.clientHeight), 1.25, 0.5, 0.22);
+    fg.postProcessingComposer().addPass(bloom);
+    // a slow drift until the person touches it
+    let spin = false;
+    host.addEventListener("pointerdown", () => { spin = false; }, { once: true });
+    host.addEventListener("wheel", () => { spin = false; }, { once: true, passive: true });
+    fg.cooldownTime(4000).onEngineStop(() => { fg.zoomToFit(900, 30); setTimeout(() => { if (host.isConnected && !m.focus) spin = true; }, 1000); });
+    setTimeout(() => fg.zoomToFit(900, 30), 1200);
+    const t = setInterval(() => {
+      if (!host.isConnected) return clearInterval(t);
+      if (!spin) return;
+      const c = fg.camera().position, a = 0.0025;
+      fg.cameraPosition({ x: c.x * Math.cos(a) - c.z * Math.sin(a), z: c.x * Math.sin(a) + c.z * Math.cos(a) });
+    }, 30);
+    const refresh = () => fg.nodeThreeObject(fg.nodeThreeObject()).linkWidth(fg.linkWidth()).linkDirectionalParticles(fg.linkDirectionalParticles());
+    function select(id) {
+      m.clear();
+      const n = id && m.byId[id];
+      if (!n) return;
+      spin = false;
+      m.setFocus(n, v.links); refresh();
+      const d = 90, r = 1 + d / Math.max(1, Math.hypot(n.x, n.y, n.z));
+      fg.cameraPosition({ x: n.x * r, y: n.y * r, z: n.z * r }, n, 1400);  // fly to it
+      showNode(n.id, { focus: () => fg.zoomToFit(1000, 60, (x) => m.near.has(x.id)), link: () => m.startLink(n) });
+    }
+    m.watch(box, () => { clearInterval(t); fg._destructor(); });
+    return {
+      refilter: () => { v = m.view(); fg.graphData(v); },
+      fit: () => fg.zoomToFit(800, 40),
+      zoom: (f) => { const c = fg.camera().position; fg.cameraPosition({ x: c.x / f, y: c.y / f, z: c.z / f }, undefined, 400); },
+      select,
+    };
+  }
+
   async function viewGraph(r) {
     await loadProjects();
     const scope = { project: proj.id, hidden: new Set(JSON.parse(localStorage.getItem("m2lab.graph.hidden") || "[]")) };
+    const LOOKS = [["map", "Map"], ["glow", "Glow"], ["3d", "3D space"]];
+    let look = localStorage.getItem("m2lab.graph.look") || "map";
+    if (!LOOKS.some(([k]) => k === look)) look = "map";
     main.innerHTML = `
       <div class="row g-head"><h1>Knowledge graph</h1>
+        <div class="seg g-looks" role="group" aria-label="Look">${LOOKS.map(([k, l]) => `<button type="button" data-look="${k}" aria-pressed="${k === look}">${l}</button>`).join("")}</div>
         <label class="g-scope"><span class="sr-only">Show</span><select id="gproj" aria-label="Which project">${proj.list.map((p) => `<option value="${h(p.id)}"${p.id === scope.project ? " selected" : ""}>${p.builtin ? "All projects" : h(p.name)}</option>`).join("")}</select></label></div>
       <p class="lede">Everything Studio found in your files and how it connects: people, sections, figures, formulas, references, parts and drawings. Click anything to see where it comes from.</p>
       <form class="row g-tools" id="gform" role="search"><label class="sr-only" for="gq">Search the graph</label>
@@ -3219,15 +3452,36 @@
       if (scope.project !== "all") qs.set("project", scope.project);
       try { data = await api(`/graph?${qs}`); } catch (e) { toast(e.message); data = { nodes: [], edges: [] }; }
       chips();
-      g = drawGraph(data, scope);
+      await draw();
       const focus = route().q.get("focus");
       if (focus && g) g.select(focus);
     };
+    async function draw() {
+      const box = $("#gbox");
+      $$(".g-live", box).forEach((x) => x.remove());
+      $("#gside").hidden = true; $("#ghint").hidden = true;
+      box.classList.toggle("dark", look !== "map");
+      $("#gc").hidden = look !== "map" || false;
+      if (look === "map" || !data.nodes.length) { $("#gc").hidden = false; g = drawGraph(data, scope); return; }
+      // the map's own animation stops once its canvas is replaced
+      const fresh = $("#gc").cloneNode(false);
+      $("#gc").replaceWith(fresh);
+      fresh.hidden = true;
+      try { g = await (look === "glow" ? drawGlow : draw3D)(data, scope); }
+      catch (e) { toast(e.message); look = "map"; box.classList.remove("dark"); fresh.hidden = false; g = drawGraph(data, scope); }
+    }
+    $$("[data-look]").forEach((b) => b.addEventListener("click", () => {
+      look = b.dataset.look;
+      localStorage.setItem("m2lab.graph.look", look);
+      $$("[data-look]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      draw();
+    }));
     function chips() {
       const count = {};
       data.nodes.forEach((n) => { count[n.type] = (count[n.type] || 0) + 1; });
       const kinds = Object.keys(count).sort((a, b) => count[b] - count[a]);
-      $("#gchips").innerHTML = kinds.map((k) => `<button type="button" class="g-chip" data-kind="${h(k)}" aria-pressed="${!scope.hidden.has(k)}"><i style="background:${colorOf(k)}"></i>${h(kindName(k))} <span>${count[k]}</span></button>`).join("");
+      $("#gchips").innerHTML = kinds.map((k) => `<button type="button" class="g-chip" data-kind="${h(k)}" aria-pressed="${!scope.hidden.has(k)}"><i data-c="${h(k)}"></i>${h(kindName(k))} <span>${count[k]}</span></button>`).join("");
+      $$("#gchips i").forEach((i) => { i.style.background = colorOf(i.dataset.c); });  // the page's CSP refuses style="" attributes
       $$("[data-kind]").forEach((b) => b.addEventListener("click", () => {
         const k = b.dataset.kind;
         if (scope.hidden.has(k)) scope.hidden.delete(k); else scope.hidden.add(k);
@@ -3467,7 +3721,7 @@
       const groups = {};
       d.edges.forEach((e) => { const out = e.src === id; const k = `${out ? "" : "← "}${e.rel.replace(/_/g, " ")}`; (groups[k] = groups[k] || []).push({ id: out ? e.dst : e.src, e }); });
       side.innerHTML = `
-        <div class="row"><span class="g-kind"><i style="background:${colorOf(n.type)}"></i>${h(kindName(n.type).replace(/s$/, ""))}</span><span class="spacer"></span><button class="btn ghost sm" type="button" id="gclose" aria-label="Close">✕</button></div>
+        <div class="row"><span class="g-kind"><i data-c="${h(n.type)}"></i>${h(kindName(n.type).replace(/s$/, ""))}</span><span class="spacer"></span><button class="btn ghost sm" type="button" id="gclose" aria-label="Close">✕</button></div>
         <h3>${h(nodeName(n))}</h3>
         ${props.caption ? `<p class="small">${h(props.caption)}</p>` : ""}
         ${props.latex ? `<p class="g-latex mono small">${h(props.latex)}</p>` : ""}
@@ -3479,6 +3733,7 @@
           <button class="btn sm ghost" type="button" id="gfocus">Focus</button>
           <button class="btn sm ghost" type="button" id="glink" title="Pick another thing to see the path between them">How is it connected to…</button>
         </div>`;
+      $$(".g-kind i", side).forEach((i) => { i.style.background = colorOf(i.dataset.c); });
       $("#gclose").addEventListener("click", () => { side.hidden = true; });
       $("#gfocus").addEventListener("click", () => act && act.focus());
       $("#glink").addEventListener("click", () => act && act.link());

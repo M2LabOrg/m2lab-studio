@@ -1111,3 +1111,18 @@ ul.lessons li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .g-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .ans-graph { display: flex; align-items: center; gap: 6px; color: var(--muted); margin: 6px 0 0; }
 .ans-graph svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; flex: none; }
+
+/* graph looks: Glow and 3D space */
+.g-looks { margin-left: auto; }
+.g-live { position: absolute; inset: 0; }
+.graph-box.dark { background: radial-gradient(ellipse at 50% 35%, #142038 0%, #070b16 60%, #03050a 100%); border-color: #1b2640; }
+.graph-box.dark .g-ctl .btn { background: rgba(20,30,52,.85); color: #dfe8f7; border-color: #2a3a5c; }
+.graph-box.dark .g-hint { background: rgba(14,22,40,.92); color: #e6eefb; border-color: #2a3a5c; }
+.graph-box.dark .side.card { background: rgba(12,18,34,.88); color: #e6eefb; border: 1px solid #2a3a5c; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: 0 10px 40px rgba(0,0,0,.5); }
+.graph-box.dark .side .muted, .graph-box.dark .g-rel, .graph-box.dark .g-kind { color: #9fb0cc; }
+.graph-box.dark .side a, .graph-box.dark .side .linkish { color: #7fd4ff; }
+.graph-box.dark .g-latex { background: rgba(255,255,255,.06); }
+.graph-box.dark .side .btn { background: rgba(255,255,255,.06); color: #e6eefb; border-color: #33466e; }
+.graph-box.dark .side .btn:hover { background: rgba(255,255,255,.12); }
+.g-head .g-scope { margin-left: 0; }
+.graph-box.dark .scene-tooltip, .graph-box.dark .float-tooltip-kap { display: none; }
