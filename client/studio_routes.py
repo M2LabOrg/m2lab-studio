@@ -22,6 +22,7 @@ from __future__ import annotations
 import errno
 import hmac
 import json
+from datetime import datetime, timezone
 import logging
 import os
 import re
@@ -314,6 +315,24 @@ def setup():
             clean["model"] = mid
         elif not om.ID_SHAPE.match(typed):
             return jsonify({"error": om.explain(typed, [])}), 400
+    if isinstance(data.get("vision_model"), str):
+        eyes = data["vision_model"].strip()[:300]
+        if eyes and provider == "openrouter":
+            from m2lab import models as om
+
+            found, _src = om.list_models(S().outbox) if _catalog_allowed() else ([], "off")
+            if found:
+                mid, sugg = om.resolve(eyes, found)
+                if not mid:
+                    return jsonify({"error": "Eyes model: " + om.explain(eyes, sugg), "suggestions": sugg}), 400
+                hit = next((m for m in found if m["id"] == mid), {})
+                if hit and not hit.get("vision"):
+                    return jsonify({"error": f"{hit.get('name', mid)} reads text only, so it cannot be the eyes model. "
+                                             "Pick a model marked Sees images."}), 400
+                eyes = mid
+            elif not om.ID_SHAPE.match(eyes):
+                return jsonify({"error": "Eyes model: " + om.explain(eyes, [])}), 400
+        clean["vision_model"] = eyes
     save_setup(S().outbox, clean)
     if _inbox_ref is not None:  # the embedded worker picks up the new model, review and privacy settings
         _inbox_ref.reload_settings()
@@ -798,6 +817,93 @@ def evidence_text(job_id, ev_id):
     ledger().event(job_id, "review", "You corrected the text of a passage" if e.get("user_text") else "You went back to the text Studio read",
                    {"evidence": ev_id, "where": e.get("label") or e.get("loc", "")})
     return jsonify({"ok": True, "user_text": e.get("user_text")})
+
+
+def _look_plan(job_id: str, finding_id: str) -> dict:
+    """What "Look at the page again" would do for one issue: which page, which model, about what cost."""
+    from m2lab import eyes as ey
+
+    d = _job_dir(job_id)
+    path = d / "result.json"
+    if not ledger().get_job(job_id) or not path.exists():
+        abort(make_response(jsonify({"error": "This file has no finished results yet. Review it first."}), 409))
+    result = json.loads(path.read_text())
+    finding = next((x for x in result.get("findings") or [] if isinstance(x, dict) and x.get("id") == finding_id), None)
+    if finding is None:
+        abort(404)
+    cited = [e for e in finding.get("evidence") or [] if isinstance(e, str)]
+    evs = {e["id"]: (f, e) for f in result.get("files") or [] for e in f.get("evidence") or []
+           if isinstance(e, dict) and e.get("id") in cited}
+    pages = [(f, e.get("page")) for f, e in evs.values() if isinstance(e.get("page"), int)]
+    plan = {"finding": finding, "result": result, "dir": d, "can": False, "reason": "", "page": None, "file": None,
+            "passages": {}, "model": "", "est_usd": None}
+    if not pages:
+        plan["reason"] = "This issue does not point at a page, so there is no page to look at."
+        return plan
+    f, page = pages[0]
+    plan.update(file=f, page=page, passages={k: str(e.get("user_text") or e.get("text") or "")
+                                             for k, (ff, e) in evs.items() if ff is f and e.get("page") == page})
+    src = Path(f.get("path") or "")
+    if not (src.is_file() and src.suffix.lower() == ".pdf"):
+        row = ledger().get_job(job_id)
+        src = Path(row["source"]) if row else Path()
+        if src.is_dir():
+            src = src / (f.get("rel_path") or "")
+    s = S()
+    if not (src.is_file() and src.suffix.lower() == ".pdf" and src.resolve().is_relative_to(s.inbox.resolve())):
+        plan["reason"] = "Looking again works for PDF files that are still in the inbox."
+        return plan
+    plan["src"] = src
+    e = ey.eyes_settings(s)
+    if e is None:
+        plan["reason"] = ("No model that sees images is set up. In Settings, choose an eyes model, "
+                          "for example one marked Sees images." if s.agent_enabled and s.vision
+                          else "Turn on page pictures and connect a model in Settings first.")
+        return plan
+    plan.update(can=True, eyes=e, model=e.model, est_usd=ey.estimate_usd(s, e.model))
+    return plan
+
+
+@bp.route("/api/studio/jobs/<job_id>/findings/<finding_id>/look", methods=["GET", "POST"])
+def finding_look(job_id, finding_id):
+    """Look at the page again: send only the page this issue cites, as a picture, to the eyes model.
+
+    GET says what it would send and about what it costs. POST does it and keeps the answer on the issue
+    as a suggestion; nothing changes in the results until the person uses it."""
+    plan = _look_plan(job_id, finding_id)
+    info = {"can": plan["can"], "reason": plan["reason"], "page": plan["page"], "model": plan["model"],
+            "est_usd": plan["est_usd"], "passages": len(plan["passages"]),
+            "file": (plan["file"] or {}).get("name", "")}
+    if request.method == "GET" or not plan["can"]:
+        return jsonify(info), (200 if request.method == "GET" or plan["can"] else 409)
+    from m2lab import eyes as ey
+
+    ledger().event(job_id, "eyes", f"Eyes ({plan['model']}) is looking at page {plan['page']} again", {"finding": finding_id})
+    try:
+        jpeg = ey.render_page(plan["src"], plan["page"])
+        look = ey.look_again(plan["eyes"], pol.load_policy(), jpeg, plan["finding"], plan["passages"],
+                             job_id=job_id, rel_path=str(plan["file"].get("rel_path") or ""))
+    except pol.PolicyViolation as exc:
+        return jsonify({"error": f"Blocked by your policy: {exc}"}), 403
+    except Exception as exc:
+        log.warning("look again failed: %s", exc)
+        return jsonify({"error": f"The eyes model could not look at the page: {pol.scrub(str(exc))[:200]}"}), 502
+    look.update(model=plan["model"], page=plan["page"],
+                at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                read={k: v for k, v in plan["passages"].items() if k in look["readings"]})
+
+    with _FINDINGS_LOCK:
+        d = plan["dir"]
+        result = json.loads((d / "result.json").read_text())
+        x = next((x for x in result.get("findings") or [] if isinstance(x, dict) and x.get("id") == finding_id), None)
+        if x is None:
+            abort(404)
+        x["look"] = look
+        _save_result(d, result)
+    ledger().event(job_id, "eyes", f"Eyes looked at page {plan['page']}: "
+                   + {"yes": "the issue holds", "no": "the issue does not hold", "unsure": "not sure"}[look["holds"]],
+                   {"finding": finding_id, "readings": len(look["readings"])})
+    return jsonify({**info, "look": look})
 
 
 def _learn(job_id: str, finding: dict, files: list) -> None:

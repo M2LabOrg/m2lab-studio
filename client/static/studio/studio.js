@@ -176,10 +176,9 @@
     main.classList.remove("is-studio", "is-ws");
     studioJob = null;
     const r = route();
-    $$(".nav").forEach((a) => a.toggleAttribute("aria-current", false));
+    $$(".nav, .gear").forEach((a) => a.toggleAttribute("aria-current", false));
     const navName = r.name === "job" ? "inbox" : r.name;
-    const nav = $(`.nav[data-route="${navName}"]`);
-    if (nav) nav.setAttribute("aria-current", "page");
+    $$(`.nav[data-route="${navName}"], .gear[data-route="${navName}"]`).forEach((a) => a.setAttribute("aria-current", "page"));
     try {
       await loadState();
     } catch (e) {
@@ -244,7 +243,8 @@
       }
       main.innerHTML = `<section class="setup" aria-labelledby="setup-h"><div class="row small muted" aria-hidden="true">${dots}</div><div class="card stack" id="setup-h">${body}</div></section>`;
       $$(".choice button").forEach((b) => b.addEventListener("click", () => { st.provider = b.dataset.p; draw(); }));
-      bindModelPicker();
+      bindModelPicker().then(drawEyesNote);
+      bindEyes();
       $("#back")?.addEventListener("click", () => { st.step--; draw(); });
       $("#next")?.addEventListener("click", async (ev) => {
         ev.target.disabled = true;
@@ -280,7 +280,8 @@
             data-id="${h(s.provider === "openrouter" ? s.model : "anthropic/claude-sonnet-4.5")}" value="${h(s.provider === "openrouter" ? s.model : "anthropic/claude-sonnet-4.5")}" placeholder="Search by name, for example DeepSeek, Claude or GPT">
           <ul id="mlist" class="mlist" role="listbox" aria-label="OpenRouter models" hidden></ul></div>
           <p class="small muted" id="mhint">Type to search OpenRouter's models by name. The model's ID is saved for you.</p>
-        </div>`;
+        </div>
+        ${eyesFields(s)}`;
     }
     if (p === "ollama" || p === "openai-compatible") {
       return `
@@ -290,9 +291,65 @@
     }
     return "";
   }
+  // Looking at pages: one model for everything, or a thinking model plus a low-cost "eyes" model
+  const EYES_DEFAULT = "deepseek/deepseek-v4.1-flash";
+  function eyesFields(s) {
+    const two = !!(s.provider === "openrouter" && s.vision_model);
+    return `
+        <div class="field eyes" role="group" aria-labelledby="eyes-h">
+          <span id="eyes-h">Looking at pages</span>
+          <div class="seg" role="group" aria-label="How Studio looks at pages">
+            <button type="button" data-eyes="one" aria-pressed="${!two}">One model for everything</button>
+            <button type="button" data-eyes="two" aria-pressed="${two}">Thinking model + eyes</button>
+          </div>
+          <div class="mpick" id="eyesf"${two ? "" : " hidden"}>
+            <label for="vmodel">Eyes model</label>
+            <div class="mbox"><input type="text" id="vmodel" role="combobox" aria-expanded="false" aria-controls="vlist" aria-autocomplete="list" aria-describedby="vhint" autocomplete="off" spellcheck="false"
+              data-id="${h(s.vision_model || "")}" value="${h(s.vision_model || "")}" placeholder="Search models that see images">
+            <ul id="vlist" class="mlist" role="listbox" aria-label="Models that see images" hidden></ul></div>
+            <p class="small muted" id="vhint"></p>
+          </div>
+          <p class="small eyes-note" id="eyes-note"></p>
+        </div>`;
+  }
+  function eyesMode() { return $('[data-eyes="two"]')?.getAttribute("aria-pressed") === "true" ? "two" : "one"; }
+  function drawEyesNote() {
+    const note = $("#eyes-note");
+    if (!note) return;
+    const models = (modelCache && modelCache.models) || [];
+    const main = models.find((m) => m.id === $("#model")?.dataset.id);
+    note.classList.remove("warn");
+    if (eyesMode() === "two") {
+      note.textContent = "Recommended. The thinking model reads the text and does the checking. The eyes model is called only for pages that need looking at, such as scans, figures, formulas and pages Studio read badly, so you pay for pictures only where they help. Pick a low-cost model marked Sees images.";
+    } else if (main && !main.vision) {
+      note.textContent = `${main.name} reads text only, so Studio cannot look at pages. Choose Thinking model + eyes, or a model marked Sees images.`;
+      note.classList.add("warn");
+    } else {
+      note.textContent = main ? `${main.name} sees images, so it reads the text and looks at pages too. Simple, but every picture goes to this model.` : "One model reads the text and, if it sees images, looks at pages too.";
+    }
+  }
+  function bindEyes() {
+    if (!$("[data-eyes]")) return;
+    $$("[data-eyes]").forEach((b) => b.addEventListener("click", () => {
+      $$("[data-eyes]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      const two = b.dataset.eyes === "two";
+      $("#eyesf").hidden = !two;
+      const v = $("#vmodel");
+      if (two && !v.dataset.id) {
+        const models = (modelCache && modelCache.models) || [];
+        const pick = models.find((m) => m.id === EYES_DEFAULT) || models.filter((m) => m.vision && m.in_price > 0).sort((a, b) => a.in_price - b.in_price)[0];
+        if (pick) { v.value = pick.name; v.dataset.id = pick.id; $("#vhint").textContent = modelFacts(pick); }
+      }
+      drawEyesNote();
+      $("#mres") && ($("#mres").textContent = "");
+    }));
+    bindModelPicker({ input: "#vmodel", list: "#vlist", hint: "#vhint", only: (m) => m.vision, opt: "vopt",
+      empty: "Type to search models that see images. Low cost ones work well for this." }).then(drawEyesNote);
+  }
   function collectProvider(p) {
     const body = { provider: p };
     if ($("#model")) body.model = (p === "openrouter" && $("#model").dataset.id) || $("#model").value;
+    if (p === "openrouter" && $("#vmodel")) body.vision_model = eyesMode() === "two" ? ($("#vmodel").dataset.id || $("#vmodel").value.trim()) : "";
     if ($("#base_url")) body.base_url = $("#base_url").value;
     if ($("#api_key") && $("#api_key").value.trim()) body.api_key = $("#api_key").value.trim();
     if (p === "ollama" && body.base_url && !/11434/.test(body.base_url)) body.provider = "openai-compatible";
@@ -305,25 +362,32 @@
   const ctx = (n) => (n ? (n >= 1e6 ? `${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : `${Math.round(n / 1000)}k`) + " context" : "");
   function modelFacts(m) {
     const price = m.in_price == null ? "" : m.in_price === 0 && m.out_price === 0 ? "free" : `${usd(m.in_price)} in / ${usd(m.out_price)} out per 1M tokens`;
-    return [m.id, ctx(m.context), price, m.vision ? "reads images" : ""].filter(Boolean).join(" · ");
+    return [m.id, ctx(m.context), price, m.vision ? "sees images" : "text only"].filter(Boolean).join(" · ");
   }
-  async function bindModelPicker() {
-    const input = $("#model"), list = $("#mlist"), hint = $("#mhint");
+  function modelBadges(m) {
+    const b = [];
+    if (m.vision) b.push(["see", "Sees images"]);
+    if (m.in_price != null && m.in_price <= 0.3 && m.out_price <= 1.5) b.push(["low", "Low cost"]);
+    return b.map(([k, l]) => `<span class="mbadge ${k}">${l}</span>`).join("");
+  }
+  async function bindModelPicker(o = {}) {
+    const input = $(o.input || "#model"), list = $(o.list || "#mlist"), hint = $(o.hint || "#mhint"), opt = o.opt || "mopt";
     if (!input || !list) return;
     let models = [], shown = [], active = -1;
-    const show = (m) => { input.value = m.name; input.dataset.id = m.id; hint.textContent = modelFacts(m); };
+    const show = (m) => { input.value = m.name; input.dataset.id = m.id; hint.textContent = modelFacts(m); if (!o.input) drawEyesNote(); };
     const close = () => { list.hidden = true; input.setAttribute("aria-expanded", "false"); input.setAttribute("aria-activedescendant", ""); active = -1; };
+    if (o.empty && !input.dataset.id) hint.textContent = o.empty;
     const paint = () => {
       const q = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
       const picked = input.dataset.id && models.find((m) => m.id === input.dataset.id && m.name === input.value);
       shown = (picked || !q.length ? models : models.filter((m) => { const t = (m.name + " " + m.id).toLowerCase(); return q.every((w) => t.includes(w)); })).slice(0, 60);
       list.innerHTML = shown.length
-        ? shown.map((m, i) => `<li role="option" id="mopt-${i}" data-i="${i}" aria-selected="${i === active}"><strong>${h(m.name)}</strong><small>${h(modelFacts(m))}</small></li>`).join("")
+        ? shown.map((m, i) => `<li role="option" id="${opt}-${i}" data-i="${i}" aria-selected="${i === active}"><strong>${h(m.name)} ${modelBadges(m)}</strong><small>${h(modelFacts(m))}</small></li>`).join("")
         : `<li class="muted small" aria-disabled="true">No model matches. You can also type an ID such as deepseek/deepseek-v4-pro.</li>`;
       list.hidden = false;
       input.setAttribute("aria-expanded", "true");
-      input.setAttribute("aria-activedescendant", active >= 0 ? `mopt-${active}` : "");
-      if (active >= 0) $(`#mopt-${active}`)?.scrollIntoView({ block: "nearest" });
+      input.setAttribute("aria-activedescendant", active >= 0 ? `${opt}-${active}` : "");
+      if (active >= 0) $(`#${opt}-${active}`)?.scrollIntoView({ block: "nearest" });
     };
     const pick = (i) => { if (shown[i]) { show(shown[i]); close(); } };
     input.addEventListener("input", () => { input.dataset.id = ""; active = -1; hint.textContent = "Pick a model from the list."; if (models.length) paint(); });
@@ -339,7 +403,7 @@
     list.addEventListener("mousedown", (e) => { const li = e.target.closest("[data-i]"); if (li) { e.preventDefault(); pick(+li.dataset.i); } });
     try {
       if (!modelCache) modelCache = await api("/models");
-      models = modelCache.models || [];
+      models = (modelCache.models || []).filter(o.only || (() => true));
     } catch { models = []; }
     if (!document.body.contains(input)) return;
     if (!models.length) {
@@ -1204,6 +1268,7 @@
               ${x0.detail ? `<p>${richText(js, x0.detail, true)}</p>` : ""}
               ${x0.recommendation ? `<p>Suggested fix: ${richText(js, x0.recommendation, true)}</p>` : ""}</details>` : ""}
             ${(x.evidence || []).length ? `<div class="rd-cites">${citeChips(js, x.evidence)}</div>` : ""}
+            ${js.looking && js.looking.fid === x.id ? lookPanel(js.looking) : x0.look ? lookResult(js, x0) : ""}
             ${js.fixing === x.id ? textEditor(js, x) : ""}
             ${js.saved && js.saved.fid === x.id ? `<p class="rd-saved" role="status">${h(js.saved.msg)}</p>` : ""}
             ${x.id && js.fixing !== x.id ? verdictButtons(x, textLines(js, x).length > 0) : ""}
@@ -1264,6 +1329,43 @@
       $("[data-revert]", f)?.addEventListener("click", () => saveEdit(f.dataset.fid, {}));
       f.addEventListener("keydown", (e) => { if (e.key === "Escape") { js.editing = null; drawOverview(js); } });
     });
+    // Look at the page again: only the cited page goes to the eyes model, after the person sees what it sends
+    const jobUrl = `/jobs/${enc(js.data.job.id)}/findings/`;
+    $$("[data-look]", box).forEach((b) => b.addEventListener("click", async () => {
+      const fid = b.dataset.look;
+      js.looking = { fid, state: "plan" }; js.fixing = null; js.editing = null; js.saved = null;
+      drawOverview(js);
+      try { js.looking.plan = await api(`${jobUrl}${enc(fid)}/look`); }
+      catch (e) { js.looking.plan = { can: false, reason: e.message }; }
+      if (js.looking && js.looking.fid === fid) { drawOverview(js); $("#rdp-overview [data-look-go]")?.focus(); }
+    }));
+    $("[data-look-cancel]", box)?.addEventListener("click", () => { js.looking = null; drawOverview(js); });
+    $("[data-look-go]", box)?.addEventListener("click", async () => {
+      const fid = js.looking.fid;
+      js.looking.state = "busy";
+      drawOverview(js);
+      try {
+        const r = await api(`${jobUrl}${enc(fid)}/look`, { method: "POST" });
+        const x = (js.data.result.findings || []).find((y) => y.id === fid);
+        if (x) x.look = r.look;
+        js.looking = null;
+        const n = Object.keys(r.look.readings || {}).length;
+        js.saved = { fid, msg: n ? `Eyes found ${n} passage${n > 1 ? "s" : ""} that read differently on the page. Use the text below if it's right.` : "Eyes looked at the page. Nothing was changed in your results." };
+      } catch (e) { js.looking = null; toast(e.message); }
+      drawOverview(js);
+    });
+    $$("[data-look-use]", box).forEach((b) => b.addEventListener("click", async () => {
+      const x = (js.data.result.findings || []).find((y) => y.id === b.dataset.fid);
+      const text = x && x.look && x.look.readings[b.dataset.lookUse];
+      if (!text) return;
+      try {
+        const r = await api(`/jobs/${enc(js.data.job.id)}/evidence/${enc(b.dataset.lookUse)}/text`, { method: "POST", body: { text } });
+        const line = textLine(js, b.dataset.lookUse);
+        if (line && r.user_text) { line.read_text = line.read_text || line.text; line.text = r.user_text; line.corrected = true; }
+        js.saved = { fid: b.dataset.fid, msg: "Saved. The report, the Excel file and answers about this file now use the text from the page." };
+        drawOverview(js);
+      } catch (e) { toast(e.message); }
+    }));
     $$("[data-fix]", box).forEach((b) => b.addEventListener("click", () => {
       js.fixing = b.dataset.fix; js.editing = null; js.saved = null;
       drawOverview(js);
@@ -1323,6 +1425,34 @@
 
             </form>`;
   }
+  const lookCost = (v) => (v == null ? "an unknown amount" : v < 0.01 ? "less than a cent" : `about $${v.toFixed(2)}`);
+  function lookPanel(lk) {
+    const p = lk.plan;
+    if (!p) return `<div class="rd-look" role="status"><p class="rd-help">Checking which page to look at…</p></div>`;
+    if (lk.state === "busy") return `<div class="rd-look" role="status"><p><span class="spin" aria-hidden="true"></span> Eyes (${h(p.model)}) is looking at page ${h(p.page)}…</p></div>`;
+    if (!p.can) return `<div class="rd-look"><p class="rd-help">${h(p.reason)}</p>
+        <div class="rd-edit-actions">${/Settings/.test(p.reason) ? `<a class="btn sm" href="#/settings">Open Settings</a>` : ""}<button class="btn sm ghost" type="button" data-look-cancel>Close</button></div></div>`;
+    return `<div class="rd-look">
+        <p><strong>Look at page ${h(p.page)} again?</strong></p>
+        <p class="rd-help">Studio sends a picture of page ${h(p.page)} only, with the ${p.passages === 1 ? "passage" : `${h(p.passages)} passages`} this issue cites, to your eyes model, ${h(p.model)}. It costs ${lookCost(p.est_usd)}. Nothing else is run again, and nothing changes until you choose to use what it reads.</p>
+        <div class="rd-edit-actions"><button class="btn sm primary" type="button" data-look-go>Look at page ${h(p.page)}</button>
+          <button class="btn sm ghost" type="button" data-look-cancel>Cancel</button></div></div>`;
+  }
+  function lookResult(js, x) {
+    const lk = x.look, holds = { yes: "the issue holds", no: "the issue does not hold", unsure: "it could not tell whether the issue holds" }[lk.holds] || "";
+    const rows = Object.entries(lk.readings || {}).map(([id, text]) => {
+      const line = textLine(js, id), used = line && line.corrected && (line.text || "").trim() === text.trim();
+      return `<div class="rd-reading"><p class="rd-help">${h((line && (line.label || line.loc)) || "Passage")}</p>
+          <p class="rd-was"><span>Studio read</span>${h((line && (line.read_text || line.text)) || (lk.read || {})[id] || "")}</p>
+          <p class="rd-now"><span>On the page</span>${h(text)}</p>
+          ${used ? `<p class="rd-help">✓ In use</p>` : `<button class="btn sm" type="button" data-look-use="${h(id)}" data-fid="${h(x.id)}">Use this text</button>`}</div>`;
+    }).join("");
+    return `<details class="rd-look"${Object.keys(lk.readings || {}).length ? " open" : ""}>
+        <summary>Eyes looked at page ${h(lk.page)}: ${h(holds)}</summary>
+        ${lk.note ? `<p>${h(lk.note)}</p>` : ""}
+        ${rows || `<p class="rd-help">The page reads the same as the text Studio has.</p>`}
+        <p class="rd-help">Seen by ${h(lk.model)}. <button type="button" class="linkish" data-look="${h(x.id)}">Look again</button></p></details>`;
+  }
   function issueEditor(x0, i) {
     const x = shownIssue(x0);
     const sev = ["critical", "major", "minor", "info"].map((v) => `<option value="${v}"${x.severity === v ? " selected" : ""}>${v}</option>`).join("");
@@ -1348,6 +1478,7 @@
         <button type="button" data-verdict="agree" data-fid="${h(x.id)}" aria-pressed="${v === "agree"}" title="Yes, this is a real problem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>${v === "agree" ? "Agreed" : "Agree"}</button>
         <button type="button" data-verdict="dismiss" data-fid="${h(x.id)}" aria-pressed="${v === "dismiss"}" title="Not a problem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>${v === "dismiss" ? "Dismissed" : "Dismiss"}</button>
         <button type="button" data-edit="${h(x.id)}" title="Change the wording of this issue"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4"/></svg>Edit issue</button>
+        ${canFix && !x.look ? `<button type="button" data-look="${h(x.id)}" title="Send a picture of this page to your eyes model, to read it again"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Look at the page</button>` : ""}
         ${canFix ? `<button type="button" data-fix="${h(x.id)}" title="Retype a passage Studio read wrongly"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7M16 16l4 4M20 16l-4 4"/></svg>Correct the text</button>` : ""}
       </div>
       ${v === "dismiss" ? `<input class="st-reason" type="text" data-reason="${h(x.id)}" maxlength="300" placeholder="Why is it not an issue? (optional)" value="${h(x.review.reason || "")}" aria-label="Why you dismissed it">` : ""}`;
@@ -3216,9 +3347,11 @@
       provider = b.dataset.prov;
       $$("[data-prov]").forEach((x) => x.setAttribute("aria-pressed", x === b));
       $("#provf").innerHTML = providerFields(provider, s);
-      bindModelPicker();
+      bindModelPicker().then(drawEyesNote);
+      bindEyes();
     }));
-    bindModelPicker();
+    bindModelPicker().then(drawEyesNote);
+    bindEyes();
     const mres = (text, state = "") => { const el = $("#mres"); el.textContent = text; el.className = `small mres ${state}`; };
     $("#provf").addEventListener("input", () => mres(""));
     $$("[data-prov]").forEach((b) => b.addEventListener("click", () => mres("")));

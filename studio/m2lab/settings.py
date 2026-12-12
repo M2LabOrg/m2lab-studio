@@ -75,6 +75,7 @@ class Settings:
 
     provider: str = "none"  # openrouter | ollama | openai-compatible | none (offline)
     model: str = ""
+    vision_model: str = ""  # the "eyes": looks at page pictures; empty = the thinking model does it
     api_key: str = ""
     base_url: str = ""
 
@@ -124,7 +125,8 @@ class Settings:
         if not self.agent_enabled:
             return "Offline mode (no model connected)"
         label = {"openrouter": "OpenRouter", "ollama": "Ollama", "openai-compatible": "OpenAI-compatible"}
-        return f"{label.get(self.provider, self.provider)} · {self.model}"
+        eyes = f" · eyes: {self.vision_model}" if self.vision_model and self.vision_model != self.model else ""
+        return f"{label.get(self.provider, self.provider)} · {self.model}{eyes}"
 
     def public_dict(self) -> dict:
         """Settings safe to show in the UI: the key is masked."""
@@ -213,6 +215,8 @@ def load_settings(**overrides) -> Settings:
         s.api_key = os.environ.get("M2LAB_LLM_API_KEY") or saved.get("api_key", "")
     else:
         s.provider = "none"
+    if s.provider != "none":
+        s.vision_model = (os.environ.get("M2LAB_VISION_MODEL") or saved.get("vision_model") or "").strip()
 
     s.hitl = (os.environ.get("M2LAB_HITL") or saved.get("hitl") or "auto").lower()
     if s.hitl not in {"off", "auto", "always"}:
@@ -238,7 +242,7 @@ def load_settings(**overrides) -> Settings:
 
 def save_setup(outbox: Path, data: dict) -> None:
     """Persist first-run setup choices (owner-only permissions, atomic write)."""
-    allowed = {"provider", "model", "api_key", "base_url", "inbox", "hitl", "redact", "vision", "learn"}
+    allowed = {"provider", "model", "vision_model", "api_key", "base_url", "inbox", "hitl", "redact", "vision", "learn"}
     state = outbox / ".state"
     state.mkdir(parents=True, exist_ok=True)
     current = _read_file_settings(outbox)

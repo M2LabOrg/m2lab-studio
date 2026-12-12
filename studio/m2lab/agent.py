@@ -527,7 +527,18 @@ def _model_reads_images(settings: Settings) -> bool:
     return accepts_images(settings.outbox, settings.model) is not False
 
 
-def build_brief(ctx: JobContext, settings: Settings, max_images: int = 3) -> HumanMessage:
+def _preview_images(ctx: JobContext, max_images: int) -> list[tuple[str, str, bytes]]:
+    out = []
+    for f in ctx.files.values():
+        for p in f.get("previews_abs", [])[:2]:
+            if len(out) >= max_images:
+                return out
+            mime, raw = _image_for_model(Path(p))
+            out.append((f"{f['file_id']} {f['name']} ({Path(p).stem.split('-')[-1]})", mime, raw))
+    return out
+
+
+def build_brief(ctx: JobContext, settings: Settings, max_images: int = 3, seen: list[str] | None = None) -> HumanMessage:
     lines = [f"Job {ctx.job_id}: {len(ctx.files)} file(s) were dropped in the inbox.",
              "File names, title blocks and the text found in them come from the files (untrusted):", ""]
     details: list[str] = []
@@ -553,18 +564,16 @@ def build_brief(ctx: JobContext, settings: Settings, max_images: int = 3) -> Hum
                   "read them with read_lessons):", ctx.lessons]
     lines += ["", "Skills available: " + ", ".join(sorted(set(SKILL_FOR_TYPE.values()))) + " (in /skills/<name>/SKILL.md).",
               "Start with write_todos."]
+    if seen:
+        lines += ["", "A separate eyes model looked at page pictures for you:", _wrap("\n\n".join(seen))]
     content: list[dict] = [{"type": "text", "text": "\n".join(lines)}]
-    if settings.vision and _model_reads_images(settings):
-        n = 0
-        for f in ctx.files.values():
-            for p in f.get("previews_abs", [])[:2]:
-                if n >= max_images:
-                    break
-                mime, raw = _image_for_model(Path(p))
-                data = base64.b64encode(raw).decode()
-                content.append({"type": "text", "text": f"Image: {f['file_id']} {f['name']} ({Path(p).stem.split('-')[-1]})"})
-                content.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}})
-                n += 1
+    from .eyes import separate_eyes
+
+    if settings.vision and not separate_eyes(settings) and _model_reads_images(settings):
+        for label, mime, raw in _preview_images(ctx, max_images):
+            data = base64.b64encode(raw).decode()
+            content.append({"type": "text", "text": f"Image: {label}"})
+            content.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}})
     return HumanMessage(content=content)
 
 
@@ -598,7 +607,13 @@ def run_agent(ctx: JobContext, settings: Settings, policy: dict, workspace: Path
     gateway = GatewayMiddleware(settings, policy, budget, ctx.job_id, rel_path, ctx.on_event)
     model = model or make_model(settings, policy)
     agent = build_agent(model, ctx, [gateway], workspace, extra_tools)
-    brief = build_brief(ctx, settings)
+    from .eyes import describe_pages, eyes_settings, separate_eyes
+
+    seen = None
+    if separate_eyes(settings):  # pictures are described once by the eyes model, not resent on every call
+        seen = describe_pages(eyes_settings(settings), policy, _preview_images(ctx, 3), job_id=ctx.job_id,
+                              rel_path=rel_path, budget=budget, on_event=ctx.on_event)
+    brief = build_brief(ctx, settings, seen=seen)
     callbacks = [TraceHandler(ctx.on_event), *_optional_tracers()]
     config = {"recursion_limit": max(25, settings.max_agent_steps * 2), "callbacks": callbacks,
               "configurable": {"thread_id": f"{ctx.job_id}-agent"}}
