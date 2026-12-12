@@ -777,7 +777,7 @@
   }, true);
 
   // ── graph ─────────────────────────────────────────────────────────────────
-  const COLORS = { drawing: "#1f5f53", part: "#b8641f", file: "#6e6c66", material: "#7a6a12", standard: "#2f5f8f", revision: "#8a4f9e", document: "#3d7a3d" };
+  const COLORS = { drawing: "#c9861f", part: "#b8641f", file: "#6e6c66", material: "#7a6a12", standard: "#2f5f8f", revision: "#8a4f9e", document: "#3d7a3d" };
   const colorOf = (t) => COLORS[t] || "#888";
 
   async function viewGraph() {

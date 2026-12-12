@@ -60,6 +60,18 @@ langsmith (MIT, tracing stays off unless you configure it), tiktoken (MIT),
 numpy (BSD-3-Clause and others), lxml (BSD-3-Clause; links libxml2, MIT),
 certifi (MPL-2.0), regex (Apache-2.0 and CNRI-Python), typing-extensions (PSF-2.0).
 
+## Fonts bundled with the Studio web UI
+
+Served from `client/static/studio/fonts/` (no font CDN, so the page's
+Content-Security-Policy stays `default-src 'self'`). Latin subset, variable
+weight, taken from the Fontsource 5.3.1 packages. Licence texts sit next to
+the files.
+
+| Font | Licence | Used for |
+|---|---|---|
+| Fraunces (The Fraunces Project Authors) | SIL OFL 1.1 | Headings and the wordmark |
+| Inter (The Inter Project Authors) | SIL OFL 1.1 | Body text |
+
 ## Other parts of the repository
 
 The existing MCP servers in `servers/` have their own dependency lists. See

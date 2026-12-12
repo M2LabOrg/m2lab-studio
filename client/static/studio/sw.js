@@ -1,7 +1,8 @@
 // M2Lab Studio service worker: makes the Studio installable on phones and
 // keeps the app shell available offline. API calls always go to the network.
-const SHELL = "m2lab-shell-v1";
-const ASSETS = ["/studio", "/static/studio/studio.css", "/static/studio/studio.js", "/static/studio/icon.svg"];
+const SHELL = "m2lab-shell-v2";
+const ASSETS = ["/studio", "/static/studio/studio.css", "/static/studio/studio.js", "/static/studio/icon.svg",
+  "/static/studio/fonts/inter.woff2", "/static/studio/fonts/fraunces.woff2"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(SHELL).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));

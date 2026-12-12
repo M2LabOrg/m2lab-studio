@@ -130,8 +130,10 @@ def studio_page():
 def manifest():
     data = {
         "name": PRODUCT_NAME, "short_name": PRODUCT_NAME.split()[0], "start_url": "/studio", "display": "standalone",
-        "background_color": "#f7f6f2", "theme_color": "#f7f6f2",
-        "icons": [{"src": "/static/studio/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"}],
+        "background_color": "#fbfbfd", "theme_color": "#fbfbfd",
+        "icons": [{"src": "/static/studio/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"},
+                  {"src": "/static/studio/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+                  {"src": "/static/studio/icon-180.png", "sizes": "180x180", "type": "image/png"}],
     }
     resp = make_response(json.dumps(data))
     resp.headers["Content-Type"] = "application/manifest+json"
