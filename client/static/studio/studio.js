@@ -3402,6 +3402,19 @@
   }
 
   const LAYOUTS = { cloud: null, tree: "td", radial: "radialout" };
+  /* A position that is not a number spreads to every dot through the forces and leaves an empty map.
+     Put any such dot back near the middle, and let go of pins a tree layout left behind. */
+  const finite = (() => {
+    let nodes = [];
+    const f = () => nodes.forEach((n) => {
+      for (const k of ["fx", "fy"]) if (n[k] != null && !Number.isFinite(n[k])) n[k] = undefined;
+      if (!Number.isFinite(n.x) || !Number.isFinite(n.y)) { n.x = (Math.random() - 0.5) * 40; n.y = (Math.random() - 0.5) * 40; n.vx = 0; n.vy = 0; }
+      if (!Number.isFinite(n.vx)) n.vx = 0;
+      if (!Number.isFinite(n.vy)) n.vy = 0;
+    });
+    f.initialize = (ns) => { nodes = ns; };
+    return f;
+  })();
   const radiusOf = (n) => Math.sqrt(n.type === "project" ? 260 : HUBS.has(n.type) ? 150 : 22 + (n.deg || 0) * 10);
 
   /* opts: box (where to draw), mini (a small graph under an Ask answer), hot (light up every link). */
@@ -3414,6 +3427,7 @@
     const m = lookModel(data, scope, ui);
     let v = m.view();
     const dim = (n) => (m.focus || m.path) && !m.near.has(n.id);
+    const inLoop = new Set();
     const dark = isDark();
     const ink = dark
       ? { lit: "rgba(255,255,255,0.85)", faint: "rgba(140,160,200,0.08)", line: "rgba(140,170,220,0.22)", arrowLit: "rgba(255,255,255,0.85)", arrowFaint: "rgba(140,160,200,0.1)", arrow: "rgba(140,170,220,0.4)",
@@ -3439,8 +3453,11 @@
       .linkDirectionalParticleColor((l) => col((m.byId[(l.target && l.target.id) || l.target] || {}).type))
       .d3VelocityDecay(0.3)
       .cooldownTime(6000)
-      .onDagError(() => {})  // a few loops (two papers citing each other) are fine: the tree just bends there
+      // a loop (two papers citing each other) has no level in a tree: those few dots float freely instead
+      .onDagError((loop) => { (loop || []).forEach((id) => inLoop.add(id)); })
+      .dagNodeFilter((n) => !inLoop.has(n.id))
       .nodeCanvasObject((n, ctx, k) => {
+        if (!Number.isFinite(n.x) || !Number.isFinite(n.y)) return;  // never let one bad dot blank the whole map
         const r = radiusOf(n);
         const c = col(n.type);
         ctx.globalAlpha = dim(n) ? 0.18 : 1;
@@ -3491,6 +3508,7 @@
       fg.d3Force("charge").strength((n) => (HUBS.has(n.type) ? (tree ? -120 : -320) : (tree ? -25 : -60))).distanceMax(400);
       fg.d3Force("gravity", tree ? null : gravity(opts.mini ? 0.05 : 0.015));
       fg.d3Force("link").distance((l) => (HUBS.has((l.source || {}).type) && HUBS.has((l.target || {}).type) ? 140 : 45));
+      fg.d3Force("finite", finite);
     };
     forces();
     let fitted = false;
@@ -3513,7 +3531,7 @@
     return {
       model: m,
       refilter: () => { v = m.view(); fg.graphData(v); },
-      relayout: () => { forces(); fg.graphData(v = m.view()); fitted = false; fg.d3ReheatSimulation(); setTimeout(() => fitNow(), 1600); },
+      relayout: () => { if (!LAYOUTS[scope.layout || "cloud"]) v.nodes.forEach((n) => { n.fx = undefined; n.fy = undefined; }); forces(); fg.graphData(v = m.view()); fitted = false; fg.d3ReheatSimulation(); setTimeout(() => fitNow(), 1600); },
       fit: () => fitNow(700),
       zoom: (f) => fg.zoom(fg.zoom() * f, 400),
       select,
