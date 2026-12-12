@@ -3525,7 +3525,14 @@
       showNode(n.id, { focus: () => fg.zoomToFit(900, 80, (x) => m.near.has(x.id)), link: () => m.startLink(n), reload: opts.reload });
     }
     // follow the box when the window or the side bar changes size
-    const ro = new ResizeObserver(() => { if (box.clientWidth) fg.width(box.clientWidth).height(box.clientHeight); });
+    let refit = 0;
+    const ro = new ResizeObserver(() => {
+      if (!box.clientWidth) return;
+      fg.width(box.clientWidth).height(box.clientHeight);
+      // the window changed size: bring everything back into view, unless a dot is open
+      clearTimeout(refit);
+      refit = setTimeout(() => { if (!m.focus && !m.path) fg.zoomToFit(400, opts.mini ? 20 : 50); }, 250);
+    });
     ro.observe(box);
     m.watch(box, () => { ro.disconnect(); fg._destructor(); });
     return {
@@ -3661,15 +3668,22 @@
     const LAYOUT_NAMES = [["cloud", "Cloud"], ["tree", "Tree"], ["radial", "Radial"]];
     main.innerHTML = `
       <div class="row g-head"><h1>Knowledge graph</h1>
-        <form class="g-tools" id="gform" role="search"><label class="sr-only" for="gq">Search the graph</label>
-          <input type="search" id="gq" placeholder="Find a person, figure, part, concept…"><button class="btn" type="submit">Find</button></form>
         <div class="seg g-looks" role="group" aria-label="Look">${LOOKS.map(([k, l]) => `<button type="button" data-look="${k}" aria-pressed="${k === look}">${l}</button>`).join("")}</div>
         <label class="g-scope"><span class="sr-only">Show</span><select id="gproj" aria-label="Which project">${proj.list.map((p) => `<option value="${h(p.id)}"${p.id === scope.project ? " selected" : ""}>${p.builtin ? "All projects" : h(p.name)}</option>`).join("")}</select></label></div>
+      <form class="g-search" id="gform" role="search">
+        <svg class="g-search-i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>
+        <label class="sr-only" for="gq">Search your graph, or ask a question</label>
+        <input type="search" id="gq" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="gsugg" aria-expanded="false"
+          placeholder="Search people, figures, claims, numbers… or ask a question">
+        <kbd class="g-kbd" title="Press / to search">/</kbd>
+        <div class="g-sugg card" id="gsugg" role="listbox" aria-label="Suggestions" hidden></div>
+      </form>
       <p class="small muted g-sub">Everything Studio found in your files and how it connects. Click anything to see where it comes from. <span id="gstat"></span></p>
       <div class="graph-box" id="gbox"><canvas id="gc" role="img" aria-label="Knowledge graph"></canvas>
-        <div class="g-ctl"><button type="button" class="btn sm ghost" id="gfit" title="Fit everything in view">Fit</button><button type="button" class="btn sm ghost" id="gplus" aria-label="Zoom in">+</button><button type="button" class="btn sm ghost" id="gminus" aria-label="Zoom out">−</button>
+        <div class="g-ctl" role="toolbar" aria-label="Map tools"><button type="button" class="btn sm ghost" id="gfit" title="Fit everything in view">Fit</button><button type="button" class="btn sm ghost" id="gplus" aria-label="Zoom in">+</button><button type="button" class="btn sm ghost" id="gminus" aria-label="Zoom out">−</button>
           <span class="g-sep" aria-hidden="true"></span>
           <div class="seg g-layout" role="group" aria-label="Layout">${LAYOUT_NAMES.map(([k, l]) => `<button type="button" data-layout="${k}" aria-pressed="${k === scope.layout}">${l}</button>`).join("")}</div>
+          <span class="g-sep" aria-hidden="true"></span>
           <button type="button" class="btn sm ghost g-deep-btn" id="gdeep" title="Add key claims, numbers and concepts with AI. Shows the cost first.">✦ Deepen with AI</button>
           <button type="button" class="btn sm ghost" id="gsave" title="Save this view as a picture (PNG)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 19h14"/></svg><span class="sr-only">Save picture</span></button></div>
         <div class="g-time" id="gtime" hidden><button type="button" class="btn sm ghost" id="gplay" aria-label="Play: watch the graph grow">▶</button>
@@ -3773,7 +3787,113 @@
       }));
     }
     $("#gproj").addEventListener("change", (e) => { scope.project = e.target.value; setProject(scope.project); load($("#gq").value.trim()); });
-    $("#gform").addEventListener("submit", (e) => { e.preventDefault(); load($("#gq").value.trim()); });
+    /* The search: live suggestions grouped by kind as you type; pick one to fly to it. A question goes to Ask. */
+    const QUESTION = /\?\s*$|^(what|why|how|who|whom|which|where|when|is|are|was|were|does|do|did|can|could|should|explain|compare|summari[sz]e|tell me|show me)\b/i;
+    const sugg = $("#gsugg"), gq = $("#gq");
+    let rows = [], active = -1;
+    const isQuestion = (q) => QUESTION.test(q) || q.split(/\s+/).length >= 5;
+    const mark = (label, q) => {
+      let i = label.toLowerCase().indexOf(q.toLowerCase());
+      if (i < 0) {  // highlight the first word of the question that it holds
+        const w = q.toLowerCase().split(/[^\p{L}\p{N}%-]+/u).filter((x) => x.length > 3).find((x) => label.toLowerCase().includes(x));
+        if (!w) return h(label);
+        q = w; i = label.toLowerCase().indexOf(w);
+      }
+      return `${h(label.slice(0, i))}<mark>${h(label.slice(i, i + q.length))}</mark>${h(label.slice(i + q.length))}`;
+    };
+    function closeSugg() { sugg.hidden = true; gq.setAttribute("aria-expanded", "false"); rows = []; active = -1; }
+    function suggest() {
+      const q = gq.value.trim();
+      if (!q) return closeSugg();
+      const t = q.toLowerCase();
+      const hits = [];
+      data.nodes.forEach((n) => {
+        const name = nodeName(n), l = name.toLowerCase(), i = l.indexOf(t);
+        if (i < 0) return;
+        hits.push({ n, name, score: (i === 0 ? 0 : /\W/.test(l[i - 1] || " ") ? 1 : 2) + name.length / 400 });
+      });
+      if (!hits.length) {
+        // no name holds the whole phrase: look for its words instead ("what backs the climate explanation?" finds Climate)
+        const STOP = /^(what|which|where|when|does|did|that|this|with|from|about|have|were|there|their|they|them|into|than|then|show|tell|explain|backs?|the|and|for|are|was|how|why|who)$/;
+        const words = t.replace(/[^\p{L}\p{N}\s%-]/gu, " ").split(/\s+/).filter((w) => w.length > 3 && !STOP.test(w));
+        if (words.length) data.nodes.forEach((n) => {
+          const name = nodeName(n), l = name.toLowerCase(), got = words.filter((w) => l.includes(w)).length;
+          if (got) hits.push({ n, name, score: 3 - got / words.length + name.length / 400 });
+        });
+      }
+      hits.sort((a, b) => a.score - b.score);
+      const kinds = {};
+      hits.forEach((x) => { (kinds[x.n.type] = kinds[x.n.type] || []).push(x); });
+      const order = Object.keys(kinds).sort((a, b) => kinds[a][0].score - kinds[b][0].score).slice(0, 5);
+      rows = [];
+      const ask = { kind: "ask", q }, all = { kind: "all", q };
+      if (isQuestion(q)) rows.push(ask);
+      order.forEach((k) => kinds[k].slice(0, 4).forEach((x) => rows.push({ kind: "node", n: x.n, name: x.name, k })));
+      if (hits.length > 1) rows.push(all);
+      if (!isQuestion(q)) rows.push(ask);
+      // Enter asks when it reads like a question, otherwise it flies to the best match
+      active = isQuestion(q) ? 0 : rows.findIndex((r) => r.kind === "node");
+      if (active < 0) active = 0;
+      let last = "";
+      sugg.innerHTML = rows.map((r, i) => {
+        let head = "";
+        if (r.kind === "node" && r.k !== last) { last = r.k; head = `<p class="g-sugg-h"><i data-c="${h(r.k)}"></i>${h(kindName(r.k))}</p>`; }
+        if (r.kind !== "node") last = "";
+        const body = r.kind === "ask"
+          ? `<span class="g-sugg-ai">✦</span><span>Ask: <strong>${h(r.q)}</strong></span><span class="g-sugg-k">answers from your files</span>`
+          : r.kind === "all"
+            ? `<span class="g-sugg-i">⌕</span><span>Show everything about “${h(r.q)}”</span><span class="g-sugg-k">${hits.length} matches</span>`
+            : `<span class="g-sugg-dot"><i data-c="${h(r.k)}"></i></span><span class="g-sugg-t">${mark(r.name, q)}</span>`;
+        return `${head}<button type="button" role="option" class="g-sugg-r" data-i="${i}" aria-selected="${i === active}">${body}</button>`;
+      }).join("") || `<p class="small muted g-sugg-h">Nothing by that name yet.</p>`;
+      $$("[data-c]", sugg).forEach((i) => { i.style.background = colorOf(i.dataset.c); });  // CSP: colours from JS
+      $$(".g-sugg-r", sugg).forEach((b) => {
+        b.addEventListener("mousedown", (e) => e.preventDefault());  // keep the focus in the box
+        b.addEventListener("click", () => pick(rows[+b.dataset.i]));
+      });
+      sugg.hidden = false;
+      gq.setAttribute("aria-expanded", "true");
+    }
+    function pick(r) {
+      if (!r) return;
+      closeSugg();
+      if (r.kind === "ask") { location.hash = `#/ask?q=${enc(r.q)}`; return; }
+      if (r.kind === "all") { load(r.q); return; }
+      // a kind that is switched off is switched back on, so the dot can be shown
+      if (scope.hidden.has(r.n.type)) { $(`[data-kind="${r.n.type}"]`)?.click(); }
+      scope.until = null;
+      if ($("#grange")) { $("#grange").value = $("#grange").max; $("#gwhen").textContent = "Now"; }
+      g && g.refilter && g.refilter();
+      setTimeout(() => g && g.select(r.n.id), 60);
+      gq.blur();
+    }
+    gq.addEventListener("input", suggest);
+    gq.addEventListener("focus", () => { if (gq.value.trim()) suggest(); });
+    gq.addEventListener("blur", () => setTimeout(closeSugg, 120));
+    gq.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { if (!sugg.hidden) { e.stopPropagation(); closeSugg(); } else if (gq.value) { gq.value = ""; load(""); } return; }
+      if (sugg.hidden || !rows.length) return;
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        active = (active + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length;
+        $$(".g-sugg-r", sugg).forEach((b) => b.setAttribute("aria-selected", String(+b.dataset.i === active)));
+        $(`.g-sugg-r[data-i="${active}"]`, sugg)?.scrollIntoView({ block: "nearest" });
+      }
+    });
+    $("#gform").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const q = gq.value.trim();
+      if (!sugg.hidden && rows[active]) return pick(rows[active]);
+      if (!q) return load("");
+      if (isQuestion(q)) location.hash = `#/ask?q=${enc(q)}`; else load(q);
+    });
+    const slash = (e) => {
+      if (!gq.isConnected) return document.removeEventListener("keydown", slash);
+      if (e.key === "/" && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "") && !document.activeElement?.isContentEditable) {
+        e.preventDefault(); gq.focus(); gq.select();
+      }
+    };
+    document.addEventListener("keydown", slash);
     $("#gfit").addEventListener("click", () => g && g.fit(true));
     $("#gplus").addEventListener("click", () => g && g.zoom(1.25));
     $("#gminus").addEventListener("click", () => g && g.zoom(0.8));
