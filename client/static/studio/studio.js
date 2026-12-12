@@ -777,7 +777,7 @@
           <label class="field">Report in<input type="text" id="home" value="${h(home)}" maxlength="3" placeholder="EUR" autocapitalize="characters"></label>
           ${curs.filter((c) => c !== home).map((c) => `<label class="field">1 ${h(c)} =<input type="number" step="any" min="0" data-rate="${h(c)}" value="${h(t.rates[c] ?? "")}" placeholder="rate"> <span class="muted">${h(home || "home currency")}</span></label>`).join("")}
           <p class="small muted">Rates you type stay on this computer; use the rates your employer asks for.</p>
-          <button class="btn sm" type="submit">Save</button>
+          <button class="btn sm primary" type="submit">Save</button>
         </form></details>` : ""}
       <div class="table-wrap"><table class="exp">
         <thead><tr><th>Date</th><th>Merchant</th><th>Category</th><th class="num">Amount</th><th>Paid with</th><th></th></tr></thead>
@@ -962,7 +962,11 @@
     const all = (js.data.result && js.data.result.findings) || [];
     const many = ((js.data.job.review || {}).files || []).length > 1;
     return all.filter((x) => !many || (x.evidence || []).some((e) => e.startsWith(fid + ":")) || !(x.evidence || []).length)
-      .sort((a, b) => (SEV_ORDER[a.severity] ?? 9) - (SEV_ORDER[b.severity] ?? 9));
+      .sort((a, b) => (SEV_ORDER[shownIssue(a).severity] ?? 9) - (SEV_ORDER[shownIssue(b).severity] ?? 9));
+  }
+  // an issue as you see it: your edit, where you made one, over the agent's wording
+  function shownIssue(x) {
+    return { ...x, ...(x.user_edit || {}) };
   }
 
   function reviewStudio(js) {
@@ -1144,14 +1148,18 @@
       ${summary ? `<section class="st-sec"><h2 class="st-h">Summary</h2><div class="rd-summary">${md(summary, citeText(js))}</div></section>` : ""}
       <section class="st-sec">
         <h2 class="st-h">Issues <span class="st-count">${items.length || ""}</span></h2>
-        ${items.length ? `<ol class="st-issues">${items.map((x, i) => `
+        ${items.length ? `<ol class="st-issues">${items.map((x0, i) => { const x = shownIssue(x0); return js.editing === x.id ? issueEditor(x0, i) : `
           <li class="st-icard rd-icard${js.issueIdx === i ? " on" : ""}${x.review && x.review.verdict ? ` is-${h(x.review.verdict)}` : ""}" data-icard="${i}">
             <button type="button" class="rd-ihead" data-issue="${i}"><span class="sev ${h(x.severity)}">${h(x.severity)}</span><strong>${h(x.title)}</strong></button>
             ${x.detail ? `<p class="st-idetail">${richText(js, x.detail)}</p>` : ""}
             ${x.recommendation ? `<p class="st-ifix">Suggested fix: ${richText(js, x.recommendation)}</p>` : ""}
+            ${x0.user_edit ? `<details class="rd-orig"><summary>Edited by you · show the agent's version</summary>
+              <p><span class="sev ${h(x0.severity)}">${h(x0.severity)}</span> <strong>${h(x0.title)}</strong></p>
+              ${x0.detail ? `<p>${richText(js, x0.detail, true)}</p>` : ""}
+              ${x0.recommendation ? `<p>Suggested fix: ${richText(js, x0.recommendation, true)}</p>` : ""}</details>` : ""}
             ${(x.evidence || []).length ? `<div class="rd-cites">${citeChips(js, x.evidence)}</div>` : ""}
             ${x.id ? verdictButtons(x) : ""}
-          </li>`).join("")}</ol>` : `<p class="st-none">No issues found.</p>`}
+          </li>`; }).join("")}</ol>` : `<p class="st-none">No issues found.</p>`}
       </section>
       <section class="st-sec rd-askcta">
         <p class="st-hint">Have a question about this file?</p>
@@ -1177,12 +1185,55 @@
       }
     }));
     $$("[data-reason]", box).forEach((inp) => inp.addEventListener("change", () => saveVerdict(inp.dataset.reason, "dismiss", inp.value)));
+    $$("[data-edit]", box).forEach((b) => b.addEventListener("click", () => {
+      js.editing = b.dataset.edit;
+      drawOverview(js);
+      $("#rdp-overview .rd-edit [name=title]")?.focus();
+    }));
+    const saveEdit = async (fid, body) => {
+      try {
+        const r = await api(`/jobs/${enc(js.data.job.id)}/findings/${enc(fid)}/edit`, { method: "POST", body });
+        const x = (js.data.result.findings || []).find((y) => y.id === fid);
+        if (x) { if (r.user_edit) x.user_edit = r.user_edit; else delete x.user_edit; }
+        js.editing = null;
+        drawOverview(js);
+      } catch (e) { toast(e.message); }
+    };
+    $$("form.rd-edit", box).forEach((f) => {
+      f.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const fd = new FormData(f);
+        saveEdit(f.dataset.fid, { title: fd.get("title"), severity: fd.get("severity"), detail: fd.get("detail"), recommendation: fd.get("recommendation") });
+      });
+      $("[data-cancel]", f)?.addEventListener("click", () => { js.editing = null; drawOverview(js); });
+      $("[data-revert]", f)?.addEventListener("click", () => saveEdit(f.dataset.fid, {}));
+      f.addEventListener("keydown", (e) => { if (e.key === "Escape") { js.editing = null; drawOverview(js); } });
+    });
+  }
+  function issueEditor(x0, i) {
+    const x = shownIssue(x0);
+    const sev = ["critical", "major", "minor", "info"].map((v) => `<option value="${v}"${x.severity === v ? " selected" : ""}>${v}</option>`).join("");
+    return `
+          <li class="st-icard rd-icard on" data-icard="${i}">
+            <form class="rd-edit" data-fid="${h(x.id)}" aria-label="Edit this issue">
+              <label>Title<input name="title" type="text" maxlength="200" required value="${h(x.title || "")}"></label>
+              <label>How serious<select name="severity">${sev}</select></label>
+              <label>What is wrong<textarea name="detail" rows="4" maxlength="2000">${h(x.detail || "")}</textarea></label>
+              <label>Suggested fix<textarea name="recommendation" rows="3" maxlength="1000">${h(x.recommendation || "")}</textarea></label>
+              <div class="rd-edit-actions">
+                <button class="btn sm primary" type="submit">Save</button>
+                <button class="btn sm ghost" type="button" data-cancel>Cancel</button>
+                ${x0.user_edit ? `<button class="btn sm ghost" type="button" data-revert>Use the agent's version</button>` : ""}
+              </div>
+            </form>
+          </li>`;
   }
   function verdictButtons(x) {
     const v = (x.review || {}).verdict;
     return `<div class="st-verdict" role="group" aria-label="Your verdict on this issue">
         <button type="button" data-verdict="agree" data-fid="${h(x.id)}" aria-pressed="${v === "agree"}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Agree</button>
         <button type="button" data-verdict="dismiss" data-fid="${h(x.id)}" aria-pressed="${v === "dismiss"}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>Dismiss</button>
+        <button type="button" data-edit="${h(x.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4"/></svg>Edit</button>
       </div>
       ${v === "dismiss" ? `<input class="st-reason" type="text" data-reason="${h(x.id)}" maxlength="300" placeholder="Why is it not an issue? (optional)" value="${h(x.review.reason || "")}" aria-label="Why you dismissed it">` : ""}`;
   }

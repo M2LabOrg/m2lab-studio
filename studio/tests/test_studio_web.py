@@ -455,3 +455,37 @@ def test_page_code_is_versioned_so_updates_load(web):
     import re
 
     assert re.search(r'studio\.js\?v=\d+', page) and re.search(r'studio\.css\?v=\d+', page)
+
+
+def test_editing_an_issue_keeps_the_agents_version(web, env):
+    """Sometimes an issue is right but badly worded: you can reword it, and the agent's wording stays."""
+    import json
+
+    from m2lab.ledger import Ledger
+    from m2lab.settings import load_settings
+
+    s = load_settings()
+    Ledger(s.ledger_db).create_job("job-ed", str(s.inbox / "paper.pdf"), "paper.pdf", "fp")
+    d = env / "outbox" / "job-ed"
+    d.mkdir(parents=True)
+    agent = {"id": "A1", "title": "Garbled text", "severity": "minor", "detail": "Page 5 is unreadable.", "recommendation": "Re-extract."}
+    (d / "result.json").write_text(json.dumps({"findings": [agent]}))
+    url = "/api/studio/jobs/job-ed/findings/A1/edit"
+
+    r = web.post(url, headers=H, json={"title": "Equation reads 21 instead of one-half", "severity": "major",
+                                       "detail": "Page 5 is unreadable.", "recommendation": "Re-extract."})
+    assert r.status_code == 200
+    saved = json.loads((d / "result.json").read_text())["findings"][0]
+    assert saved["user_edit"] == {"title": "Equation reads 21 instead of one-half", "severity": "major"}  # only what changed
+    assert saved["title"] == "Garbled text" and saved["severity"] == "minor"  # the agent's version is kept
+    # an edit and a verdict live side by side
+    assert web.post("/api/studio/jobs/job-ed/findings/A1/verdict", headers=H, json={"verdict": "agree"}).status_code == 200
+    saved = json.loads((d / "result.json").read_text())["findings"][0]
+    assert saved["review"]["verdict"] == "agree" and saved["user_edit"]["severity"] == "major"
+
+    assert web.post(url, headers=H, json={"severity": "huge"}).status_code == 400
+    assert web.post(url, headers=H, json={"title": "  "}).status_code == 400
+    assert web.post(url, json={"title": "x"}).status_code == 403
+    # back to the agent's wording
+    assert web.post(url, headers=H, json={}).get_json()["user_edit"] is None
+    assert "user_edit" not in json.loads((d / "result.json").read_text())["findings"][0]

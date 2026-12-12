@@ -725,42 +725,83 @@ def decision(job_id):
     return jsonify({"ok": True})
 
 
-@bp.route("/api/studio/jobs/<job_id>/findings/<finding_id>/verdict", methods=["POST"])
-def finding_verdict(job_id, finding_id):
-    """Agree with or dismiss one issue of a finished file, after the review is over.
+SEVERITIES = ("critical", "major", "minor", "info")
+EDITABLE = {"title": 200, "detail": 2000, "recommendation": 1000}
+_FINDINGS_LOCK = threading.Lock()
 
-    Saved on the finding in result.json (what the file page and Ask read) and in the job's activity.
-    An empty verdict clears it.
-    """
+
+def _change_finding(job_id: str, finding_id: str, change) -> dict:
+    """Apply ``change(finding)`` to one issue of a finished file and save result.json atomically.
+
+    result.json is what the file page and Ask read; the report files are not rewritten."""
     d = _job_dir(job_id)
     path = d / "result.json"
     if not ledger().get_job(job_id) or not path.exists():
-        return jsonify({"error": "This file has no finished results yet. Review it first."}), 409
-    data = request.get_json(force=True, silent=True) or {}
-    verdict = str(data.get("verdict") or "")
-    if verdict not in {"", "agree", "dismiss"}:
-        return jsonify({"error": "The verdict must be agree or dismiss."}), 400
-    with _VERDICT_LOCK:
+        abort(make_response(jsonify({"error": "This file has no finished results yet. Review it first."}), 409))
+    with _FINDINGS_LOCK:
         result = json.loads(path.read_text())
         finding = next((x for x in result.get("findings") or [] if isinstance(x, dict) and x.get("id") == finding_id), None)
         if finding is None:
             abort(404)
+        change(finding)
+        tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
+        tmp.write_text(json.dumps(result, indent=2, ensure_ascii=False))
+        os.replace(tmp, path)
+    return finding
+
+
+@bp.route("/api/studio/jobs/<job_id>/findings/<finding_id>/verdict", methods=["POST"])
+def finding_verdict(job_id, finding_id):
+    """Agree with or dismiss one issue of a finished file, after the review is over. An empty verdict clears it."""
+    data = request.get_json(force=True, silent=True) or {}
+    verdict = str(data.get("verdict") or "")
+    if verdict not in {"", "agree", "dismiss"}:
+        return jsonify({"error": "The verdict must be agree or dismiss."}), 400
+
+    def change(finding):
         if verdict:
             finding["review"] = {"finding_id": finding_id, "verdict": verdict,
                                  "reason": str(data.get("reason") or "")[:300] if verdict == "dismiss" else ""}
         else:
             finding.pop("review", None)
-        tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
-        tmp.write_text(json.dumps(result, indent=2, ensure_ascii=False))
-        os.replace(tmp, path)
-    title = str(finding.get("title", ""))[:120]
+
+    finding = _change_finding(job_id, finding_id, change)
     ledger().event(job_id, "review", {"agree": "You agreed with an issue", "dismiss": "You dismissed an issue",
                                       "": "You cleared your verdict on an issue"}[verdict],
-                   {"finding_id": finding_id, "title": title, "verdict": verdict})
+                   {"finding_id": finding_id, "title": str(finding.get("title", ""))[:120], "verdict": verdict})
     return jsonify({"ok": True, "review": finding.get("review")})
 
 
-_VERDICT_LOCK = threading.Lock()
+@bp.route("/api/studio/jobs/<job_id>/findings/<finding_id>/edit", methods=["POST"])
+def finding_edit(job_id, finding_id):
+    """Your own wording of an issue: title, severity, what is wrong, suggested fix.
+
+    Kept as ``user_edit`` next to the agent's fields, which stay as they were, so both can be shown
+    (and, later, learned from). Fields equal to the agent's are left out; nothing left clears the edit."""
+    data = request.get_json(force=True, silent=True) or {}
+    if "severity" in data and data["severity"] not in SEVERITIES:
+        return jsonify({"error": "Severity must be critical, major, minor or info."}), 400
+    if "title" in data and not str(data["title"] or "").strip():
+        return jsonify({"error": "The issue needs a title."}), 400
+
+    def change(finding):
+        edit = {}
+        for k in ("severity", *EDITABLE):
+            if k not in data:
+                continue
+            v = str(data[k] or "").strip()[:EDITABLE.get(k, 20)]
+            if v != str(finding.get(k) or "").strip():
+                edit[k] = v
+        if edit:
+            finding["user_edit"] = edit
+        else:
+            finding.pop("user_edit", None)
+
+    finding = _change_finding(job_id, finding_id, change)
+    ledger().event(job_id, "review", "You edited an issue" if finding.get("user_edit") else "You went back to the agent's wording of an issue",
+                   {"finding_id": finding_id, "title": str(finding.get("title", ""))[:120],
+                    "changed": sorted((finding.get("user_edit") or {}).keys())})
+    return jsonify({"ok": True, "user_edit": finding.get("user_edit")})
 
 
 @bp.route("/api/studio/jobs/<job_id>/ask", methods=["POST"])
