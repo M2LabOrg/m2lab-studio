@@ -21,6 +21,9 @@ Only what you choose to send:
   list of models, and the optional forecasting foundation models are downloaded
   from Hugging Face the first time you use them. These requests carry none of
   your files.
+- **Spend check.** With an OpenRouter key, Studio asks OpenRouter how much the
+  key has used this month and what its limit is, so it can show the spend ring.
+  The request carries only the key and none of your files.
 
 ## What stays on your computer
 

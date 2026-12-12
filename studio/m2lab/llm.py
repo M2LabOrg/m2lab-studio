@@ -105,6 +105,8 @@ class GatewayMiddleware(AgentMiddleware):
             pol.audit({"job": self.job_id, "provider": self.settings.provider, "model": self.settings.model,
                        "blocked": True, "reason": decision.reason}, self.policy)
             raise pol.PolicyViolation(decision.reason)
+        _check_cap(self.settings, self.policy, {"job": self.job_id, "provider": self.settings.provider,
+                                                "model": self.settings.model})
         self.budget.before_call()
         counts: dict[str, int] = {}
         new_msgs = []
@@ -124,7 +126,7 @@ class GatewayMiddleware(AgentMiddleware):
         self.budget.after_call(usage.get("input_tokens", 0), usage.get("output_tokens", 0))
         entry = {"job": self.job_id, "provider": self.settings.provider, "model": self.settings.model,
                  "chars_sent": chars, "images_sent": images, "redactions": counts, "input_tokens": usage.get("input_tokens"),
-                 "output_tokens": usage.get("output_tokens"), "blocked": False}
+                 "output_tokens": usage.get("output_tokens"), **_cost_fields(msg, self.settings, usage), "blocked": False}
         pol.audit(entry, self.policy)
         if counts and self.on_event:
             self.on_event("gateway", f"Gateway redacted {sum(counts.values())} value(s) before sending", counts)
@@ -142,6 +144,29 @@ class GatewayMiddleware(AgentMiddleware):
         return response
 
 
+def _cost_fields(msg, settings: Settings, usage: dict) -> dict:
+    """``cost_usd`` and ``cost_source`` for the audit line (see ``spend.call_cost``); empty when unknown."""
+    from . import spend
+
+    try:
+        cost, source = spend.call_cost(msg, settings.provider, settings.model, usage, settings.outbox)
+    except Exception:
+        return {}
+    return {} if cost is None else {"cost_usd": cost, "cost_source": source}
+
+
+def _check_cap(settings: Settings, policy: dict, base: dict) -> None:
+    """Stop a cloud call once Studio's own count reached the monthly cap (Settings > Spending)."""
+    from . import spend
+
+    if not policy.get("limits", {}).get("monthly_budget_usd"):
+        return
+    reason = spend.cap_reached(settings, policy, pol.audit_path())
+    if reason:
+        pol.audit({**base, "blocked": True, "reason": "monthly cap reached"}, policy)
+        raise pol.PolicyViolation(reason)
+
+
 def gated_invoke(settings: Settings, policy: dict, messages, *, purpose: str, job_id: str = "",
                  rel_path: str | None = None, budget: pol.Budget | None = None, max_tokens: int | None = None,
                  reasoning: dict | None = None, schema=None):
@@ -156,6 +181,7 @@ def gated_invoke(settings: Settings, policy: dict, messages, *, purpose: str, jo
     if not decision.allowed:
         pol.audit({**base, "blocked": True, "reason": decision.reason}, policy)
         raise pol.PolicyViolation(decision.reason)
+    _check_cap(settings, policy, base)
     budget = budget or pol.Budget(policy)
     budget.before_call()
     if isinstance(messages, str):
@@ -176,7 +202,8 @@ def gated_invoke(settings: Settings, policy: dict, messages, *, purpose: str, jo
     usage = dict(getattr(raw, "usage_metadata", None) or {})
     budget.after_call(usage.get("input_tokens", 0) or 0, usage.get("output_tokens", 0) or 0)
     pol.audit({**base, "chars_sent": chars, "images_sent": images, "redactions": counts,
-               "input_tokens": usage.get("input_tokens"), "output_tokens": usage.get("output_tokens"), "blocked": False},
+               "input_tokens": usage.get("input_tokens"), "output_tokens": usage.get("output_tokens"),
+               **_cost_fields(raw, settings, usage), "blocked": False},
               policy)
     if schema is None:
         return out

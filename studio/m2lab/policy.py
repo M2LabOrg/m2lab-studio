@@ -67,6 +67,8 @@ DEFAULT_POLICY: dict[str, Any] = {
         "max_calls_per_job": 60,
         "max_input_tokens_per_job": 600_000,
         "max_output_tokens_per_call": 4096,
+        "monthly_budget_usd": 0,      # 0 = no cap set in Studio (OpenRouter's own key limit is shown if it has one)
+        "stop_at_monthly_cap": True,  # pause cloud AI calls once Studio's own count reaches the cap
     },
     "folders": [
         # {"match": "confidential/**", "local_only": true}
@@ -153,6 +155,11 @@ def validate_policy(policy: dict) -> None:
             re.compile(pat)
         except re.error as exc:
             raise ValueError(f"Invalid custom pattern {pat!r}: {exc}") from exc
+    cap = policy.get("limits", {}).get("monthly_budget_usd", 0)
+    if cap is None:
+        cap = 0
+    if isinstance(cap, bool) or not isinstance(cap, (int, float)) or not 0 <= cap <= 100_000:
+        raise ValueError("The monthly cap must be a number of dollars between 0 and 100000 (0 means no cap).")
     for rule in policy.get("folders", []):
         if not isinstance(rule, dict) or not rule.get("match"):
             raise ValueError("each folder rule needs a 'match' glob")

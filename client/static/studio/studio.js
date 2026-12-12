@@ -32,12 +32,12 @@
   }
 
   let toastTimer;
-  function toast(msg) {
+  function toast(msg, ms = 3200) {
     const t = $("#toast");
     t.textContent = msg;
     t.classList.add("show");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove("show"), 3200);
+    toastTimer = setTimeout(() => t.classList.remove("show"), ms);
   }
   const announce = (msg) => { $("#sr").textContent = msg; };
 
@@ -111,7 +111,6 @@
     app.state = await api("/state");
     document.body.classList.toggle("phone-mode", isPhone());
     if (isPhone()) return app.state;  // a paired phone is a scanner: no settings, stats or files
-    $("#model-pill").textContent = app.state.settings.model_label;
     const n = app.state.stats.needs_review || 0;
     const b = $("#badge-review");
     b.hidden = !n;
@@ -119,6 +118,51 @@
     b.setAttribute("aria-label", `${n} waiting for review`);
     return app.state;
   }
+
+  // ── spend ring: this month's approximate AI spend against the cap ─────────
+  const cash = (v) => v == null ? "–" : `$${v < 10 ? v.toFixed(2) : v.toFixed(0)}`;
+  function ring(pct, big = false) {
+    const r = 15.9, c = 2 * Math.PI * r;
+    const p = Math.max(0, Math.min(pct || 0, 100));
+    const lv = pct >= 100 ? " l100" : pct >= 75 ? " l75" : "";
+    return `<svg class="ring${big ? " big" : ""}${lv}" viewBox="0 0 36 36" aria-hidden="true"><circle class="track" cx="18" cy="18" r="${r}"/>`
+      + `<circle class="fill" cx="18" cy="18" r="${r}" stroke-dasharray="${(p / 100 * c).toFixed(2)} ${c.toFixed(2)}"${p ? "" : ' opacity="0"'}/></svg>`;
+  }
+  function spendWords(sp) {
+    if (!sp.cap) return `About ${cash(sp.spent)} spent this month. No monthly cap is set.`;
+    return `About ${cash(sp.spent)} of your ${cash(sp.cap)} monthly cap (${Math.round(sp.pct)}%).`;
+  }
+  const SPEND_NOTES = {
+    50: "Heads up: you've used about half of this month's AI budget.",
+    75: "You've used about 75% of this month's AI budget.",
+    100: "You've reached this month's AI budget. You can raise the cap in Settings.",
+  };
+  function drawSpend(sp) {
+    app.spend = sp;
+    const link = $("#spend-link");
+    if (!link) return;
+    const show = sp && (sp.cap || sp.spent > 0) && sp.provider !== "none";
+    link.hidden = !show;
+    if (!show) return;
+    link.innerHTML = `${ring(sp.pct)}<span>${sp.cap ? `${cash(sp.spent)} of ${cash(sp.cap)}` : `${cash(sp.spent)} spent`}<small>this month, approx.</small></span>`;
+    link.setAttribute("aria-label", `${spendWords(sp)} Open spending settings.`);
+    link.title = spendWords(sp);
+    // a gentle notice once per level per month (kept in this browser)
+    const key = "m2lab.spend.noticed";
+    let seen = "";
+    try { seen = localStorage.getItem(key) || ""; } catch (e) { /* private mode */ }
+    const [m, lvl] = seen.split(":");
+    const prev = m === sp.month ? +lvl || 0 : 0;
+    if (sp.level && sp.level > prev) {
+      setTimeout(() => toast(SPEND_NOTES[sp.level], 6000), 600);
+      try { localStorage.setItem(key, `${sp.month}:${sp.level}`); } catch (e) { /* private mode */ }
+    }
+  }
+  async function refreshSpend(opts = "") {
+    if (isPhone()) return null;
+    try { const sp = await api(`/spend${opts}`); drawSpend(sp); return sp; } catch (e) { return null; }
+  }
+  setInterval(() => { if (!document.hidden && app.state && !isPhone()) refreshSpend(); }, 5 * 60 * 1000);
 
   function route() {
     const raw = location.hash.replace(/^#\/?/, "") || "inbox";
@@ -149,6 +193,7 @@
       document.title = `Scan · ${app.state.product}`;
       return;
     }
+    if (!app.spendLoaded) { app.spendLoaded = true; refreshSpend(); }
     const skipped = localStorage.getItem("m2lab.setup") === "skipped";
     if (!app.state.setup_done && !skipped && r.name !== "settings") return viewSetup();
     const views = { inbox: viewInbox, job: viewJob, scan: viewScan, expenses: viewExpenses, ask: viewAsk, graph: viewGraph, recipes: viewRecipes, settings: viewSettings };
@@ -3108,11 +3153,15 @@
 
       <h2>Model</h2>
       <div class="card stack">
+        <p class="small muted model-now">In use: <strong>${h(s.model_label || "No AI")}</strong></p>
         <div class="seg" role="group" aria-label="Provider">${[["openrouter", "OpenRouter"], ["ollama", "Local"], ["none", "No AI"]].map(([v, l]) => `<button type="button" data-prov="${v}" aria-pressed="${(provider === "openai-compatible" ? "ollama" : provider) === v}">${l}</button>`).join("")}</div>
         <div id="provf" class="stack">${providerFields(provider === "openai-compatible" ? "ollama" : provider, s)}</div>
         <div class="row"><button class="btn primary" id="msave" type="button">Save and test</button><span class="small mres" id="mres" role="status" aria-live="polite"></span></div>
         <p class="small muted">Saving checks the model with a tiny message, so you know right away that it works.</p>
       </div>
+
+      <h2 id="spending">Spending</h2>
+      <div class="card stack" id="spend-card"><p class="small muted">Checking this month's spend…</p></div>
 
       <h2>Appearance</h2>
       <div class="card stack">
@@ -3196,6 +3245,8 @@
       catch (e) { toast(e.message); }
     });
     bindLessons(ldata);
+    drawSpendCard();
+    if (route().q.get("spend")) setTimeout(() => $("#spending")?.scrollIntoView({ block: "start" }), 50);
     let mode = p.mode;
     $$("[data-mode]").forEach((b) => b.addEventListener("click", () => { mode = b.dataset.mode; $$("[data-mode]").forEach((x) => x.setAttribute("aria-pressed", x === b)); }));
     const list = (id) => $(id).value.split(",").map((x) => x.trim()).filter(Boolean);
@@ -3209,12 +3260,43 @@
       const other = p.folders.filter((f) => !f.local_only && !f.block_llm);
       np.folders = [...other, ...list("#p-local").map((m) => ({ match: m, local_only: true })), ...list("#p-nollm").map((m) => ({ match: m, block_llm: true }))];
       np.limits.max_calls_per_job = +$("#p-calls").value; np.limits.max_input_tokens_per_job = +$("#p-tok").value;
+      if (app.spend) { np.limits.monthly_budget_usd = app.spend.cap_source === "studio" ? app.spend.cap : 0; np.limits.stop_at_monthly_cap = app.spend.stop_at_cap; }
       try { await api("/policy", { method: "POST", body: { policy: np } }); toast("Policy saved."); } catch (e) { toast(e.message); }
     });
     const audit = await api("/audit?limit=50").catch(() => []);
     $("#audit").innerHTML = audit.length
-      ? table(audit.map((a) => ({ time: a.ts, purpose: a.purpose || "", where: `${a.provider || ""} ${a.model || ""}`, sent: a.chars_sent != null ? `${a.chars_sent} chars` : "", hidden: a.redactions ? Object.values(a.redactions).reduce((x, y) => x + y, 0) : 0, result: a.blocked ? "blocked" : "sent" })), ["time", "purpose", "where", "sent", "hidden", "result"])
+      ? table(audit.map((a) => ({ time: a.ts, purpose: a.purpose || "", where: `${a.provider || ""} ${a.model || ""}`, sent: a.chars_sent != null ? `${a.chars_sent} chars` : "", hidden: a.redactions ? Object.values(a.redactions).reduce((x, y) => x + y, 0) : 0, cost: a.cost_usd != null ? `~$${(+a.cost_usd).toFixed(4)}` : "", result: a.blocked ? "blocked" : "sent" })), ["time", "purpose", "where", "sent", "hidden", "cost", "result"])
       : `<p class="muted">No AI calls yet.</p>`;
+  }
+
+  // ── spending card (Settings) ─────────────────────────────────────────────
+  async function drawSpendCard(fresh = false) {
+    const box = $("#spend-card");
+    if (!box) return;
+    const sp = await refreshSpend(fresh ? "?refresh=1" : "");
+    if (!sp) { box.innerHTML = `<p class="small muted">Spending could not be loaded. Try again in a moment.</p>`; return; }
+    const or = sp.openrouter;
+    const source = sp.spent_source === "openrouter"
+      ? "From OpenRouter for this key, so it includes any other app that uses the same key."
+      : `Counted by Studio from its own AI calls${sp.openrouter_note ? `. ${sp.openrouter_note.replace(/\.$/, "")}` : ""}.`;
+    const own = sp.cap_source === "studio" ? sp.cap : "";
+    box.innerHTML = `
+      <div class="spend-head">${ring(sp.pct, true)}<div><p class="spend-amt">${sp.cap ? `${cash(sp.spent)} of ${cash(sp.cap)}` : `${cash(sp.spent)} spent`}</p>
+        <p class="small muted">${h(spendWords(sp))} Figures are approximate.</p></div></div>
+      <p class="small muted">${h(source)}${sp.spent_source === "openrouter" && sp.studio_spent ? ` Studio's own calls: about ${cash(sp.studio_spent)}.` : ""}</p>
+      ${or && or.limit ? `<p class="small muted">OpenRouter limit on this key: ${cash(or.limit)}${or.limit_reset ? ` (resets ${h(or.limit_reset)})` : ""}${or.limit_remaining != null ? `, about ${cash(or.limit_remaining)} left` : ""}.</p>` : ""}
+      <label class="field small">Monthly cap in dollars (0 for none)<input type="number" id="cap" min="0" max="100000" step="0.5" inputmode="decimal" value="${h(own)}" placeholder="${or && or.limit ? `${or.limit} (your OpenRouter limit)` : "e.g. 4"}"></label>
+      <label class="small"><input type="checkbox" id="cap-stop"${sp.stop_at_cap ? " checked" : ""}> Pause AI calls when the cap is reached</label>
+      <p class="small muted">You get a short notice at 50%, 75% and 100% of the cap. With no cap here, your OpenRouter key's monthly limit is used if it has one.</p>
+      <div class="row"><button class="btn primary" id="cap-save" type="button">Save cap</button><button class="btn ghost" id="cap-refresh" type="button">Check again</button></div>`;
+    $("#cap-save").addEventListener("click", async () => {
+      const v = $("#cap").value.trim();
+      try {
+        const r = await api("/spend", { method: "POST", body: { cap: v === "" ? 0 : +v, stop_at_cap: $("#cap-stop").checked } });
+        drawSpend(r); toast(r.cap_source === "studio" ? `Cap saved: ${cash(r.cap)} a month.` : "Cap removed."); drawSpendCard();
+      } catch (e) { toast(e.message); }
+    });
+    $("#cap-refresh").addEventListener("click", () => drawSpendCard(true));
   }
 
   // ── lessons from your edits (kept on this computer only) ─────────────────
