@@ -2203,20 +2203,13 @@
   }
   /* Move a file into a project, or out of every project. The file is moved, never deleted. */
   function moveSheet(title, from) {
-    return new Promise((resolve) => {
-      const d = document.createElement("div");
-      d.className = "sheet";
       const opts = proj.list.map((p) => `<label class="mv-opt${p.id === from ? " now" : ""}"><input type="radio" name="mv" value="${h(p.id)}"${p.id === from ? " disabled" : ""}>
           <span>${p.builtin ? "No project" : h(p.name)}<small>${p.id === from ? "It is here now" : p.builtin ? "Back to the inbox, outside every project" : ""}</small></span></label>`).join("");
-      d.innerHTML = `<form class="card sheet-card stack" role="dialog" aria-modal="true" aria-labelledby="sheet-h">
-          <h2 id="sheet-h">Move to a project</h2>
+    return openSheet(`<h2 id="sheet-h">Move to a project</h2>
           <p class="small muted">“${h(title)}” moves to the project's folder. Nothing is deleted: its results, review and chats stay as they are.</p>
           <div class="mv-list" role="radiogroup" aria-labelledby="sheet-h">${opts}
             <label class="mv-opt"><input type="radio" name="mv" value="__new"><span>New project…<small>Name it on the next step</small></span></label></div>
-          <div class="row"><button class="btn primary" type="submit" disabled>Move file</button><button class="btn ghost" type="button" data-x>Cancel</button></div>
-        </form>`;
-      document.body.appendChild(d);
-      const done = (v) => { d.remove(); resolve(v); };
+          <div class="row"><button class="btn primary" type="submit" disabled>Move file</button><button class="btn ghost" type="button" data-x>Cancel</button></div>`, "", (d, done) => {
       const ok = $("[type=submit]", d);
       $$("input[name=mv]", d).forEach((r) => r.addEventListener("change", () => { ok.disabled = false; }));
       $("form", d).addEventListener("submit", async (e) => {
@@ -2227,8 +2220,6 @@
         if (to === "__new") { const pid = proj.id; const p = await newProject(); setProject(pid); proj.justMade = null; if (!p) { d.hidden = false; return; } to = p.id; }
         done(to);
       });
-      $("[data-x]", d).addEventListener("click", () => done(""));
-      d.addEventListener("keydown", (e) => { if (e.key === "Escape") done(""); });
       ($("input[name=mv]:not([disabled])", d) || ok).focus();
     });
   }
@@ -2244,21 +2235,26 @@
   }
   /* A small in-page prompt (no browser dialogs). Resolves to the text, or "" when cancelled. */
   function askText(title, help, okLabel, value = "") {
+    return openSheet(`<h2 id="sheet-h">${h(title)}</h2>${help ? `<p class="small muted">${h(help)}</p>` : ""}
+          <input type="text" maxlength="80" value="${h(value)}" aria-labelledby="sheet-h">
+          <div class="row"><button class="btn primary" type="submit">${h(okLabel)}</button><button class="btn ghost" type="button" data-x>Cancel</button></div>`, "", (d, done) => {
+      const inp = $("input", d);
+      $("form", d).addEventListener("submit", (e) => { e.preventDefault(); done(inp.value.trim()); });
+      inp.focus(); inp.select();
+    });
+  }
+  /* An in-page dialog sheet. `inner` is the form's HTML (an h2#sheet-h and a [data-x] Cancel button).
+     Cancel and Escape resolve to `cancelValue`; `setup(d, done)` wires the rest and calls done(value). */
+  function openSheet(inner, cancelValue, setup) {
     return new Promise((resolve) => {
       const d = document.createElement("div");
       d.className = "sheet";
-      d.innerHTML = `<form class="card sheet-card stack" role="dialog" aria-modal="true" aria-labelledby="sheet-h">
-          <h2 id="sheet-h">${h(title)}</h2>${help ? `<p class="small muted">${h(help)}</p>` : ""}
-          <input type="text" maxlength="80" value="${h(value)}" aria-labelledby="sheet-h">
-          <div class="row"><button class="btn primary" type="submit">${h(okLabel)}</button><button class="btn ghost" type="button" data-x>Cancel</button></div>
-        </form>`;
+      d.innerHTML = `<form class="card sheet-card stack" role="dialog" aria-modal="true" aria-labelledby="sheet-h">${inner}</form>`;
       document.body.appendChild(d);
-      const inp = $("input", d);
       const done = (v) => { d.remove(); resolve(v); };
-      $("form", d).addEventListener("submit", (e) => { e.preventDefault(); done(inp.value.trim()); });
-      $("[data-x]", d).addEventListener("click", () => done(""));
-      d.addEventListener("keydown", (e) => { if (e.key === "Escape") done(""); });
-      inp.focus(); inp.select();
+      $("[data-x]", d).addEventListener("click", () => done(cancelValue));
+      d.addEventListener("keydown", (e) => { if (e.key === "Escape") done(cancelValue); });
+      setup(d, done);
     });
   }
 
@@ -2522,27 +2518,18 @@
   async function pickFiles(p) {
     let jobs = [];
     try { jobs = collapseRepeats(await api("/jobs?limit=300")).map((g) => g.job).filter((j) => j.project !== p.id && !RUNNING.has(j.status)); } catch (e) { toast(e.message); return []; }
-    return new Promise((resolve) => {
-      const d = document.createElement("div");
-      d.className = "sheet";
-      const pname = (id) => { const x = proj.list.find((q) => q.id === id); return !x || x.builtin ? "" : x.name; };
-      d.innerHTML = `<form class="card sheet-card stack" role="dialog" aria-modal="true" aria-labelledby="sheet-h">
-          <h2 id="sheet-h">Add files to “${h(p.name)}”</h2>
+    const pname = (id) => { const x = proj.list.find((q) => q.id === id); return !x || x.builtin ? "" : x.name; };
+    return openSheet(`<h2 id="sheet-h">Add files to “${h(p.name)}”</h2>
           <p class="small muted">The files you pick move into this project. Nothing is copied or deleted, and their results stay.</p>
           ${jobs.length ? `<input type="search" placeholder="Find a file" aria-label="Find a file" id="pf-q">
             <ul class="mv-list pf-pick">${jobs.map((j) => `<li><label class="mv-opt"><input type="checkbox" value="${h(j.id)}"><span>${h(docTitle(j.name, j.doc && j.doc.title))}<small>${h([pname(j.project) && "In " + pname(j.project), ago(j.updated_at)].filter(Boolean).join(" · "))}</small></span></label></li>`).join("")}</ul>`
             : `<p class="muted">Every file is already in this project, or still being worked on. Drop new files on the chat to add them.</p>`}
-          <div class="row"><button class="btn primary" type="submit" disabled>Add to project</button><button class="btn ghost" type="button" data-x>Cancel</button></div>
-        </form>`;
-      document.body.appendChild(d);
-      const done = (v) => { d.remove(); resolve(v); };
+          <div class="row"><button class="btn primary" type="submit" disabled>Add to project</button><button class="btn ghost" type="button" data-x>Cancel</button></div>`, [], (d, done) => {
       const ok = $("[type=submit]", d);
       const picked = () => $$("input[type=checkbox]:checked", d).map((c) => c.value);
       d.addEventListener("change", () => { const n = picked().length; ok.disabled = !n; ok.textContent = n > 1 ? `Add ${n} files` : "Add to project"; });
       $("#pf-q", d)?.addEventListener("input", (e) => { const q = e.target.value.toLowerCase(); $$(".pf-pick li", d).forEach((li) => { li.hidden = !li.textContent.toLowerCase().includes(q); }); });
       $("form", d).addEventListener("submit", (e) => { e.preventDefault(); done(picked()); });
-      $("[data-x]", d).addEventListener("click", () => done([]));
-      d.addEventListener("keydown", (e) => { if (e.key === "Escape") done([]); });
       ($("#pf-q", d) || ok).focus();
     });
   }
