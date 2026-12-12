@@ -402,7 +402,8 @@ class Pipeline:
             emit("forecast_plan", f"Drafted a forecast plan for {fx['name']}: {plan['target']}, {plan['horizon']} periods ahead",
                  {"file_id": fx["file_id"], "steps": fplan.describe(plan), "rationale": plan["rationale"]})
             if self.s.agent_enabled or self.model is not None:
-                plan, note = fplan.refine_with_model(plan, schema, self.s, policy, job_id, emit)
+                plan, note = fplan.refine_with_model(plan, schema, self.s, policy, job_id, emit,
+                                                     rel_path=state.get("rel_root"))
                 if note != "ok":
                     emit("gateway" if note.startswith("blocked") else "mode",
                          f"Kept the drafted plan ({note})", {"file_id": fx["file_id"]})
@@ -604,7 +605,9 @@ class Pipeline:
                                           f"{fc['last_period']}: {fc['summary']}\n" + "\n".join(
                                               f"[{x['id']}] {x['text']}" for x in fc["facts"]),
                                "source_ref": fc["outputs"].get("report", "forecast report")})
-            calls.append(("index_chunks", {"session_id": self.s.kb_session, "file_path": f["path"], "chunks": chunks}))
+            # replace: a file run again (rerun, or changed and dropped again) must not leave duplicate passages
+            calls.append(("index_chunks", {"session_id": self.s.kb_session, "file_path": f["path"], "chunks": chunks,
+                                           "replace": True}))
             total += len(chunks)
         mcp_bridge.call_many("indexer", calls, self.s)
         _register_kb_session(self.s, total)

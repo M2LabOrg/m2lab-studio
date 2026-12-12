@@ -186,6 +186,7 @@ def index_chunks(
     session_id: str,
     file_path: str,
     chunks: list[dict],
+    replace: bool = False,
 ) -> str:
     """Store extracted chunks from a document into the session index.
 
@@ -202,6 +203,8 @@ def index_chunks(
             Optional fields:
             - chunk_id (str): Custom ID; auto-generated UUID if omitted.
             - metadata (dict): Any extra key-value pairs to store.
+        replace: First drop the chunks already stored for this file in this
+            session (re-indexing a file then doesn't add duplicate passages).
 
     Returns:
         JSON with indexed chunk count and list of chunk_ids.
@@ -222,6 +225,16 @@ def index_chunks(
     skipped = 0
 
     with _get_conn() as conn:
+        if replace:
+            conn.execute(
+                "DELETE FROM chunks_fts WHERE chunk_id IN "
+                "(SELECT chunk_id FROM chunks WHERE session_id = ? AND file_path = ?)",
+                (session_id, file_path),
+            )
+            conn.execute(
+                "DELETE FROM chunks WHERE session_id = ? AND file_path = ?",
+                (session_id, file_path),
+            )
         for chunk in chunks:
             content = str(chunk.get("content", "")).strip()
             if not content:

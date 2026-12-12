@@ -11,7 +11,7 @@ import pytest
 @pytest.fixture()
 def env(tmp_path, monkeypatch):
     for k in list(os.environ):
-        if k.startswith("M2LAB_") or k in {"OPENROUTER_API_KEY", "INDEXER_DB"}:
+        if k.startswith("M2LAB_") or k in {"OPENROUTER_API_KEY", "INDEXER_DB", "HOST", "CORS_ALLOWED_ORIGINS"}:
             monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("M2LAB_INBOX", str(tmp_path / "inbox"))
     monkeypatch.setenv("M2LAB_OUTBOX", str(tmp_path / "outbox"))

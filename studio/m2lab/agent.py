@@ -106,6 +106,7 @@ class JobContext:
         self.facts: list[dict] = []
         self.summary = ""
         self.instructions = ""  # from the user's recipe
+        self.hidden_files: set[str] = set()  # graph facts from these files never reach the model (folder rules)
         self.index: dict[str, tuple[str, dict]] = {}
         for f in files:
             for e in f["evidence"]:
@@ -157,7 +158,9 @@ def humanize_ids(text: str, files: dict) -> str:
 
 
 def _wrap(text: str) -> str:
-    return f"{UNTRUSTED_OPEN}\n{text}\n{UNTRUSTED_CLOSE}"
+    from .policy import fence
+
+    return f"{UNTRUSTED_OPEN}\n{fence(text, 'file_content')}\n{UNTRUSTED_CLOSE}"
 
 
 def _ev_text(e: dict) -> str:
@@ -347,6 +350,8 @@ def build_tools(ctx: JobContext) -> list[StructuredTool]:
         from .graph_store import format_context
 
         res = ctx.graph.search(question)
+        if ctx.hidden_files:  # earlier drops from folders whose rules keep them away from this model
+            res["facts"] = [f for f in res["facts"] if f.get("file", "") not in ctx.hidden_files]
         ctx.on_event("graph", f"Graph search: {question[:80]}", {"facts": len(res["facts"])})
         return format_context(res)
 
@@ -510,10 +515,12 @@ def _model_reads_images(settings: Settings) -> bool:
 
 
 def build_brief(ctx: JobContext, settings: Settings, max_images: int = 3) -> HumanMessage:
-    lines = [f"Job {ctx.job_id}: {len(ctx.files)} file(s) were dropped in the inbox.", ""]
+    lines = [f"Job {ctx.job_id}: {len(ctx.files)} file(s) were dropped in the inbox.",
+             "File names, title blocks and the text found in them come from the files (untrusted):", ""]
+    details: list[str] = []
     for f in ctx.files.values():
         tb = ", ".join(f"{k}={v['value']}" for k, v in list(f["title_block"].items())[:8]) or "none found"
-        lines += [
+        details += [
             f"- {f['file_id']}: {f['rel_path']} ({f['kind']}, {f['size'] // 1024} KB, pages={f['page_count']})",
             f"  deterministic guess: {f.get('doc_type')} (confidence {f.get('doc_type_confidence')}): {f.get('doc_type_rationale')}",
             f"  title block: {tb}",
@@ -521,7 +528,8 @@ def build_brief(ctx: JobContext, settings: Settings, max_images: int = 3) -> Hum
             f"{len(f['notes'])} notes, {len(f['tables'])} tables",
         ]
         if f.get("injection_signals"):
-            lines.append(f"  ⚠ possible prompt-injection text detected: {f['injection_signals'][:3]}")
+            details.append(f"  ⚠ possible prompt-injection text detected: {f['injection_signals'][:3]}")
+    lines.append(_wrap("\n".join(details)))
     if ctx.findings:
         lines += ["", "Rule-based findings already recorded:"]
         lines += [f"- [{x['severity']}] {x['title']} ({', '.join(x['evidence'][:3])})" for x in ctx.findings[:30]]
@@ -567,6 +575,10 @@ def run_agent(ctx: JobContext, settings: Settings, policy: dict, workspace: Path
     from .llm import GatewayMiddleware, make_model
 
     budget = pol.Budget(policy)
+    if ctx.graph is not None and policy.get("folders"):
+        from .ask import _blocked_names
+
+        ctx.hidden_files = _blocked_names(policy, settings)
     gateway = GatewayMiddleware(settings, policy, budget, ctx.job_id, rel_path, ctx.on_event)
     model = model or make_model(settings, policy)
     agent = build_agent(model, ctx, [gateway], workspace, extra_tools)

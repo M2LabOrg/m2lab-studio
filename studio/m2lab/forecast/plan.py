@@ -188,7 +188,8 @@ Draft plan:
 {draft}"""
 
 
-def refine_with_model(plan: dict, schema, settings, policy: dict, job_id: str = "", on_event=None) -> tuple[dict, str]:
+def refine_with_model(plan: dict, schema, settings, policy: dict, job_id: str = "", on_event=None,
+                      rel_path: str | None = None) -> tuple[dict, str]:
     """Let the configured model improve the plan, through the policy gateway. Falls back to the draft."""
     import json
     from typing import Optional
@@ -199,7 +200,7 @@ def refine_with_model(plan: dict, schema, settings, policy: dict, job_id: str = 
 
     if not settings.agent_enabled:
         return plan, "no model connected"
-    decision = pol.decide(policy, settings.provider, settings.model)
+    decision = pol.decide(policy, settings.provider, settings.model, rel_path)
     if not decision.allowed:
         pol.audit({"job": job_id, "provider": settings.provider, "model": settings.model, "blocked": True,
                    "reason": decision.reason, "purpose": "forecast-plan"}, policy)
@@ -223,7 +224,8 @@ def refine_with_model(plan: dict, schema, settings, policy: dict, job_id: str = 
                             "numeric_columns": schema.numeric, "category_columns": schema.categories,
                             "layout": schema.layout}, indent=1)
     draft = json.dumps({k: plan[k] for k in ("target", "horizon", "drivers", "hierarchy", "scenarios")}, indent=1)
-    prompt, counts = pol.redact_text(REFINE_PROMPT.format(structure=structure, draft=draft), policy)
+    prompt, counts = pol.redact_text(REFINE_PROMPT.format(structure=pol.fence(structure, "table_structure"),
+                                                          draft=draft), policy)
     budget = pol.Budget(policy)
     budget.before_call()
     try:

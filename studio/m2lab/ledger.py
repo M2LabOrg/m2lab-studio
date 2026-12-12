@@ -23,7 +23,9 @@ STATUS_TEXT = {
     "queued": "Waiting its turn",
     "extracting": "Reading the file",
     "checking": "Checking for sensitive data",
+    "planning": "Planning the forecast",
     "thinking": "Agent is analysing it",
+    "forecasting": "Running the forecast",
     "needs_review": "Waiting for your review",
     "publishing": "Saving results and linking to the knowledge graph",
     "done": "Done",
@@ -35,7 +37,9 @@ STATUS_TEXT = {
 }
 
 # A job can be stopped while it runs: the worker checks at every status change and event.
-STOPPABLE = {"queued", "extracting", "checking", "planning", "thinking", "forecasting", "publishing"}
+# Not "publishing": results are already being written by then (expense rows, search index, graph),
+# so stopping there would leave them in place while the job said nothing was published.
+STOPPABLE = {"queued", "extracting", "checking", "planning", "thinking", "forecasting"}
 FINAL = {"done", "rejected", "skipped", "failed", "cancelled"}
 
 

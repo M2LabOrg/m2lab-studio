@@ -79,3 +79,12 @@ def test_stop_route(env, monkeypatch):
     assert web.post("/api/studio/jobs/j5/stop").status_code == 403  # CSRF header required
     assert web.post("/api/studio/jobs/j5/stop", headers=H).get_json() == {"ok": True, "status": "cancelled"}
     assert web.post("/api/studio/jobs/j5/stop", headers=H).status_code == 409
+
+
+def test_publishing_job_cannot_be_stopped_half_way(tmp_path):
+    """Stop during publishing left expense rows and search passages behind while saying nothing was published."""
+    lg = Ledger(tmp_path / "l.db")
+    lg.create_job("j9", "/in/r.jpg", "r.jpg", "fp9")
+    lg.set_status("j9", "publishing")
+    assert lg.request_stop("j9") is None
+    assert lg.get_job("j9")["status"] == "publishing"

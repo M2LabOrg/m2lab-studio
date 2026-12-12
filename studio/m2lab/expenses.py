@@ -276,7 +276,12 @@ def _write_xlsx(t: dict, path: Path) -> None:
     for cur, amount in sorted(t["totals"].items()):
         ws.append(["", f"Total in {cur}", "", amount, cur])
         ws.cell(ws.max_row, 2).font = bold
-    if t["home_currency"] and t["items"]:
+    if t["home_currency"] and t["items"] and t["missing_rates"]:
+        # a SUM would silently leave out the receipts with no rate: say so instead, like the app does
+        ws.append(["", f"Total in {t['home_currency']}", "",
+                   f"needs a rate for {', '.join(t['missing_rates'])}", t["home_currency"]])
+        ws.cell(ws.max_row, 2).font = bold
+    elif t["home_currency"] and t["items"]:
         col = len(COLUMNS) + 1
         letter = ws.cell(4, col).column_letter
         ws.append(["", f"Total in {t['home_currency']}", "", f"=SUM({letter}5:{letter}{last})", t["home_currency"]])

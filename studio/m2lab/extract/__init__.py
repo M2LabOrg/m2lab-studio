@@ -857,7 +857,7 @@ def _bom_from_table(t: dict) -> list[dict]:
         qty_raw = g("qty")
         try:
             qty = int(float(qty_raw)) if qty_raw not in (None, "") else None
-        except ValueError:
+        except (ValueError, OverflowError):  # "n/a", "inf", "1e999"
             qty = None
         if not (g("part_number") or g("description")):
             continue
