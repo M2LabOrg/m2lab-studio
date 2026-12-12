@@ -985,3 +985,7 @@ path.fcx-mbar.hover { filter: brightness(1.08) saturate(1.1); }
 .rd-orig { font-size: 13px; color: var(--ink-2); }
 .rd-orig summary { cursor: pointer; color: var(--accent-text); }
 .rd-orig p { margin: 6px 0 0; }
+
+/* Settings > Lessons from your edits */
+ul.lessons li { justify-content: space-between; align-items: flex-start; gap: 12px; }
+ul.lessons li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }

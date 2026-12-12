@@ -81,6 +81,7 @@ class Settings:
     hitl: str = "auto"  # off | auto | always
     redact: bool = True
     vision: bool = True
+    learn: bool = True  # "Learn from my edits": keep local lessons from dismissals and edits
     max_file_mb: int = 100
     max_files_per_job: int = 25
     max_agent_steps: int = 60
@@ -218,6 +219,7 @@ def load_settings(**overrides) -> Settings:
         s.hitl = "auto"
     s.redact = _env_bool("M2LAB_REDACT", saved.get("redact", True))
     s.vision = _env_bool("M2LAB_VISION", saved.get("vision", True))
+    s.learn = _env_bool("M2LAB_LEARN", saved.get("learn", True))
     s.max_file_mb = int(os.environ.get("M2LAB_MAX_FILE_MB", s.max_file_mb))
     s.max_agent_steps = int(os.environ.get("M2LAB_MAX_AGENT_STEPS", s.max_agent_steps))
     s.kb_session = os.environ.get("M2LAB_KB_SESSION", s.kb_session)
@@ -236,7 +238,7 @@ def load_settings(**overrides) -> Settings:
 
 def save_setup(outbox: Path, data: dict) -> None:
     """Persist first-run setup choices (owner-only permissions, atomic write)."""
-    allowed = {"provider", "model", "api_key", "base_url", "inbox", "hitl", "redact", "vision"}
+    allowed = {"provider", "model", "api_key", "base_url", "inbox", "hitl", "redact", "vision", "learn"}
     state = outbox / ".state"
     state.mkdir(parents=True, exist_ok=True)
     current = _read_file_settings(outbox)
