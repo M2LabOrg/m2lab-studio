@@ -120,7 +120,7 @@ def test_owner_code_gives_full_access_over_the_network(app, routes):
 def test_owner_code_is_never_shown_to_a_phone(app, routes):
     phone = _client(app, routes._pairing_code())
     seen = phone.get("/api/studio/pairing", environ_base=PHONE).get_json()
-    assert seen["access"] == "phone" and seen["owner_code"] is None and seen["code"] == routes._pairing_code()
+    assert seen["access"] == "phone" and seen["owner_code"] is None and seen["code"] is None  # the typed code pairs more phones
     local = app.test_client().get("/api/studio/pairing").get_json()
     assert local["access"] == "owner" and local["owner_code"] == routes._owner_code()
     assert routes._owner_code() != routes._pairing_code() and len(routes._owner_code()) == 16

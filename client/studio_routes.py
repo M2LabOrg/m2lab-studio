@@ -74,6 +74,7 @@ def ledger() -> Ledger:
 # The checks themselves live in access_guard (stdlib only, tested on their own).
 from access_guard import FailureLimiter, cross_site, host_allowed as _host_allowed  # noqa: E402
 from access_guard import is_local as _is_local, pairing_required, phone_access_enabled  # noqa: E402,F401
+import phone_pairing as pp  # noqa: E402
 
 _pair_failures = FailureLimiter()
 
@@ -103,13 +104,17 @@ def _same_secret(given: str | None, secret: str) -> bool:
     return bool(given) and hmac.compare_digest(given.encode("utf-8", "replace"), secret.encode("utf-8", "replace"))
 
 
-def _level_for(cookie: str | None, remote_addr: str | None) -> str:
+def _phones() -> pp.Phones:
+    return pp.Phones(S().state_dir)
+
+
+def _level_for(cookie: str | None, remote_addr: str | None, phone_cookie: str | None = None) -> str:
     """'owner' (this computer), 'phone' (a paired device: the Studio only) or '' (not paired)."""
     if not pairing_required() or _is_local(remote_addr):
         return "owner"
     if _same_secret(cookie, _owner_code()):
         return "owner"
-    if _same_secret(cookie, _pairing_code()):
+    if _same_secret(cookie, _pairing_code()) or (phone_cookie and _phones().check(phone_cookie)):
         return "phone"
     return ""
 
@@ -119,7 +124,7 @@ def _paired(cookie: str | None) -> bool:
 
 
 def access_level() -> str:
-    return _level_for(request.cookies.get("m2lab_pair"), request.remote_addr)
+    return _level_for(request.cookies.get("m2lab_pair"), request.remote_addr, request.cookies.get(pp.COOKIE))
 
 
 # A paired phone is a scanner: it can send in pages and receipts, and nothing else. It cannot read
@@ -178,11 +183,37 @@ def _headers(resp):
     return resp
 
 
+def _pair_page(title: str, text: str, status: int):
+    """A small page the phone can read (it arrives here from the camera, not from the Studio)."""
+    from markupsafe import escape
+
+    html = (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
+            f'content="width=device-width,initial-scale=1"><title>{escape(title)}</title><style>body{{font:17px/1.45 '
+            f'-apple-system,system-ui,sans-serif;margin:0;padding:32px 22px;color:#1d1d1f;background:#fbfaf7}}'
+            f'h1{{font-size:24px;margin:0 0 10px}}p{{color:#55534e}}</style></head><body><h1>{escape(title)}</h1>'
+            f'<p>{escape(text)}</p></body></html>')
+    resp = make_response(html, status)
+    resp.headers["Content-Type"] = "text/html; charset=utf-8"
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 @bp.route("/pair")
 def pair():
     who = request.remote_addr or "?"
     if _pair_failures.blocked(who):
-        return make_response("Too many wrong pairing codes. Wait 15 minutes and try again.", 429)
+        return _pair_page("Pairing paused", "Too many wrong tries from this device. Wait 15 minutes and try again.", 429)
+    token = (request.args.get("t") or "").strip()
+    if token:  # from the QR code in Settings → Phone: works once, for ten minutes
+        secret = _phones().redeem(token, request.headers.get("User-Agent", ""))
+        if not secret:
+            _pair_failures.fail(who)
+            return _pair_page("This QR code has expired",
+                              "Each QR code works once and only for ten minutes. On the computer, open Settings → Phone "
+                              "and press Show a new QR code, then scan it again.", 401)
+        resp = redirect("/studio#/scan")
+        resp.set_cookie(pp.COOKIE, secret, max_age=pp.COOKIE_AGE, httponly=True, samesite="Lax")
+        return resp
     code = (request.args.get("code") or "").strip().upper()
     if not _paired(code):  # the phone code, or the owner code for this computer's own browser
         _pair_failures.fail(who)
@@ -1236,10 +1267,15 @@ def upload():
 MAX_SCAN_PAGES = 30
 
 
+HEIC = (b"ftypheic", b"ftypheix", b"ftyphevc", b"ftypheim", b"ftypheis", b"ftypmif1", b"ftypmsf1")
+
+
 def _photo_bytes(f, limit: int) -> bytes:
     data = f.read(limit + 1)
     if len(data) > limit:
         raise ValueError(f"{f.filename or 'photo'} is larger than {limit // (1024 * 1024)} MB")
+    if data[4:12] in HEIC:
+        raise ValueError("it is an iPhone HEIC photo. On the iPhone: Settings → Camera → Formats → Most Compatible")
     return data
 
 
@@ -1612,10 +1648,77 @@ def pairing():
     level = access_level()
     if not level:
         abort(403)
-    return jsonify({"enabled": needed, "phone_access": phone_access_enabled(), "access": level,
-                    "code": _pairing_code() if needed else None,
-                    "owner_code": _owner_code() if needed and level == "owner" else None,
-                    "hint": "Set M2LAB_PHONE_ACCESS=1 and HOST=0.0.0.0, then open http://<this-computer's-IP>:5001/pair?code=CODE on your phone."})
+    out = {"enabled": needed, "phone_access": phone_access_enabled(), "access": level,
+           # the typed code pairs more phones, so only this computer sees it (a QR-paired phone never had it)
+           "code": _pairing_code() if needed and level == "owner" else None,
+           "owner_code": _owner_code() if needed and level == "owner" else None,
+           "docker": Path("/.dockerenv").exists(),
+           "hint": "Set M2LAB_PHONE_ACCESS=1 and HOST=0.0.0.0, then open http://<this-computer's-IP>:5001/pair?code=CODE on your phone."}
+    if level == "owner":
+        out["phones"] = _phones().devices()
+        out["address"] = _phone_address()
+    return jsonify(out)
+
+
+def _phone_address() -> str:
+    """Where phones reach this computer: the address you saved, else the one this page was opened on, else a guess."""
+    saved = S().state_dir / "phone-address"
+    if saved.exists():
+        return saved.read_text().strip()
+    host = request.host or ""
+    if host and not pp.is_loopback_host(host):
+        return host
+    guess = pp.guess_address()
+    port = os.environ.get("M2LAB_PUBLIC_PORT") or os.environ.get("PORT") or "5001"
+    return f"{guess}:{port}" if guess else ""
+
+
+def _owner_only():
+    if access_level() != "owner":
+        abort(403)
+
+
+@bp.route("/api/studio/pairing/invite", methods=["POST"])
+def pairing_invite():
+    """A QR code for one phone: a link that works once, for ten minutes."""
+    _owner_only()
+    if not pairing_required():
+        return jsonify({"error": "Phone access is off, so phones cannot reach this computer yet. Turn it on first (see the steps above)."}), 409
+    data = request.get_json(force=True, silent=True) or {}
+    address = pp.clean_address(str(data.get("address", "")))
+    if not address:
+        return jsonify({"error": "Type this computer's address, like 192.168.1.20:5001."}), 400
+    if pp.is_loopback_host(address):
+        return jsonify({"error": "That address only works on this computer. Use its Wi-Fi address, like 192.168.1.20:5001."}), 400
+    if pp.kind_of(address) == "public":
+        return jsonify({"error": "That is an internet address. Studio must never be open to the internet: use the "
+                                 "Wi-Fi address (192.168.…) or your Tailscale address (100.…)."}), 400
+    if ":" not in address.rsplit("]", 1)[-1]:
+        address += ":" + (os.environ.get("M2LAB_PUBLIC_PORT") or "5001")
+    saved = S().state_dir / "phone-address"
+    saved.parent.mkdir(parents=True, exist_ok=True)
+    saved.write_text(address)
+    token, expires = _phones().invite()
+    url = f"http://{address}/pair?t={token}"
+    return jsonify({"url": url, "qr": pp.qr_svg(url), "expires": expires, "kind": pp.kind_of(address),
+                    "ttl": pp.INVITE_TTL})
+
+
+@bp.route("/api/studio/pairing/phones/<pid>", methods=["DELETE"])
+def pairing_remove(pid):
+    _owner_only()
+    if not _phones().remove(pid):
+        abort(404)
+    return jsonify({"ok": True})
+
+
+@bp.route("/api/studio/pairing/unpair-all", methods=["POST"])
+def pairing_unpair_all():
+    """Every phone must pair again: QR-paired phones are forgotten and the typed pairing code changes."""
+    _owner_only()
+    n = _phones().remove_all()
+    (S().state_dir / "pairing-code").unlink(missing_ok=True)
+    return jsonify({"ok": True, "removed": n, "code": _pairing_code() if pairing_required() else None})
 
 
 # ── background inbox worker (one process = one command to run everything) ─

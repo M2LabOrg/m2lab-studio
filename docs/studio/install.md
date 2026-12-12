@@ -10,7 +10,17 @@ There are two ways to run it. Both give you the same Studio.
 | Start it with | `make demo-local` | `make demo` |
 | Stop it with | Ctrl+C in the Terminal window | `make stop` |
 
-Both work on Apple Silicon (M1 to M4) and Intel Macs, and on Linux. On Windows, use WSL and follow the Linux steps.
+## Which computer?
+
+| | With Docker | Without Docker |
+|---|---|---|
+| **Mac** (Apple silicon or Intel) | Docker Desktop or Colima, then `make demo` | `make demo-local` |
+| **Linux** | Docker Engine with Compose, then `make demo` | `make demo-local` |
+| **Windows** | Docker Desktop. Windows has no `make`, so in PowerShell, in the Studio folder: `mkdir inbox, outbox` then `docker compose up -d` (or use WSL, where `make demo` works) | Not directly: the scripts need bash. Install WSL (Ubuntu) and follow the Linux steps. |
+
+Docker is the easiest choice on every system. Studio has been tested end to end on Macs; Linux
+and Windows use the same Docker image. To scan with your phone, see [phone access](phone-access.md),
+which also says how to find your computer's address and what to allow in the firewall.
 
 ## Before you start (Mac)
 

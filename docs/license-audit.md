@@ -47,6 +47,7 @@ Studio uses four servers: guardrail, indexer, graph and document. Indexer and gr
 |---|---|---|---|
 | flask | ≥3.1.3 | BSD-3-Clause | ✅ |
 | python-dotenv | ≥1.2.4 | BSD-3-Clause | ✅ |
+| segno | ≥1.6 | BSD-3-Clause | ✅ (QR codes for pairing a phone; pure Python) |
 
 ### Browser code served by the app (`client/static/studio/vendor/`)
 
