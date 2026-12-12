@@ -67,6 +67,8 @@ class JobState(TypedDict, total=False):
     status: str
     outputs: dict
     recipe: dict
+    forecast_plans: dict
+    forecasts: dict
 
 
 class Pipeline:
@@ -89,7 +91,8 @@ class Pipeline:
         return emit
 
     NODE_FOR_STEP = {"read": "extract", "privacy": "guard", "checks": "triage", "agent": "agent",
-                     "approval": "review_gate", "export": "export", "knowledge": "knowledge", "graph": "graph_link"}
+                     "approval": "review_gate", "export": "export", "knowledge": "knowledge", "graph": "graph_link",
+                     "forecast_plan": "forecast_plan", "forecast": "forecast_run"}
 
     def graph_for(self, recipe: dict):
         """Compile (and cache) the LangGraph for a recipe's step order."""
@@ -210,6 +213,15 @@ class Pipeline:
             self.ledger.event(state["job_id"], "classify", f"{fx['name']} looks like a {rules.DOC_TYPES[t].lower()}",
                               {"file_id": fx["file_id"], "doc_type": t, "confidence": round(conf, 2), "rationale": why, "by": "rules"})
         findings += rules.cross_file_findings(files)
+        step_ids = {st["id"] for st in state.get("recipe", {}).get("steps", [])}
+        for fx in files:
+            if fx["doc_type"] == "time_series" and "forecast" not in step_ids:
+                findings.append({"id": f"{fx['file_id']}:TS1", "severity": "info", "category": "other",
+                                 "title": f"{fx['name']} looks like a time series you can forecast",
+                                 "detail": fx["doc_type_rationale"] + " Use the 'Forecast and plan' recipe, or drop it in "
+                                           "the forecast/ folder, for a backtested forecast with ranges and what-if scenarios.",
+                                 "evidence": [fx["evidence"][0]["id"]] if fx["evidence"] else [],
+                                 "recommendation": "Run the Forecast and plan recipe.", "origin": "rules"})
         findings = list(state.get("findings", [])) + findings
         for x in findings:
             self.ledger.event(state["job_id"], "finding", f"[{x['severity']}] {x['title']}", {"origin": "rules"})
@@ -274,6 +286,9 @@ class Pipeline:
             reasons.append(f"Not sure what {', '.join(uncertain[:3])} is")
         if state.get("guard", {}).get("injection"):
             reasons.append("A file contains text that tries to instruct an AI")
+        plans = state.get("forecast_plans") or {}
+        if plans:
+            reasons.append("Approve the forecast plan")
         when = self._params(state, "approval").get("when", "auto")
         if self.s.hitl == "always" or when == "always":
             reasons.append("This recipe asks you to approve every drop")
@@ -294,6 +309,9 @@ class Pipeline:
             "findings": [{k: x.get(k) for k in ("id", "severity", "category", "title", "detail", "evidence",
                                                 "recommendation", "origin")} for x in state["findings"][:100]],
         }
+        if plans:
+            payload["forecast_plans"] = {fid: {"file": p["file"], "plan": p["plan"], "steps": p["steps"],
+                                               "columns": p["columns"], "numeric": p["numeric"]} for fid, p in plans.items()}
         self.ledger.update(state["job_id"], review=payload)
         # Keep what was read so far, so the reviewer can see each file next to the fields
         try:
@@ -320,10 +338,122 @@ class Pipeline:
                         prev = f["title_block"].get(k, {})
                         f["title_block"][k] = {"value": str(v)[:200], "evidence": prev.get("evidence", ""),
                                                "loc": prev.get("loc", ""), "by": "human"}
+        out_plans = dict(plans)
+        for fid, edit in (decision.get("forecast_plans") or {}).items():
+            if fid in out_plans and isinstance(edit, dict):
+                from .forecast import plan as fplan
+
+                cur = out_plans[fid]
+                new = fplan.normalize({**cur["plan"], **edit}, cur["columns"], cur["numeric"])
+                out_plans[fid] = {**cur, "plan": new, "steps": fplan.describe(new), "edited": True}
+                self.ledger.event(state["job_id"], "forecast_plan", f"You changed the forecast plan for {cur['file']}",
+                                  {"file_id": fid, "steps": out_plans[fid]["steps"]})
         self.ledger.event(state["job_id"], "review", f"You chose: {decision.get('action', 'approve')}",
                           {"note": decision.get("note", "")[:500]})
         return {"files": files, "review": {"action": decision.get("action", "approve"), "note": decision.get("note", "")[:500]},
-                "review_reasons": reasons}
+                "review_reasons": reasons, "forecast_plans": out_plans}
+
+    # ── forecasting ─────────────────────────────────────────────────────────
+    def _forecastable(self, state: JobState) -> list[tuple[dict, str]]:
+        out = []
+        for fx, (abs_path, _rel) in zip(state["files"], state["sources"]):
+            if fx["kind"] in {"spreadsheet", "csv"} and (fx.get("doc_type") == "time_series" or rules.time_series_signal(fx)):
+                out.append((fx, abs_path))
+        return out
+
+    def forecast_plan(self, state: JobState) -> dict:
+        from .forecast import data as fdata, harness as fh, plan as fplan
+
+        job_id = state["job_id"]
+        emit = self.ev(job_id)
+        self.ledger.set_status(job_id, "planning", "Planning the forecast")
+        params = self._params(state, "forecast_plan")
+        hints = {"target": params.get("target") or None, "horizon": params.get("horizon") or None}
+        policy = pol.load_policy()
+        plans = {}
+        candidates = self._forecastable(state)
+        if not candidates:
+            emit("forecast", "No dated numbers found to forecast", {})
+        for fx, abs_path in candidates:
+            try:
+                plan, table, schema = fh.plan_for(Path(abs_path), hints)
+            except fdata.DataError as exc:
+                emit("warning", f"{fx['name']}: cannot forecast ({exc})", {"file_id": fx["file_id"]})
+                continue
+            if params.get("scenarios"):
+                plan["scenarios"] = [{"name": c, "changes": [c]} for c in params["scenarios"]]
+            plan = fplan.normalize(plan, table.columns, schema.numeric)
+            emit("forecast_plan", f"Drafted a forecast plan for {fx['name']}: {plan['target']}, {plan['horizon']} periods ahead",
+                 {"file_id": fx["file_id"], "steps": fplan.describe(plan), "rationale": plan["rationale"]})
+            if self.s.agent_enabled or self.model is not None:
+                plan, note = fplan.refine_with_model(plan, schema, self.s, policy, job_id, emit)
+                if note != "ok":
+                    emit("gateway" if note.startswith("blocked") else "mode",
+                         f"Kept the drafted plan ({note})", {"file_id": fx["file_id"]})
+            plans[fx["file_id"]] = {"file": fx["name"], "path": abs_path, "plan": plan, "steps": fplan.describe(plan),
+                                    "columns": table.columns, "numeric": schema.numeric}
+        return {"forecast_plans": plans}
+
+    def forecast_run(self, state: JobState) -> dict:
+        from .forecast import harness as fh
+
+        job_id = state["job_id"]
+        emit = self.ev(job_id)
+        if self._rejected(state):
+            emit("forecast", "Forecast skipped: the plan was rejected", {})
+            return {"forecasts": {}}
+        self.ledger.set_status(job_id, "forecasting", "Backtesting and forecasting")
+        policy = pol.load_policy()
+        use_model = self.s.agent_enabled and pol.decide(policy, self.s.provider, self.s.model, state.get("rel_root")).allowed
+        findings = list(state.get("findings", []))
+        by_id = {f["file_id"]: f for f in state["files"]}
+        out = {}
+        for fid, entry in (state.get("forecast_plans") or {}).items():
+            fx = by_id.get(fid)
+            ev_ids = [fx["evidence"][0]["id"]] if fx and fx["evidence"] else []
+            rel_dir = f"forecast/{fid}"
+            try:
+                r = fh.run(Path(entry["path"]), entry["plan"], Path(state["job_dir"]) / rel_dir, on_event=emit,
+                           settings=self.s, policy=policy, use_model=use_model, job_id=job_id)
+            except Exception as exc:
+                emit("warning", f"Could not forecast {entry['file']}: {exc}", {"error": str(exc)[:300]})
+                findings.append({"id": f"{fid}:FC0", "severity": "minor", "category": "data_quality",
+                                 "title": f"Could not forecast {entry['file']}", "detail": str(exc)[:500],
+                                 "evidence": ev_ids, "recommendation": "Check the date and number columns.", "origin": "rules"})
+                continue
+            best = r["backtest"]["models"][r["best"]]
+            out[fid] = {"file": entry["file"], "target": r["plan"]["target"], "summary": r["summary"],
+                        "summary_by": r["summary_by"], "best": r["best"], "best_label": best["label"],
+                        "mase": best["mase"], "mape": best.get("mape"), "coverage_80": best.get("coverage_80"),
+                        "horizon": len(r["forecast"]["values"]), "forecast_total": sum(r["forecast"]["values"]),
+                        "first_period": r["forecast"]["labels"][0], "last_period": r["forecast"]["labels"][-1],
+                        "facts": r["facts"], "scenarios": [{k: s.get(k) for k in ("name", "total", "difference_pct", "error")}
+                                                           for s in r["scenarios"]],
+                        "anomalies": [a["label"] for a in r["profile"].get("anomalies", [])],
+                        "outputs": {k: f"{rel_dir}/{v}" for k, v in r.get("outputs", {}).items()}}
+            n = 0
+
+            def add(sev, cat, title, detail, rec=""):
+                nonlocal n
+                n += 1
+                findings.append({"id": f"{fid}:FC{n}", "severity": sev, "category": cat, "title": title, "detail": detail,
+                                 "evidence": ev_ids, "recommendation": rec, "origin": "rules"})
+
+            if best["mase"] >= 1:
+                add("major", "data_quality", f"{entry['file']}: no model beat the seasonal naive benchmark",
+                    f"Best MASE {best['mase']:.2f}. The history may be too short or too noisy for a reliable forecast.",
+                    "Treat the forecast as a rough guide; add history or drivers.")
+            if r["profile"].get("anomalies"):
+                add("minor", "data_quality", f"{entry['file']}: {len(r['profile']['anomalies'])} anomal"
+                    f"{'y' if len(r['profile']['anomalies']) == 1 else 'ies'} in the history",
+                    "Unusual periods: " + ", ".join(out[fid]["anomalies"][:8]) + ". They are flagged, not removed.",
+                    "Check whether these were one-off events.")
+            if best.get("coverage_80") is not None and best["coverage_80"] < 65:
+                add("minor", "data_quality", f"{entry['file']}: forecast ranges may be too narrow",
+                    f"Only {best['coverage_80']:.0f}% of past actuals fell inside the 80% range in the backtest.")
+            for w in r.get("licence_warnings", []):
+                add("major", "other", "Non-commercial model used", w, "Disable the backend for commercial work.")
+        return {"forecasts": out, "findings": findings}
 
     def _job(self, state: JobState) -> dict:
         files = state["files"]
@@ -333,9 +463,10 @@ class Pipeline:
             "status": "rejected" if rejected else "done", "mode": state.get("mode", "offline"),
             "mode_label": state.get("mode_label", "Rules only"), "files": files, "findings": state.get("findings", []),
             "corrections": state.get("corrections", []),
-            "summary": state.get("summary") or _fallback_summary(files, state.get("findings", [])),
+            "summary": state.get("summary") or _forecast_summary(state) or _fallback_summary(files, state.get("findings", [])),
             "review": state.get("review"), "guard": state.get("guard"), "agent_stats": state.get("agent_stats", {}),
             "recipe": {"id": state.get("recipe", {}).get("id"), "name": state.get("recipe", {}).get("name")},
+            "forecasts": state.get("forecasts") or {},
         }
 
     def _rejected(self, state: JobState) -> bool:
@@ -350,6 +481,8 @@ class Pipeline:
         outputs.write_report(job, job_dir / "report.md")
         out = dict(state.get("outputs") or {})
         out.update({"report": "report.md", "excel": "extraction.xlsx", "json": "result.json"})
+        if state.get("forecasts"):
+            out["forecasts"] = {fid: f["outputs"] for fid, f in state["forecasts"].items()}
         return {"outputs": out}
 
     def knowledge(self, state: JobState) -> dict:
@@ -420,6 +553,12 @@ class Pipeline:
             for e in f["evidence"]:
                 if e["kind"] == "text":
                     chunks.append({"content": e["text"], "source_ref": e.get("loc", "")})
+            fc = (job.get("forecasts") or {}).get(f["file_id"])
+            if fc:
+                chunks.append({"content": f"Forecast of {fc['target']} in {f['name']} for {fc['first_period']} to "
+                                          f"{fc['last_period']}: {fc['summary']}\n" + "\n".join(
+                                              f"[{x['id']}] {x['text']}" for x in fc["facts"]),
+                               "source_ref": fc["outputs"].get("report", "forecast report")})
             calls.append(("index_chunks", {"session_id": self.s.kb_session, "file_path": f["path"], "chunks": chunks}))
             total += len(chunks)
         mcp_bridge.call_many("indexer", calls, self.s)
@@ -462,6 +601,11 @@ class Pipeline:
             for intr in task.interrupts or []:
                 return intr.value
         return None
+
+
+def _forecast_summary(state) -> str:
+    fcs = state.get("forecasts") or {}
+    return " ".join(f"{f['file']}: {f['summary']}" for f in fcs.values())
 
 
 def _fallback_summary(files: list[dict], findings: list[dict]) -> str:

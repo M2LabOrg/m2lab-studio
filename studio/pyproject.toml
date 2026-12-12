@@ -29,6 +29,8 @@ dependencies = [
     "pydantic>=2.8",
     "pyyaml>=6.0",
     "python-dotenv>=1.2.2",
+    # Forecasting harness (the built-in models only need numpy)
+    "numpy>=1.26",
 ]
 
 [project.optional-dependencies]
@@ -37,7 +39,13 @@ demo = ["reportlab>=4.2"]
 preview = ["matplotlib>=3.9"]
 # Optional tracing, only if you run your own Langfuse (MIT) and set LANGFUSE_* variables
 langfuse = ["langfuse>=3.0"]
-dev = ["pytest>=9.0.3", "reportlab>=4.2"]
+# Forecasting: AutoETS, AutoARIMA, AutoTheta (Nixtla statsforecast, Apache-2.0)
+forecast = ["statsforecast>=2.0"]
+# Foundation models for forecasting, run locally; weights download from Hugging Face on first use.
+# Switch them on with M2LAB_FORECAST_BACKENDS=chronos,timesfm,tabicl,causalpfn (see m2lab/forecast/backends.py).
+# All are Apache-2.0 or BSD-3-Clause, code and weights. TabPFN is NOT listed: its weights are non-commercial.
+forecast-foundation = ["chronos-forecasting>=2.2", "timesfm[torch]>=2.5", "tabicl>=2.0", "causalpfn>=0.1.5"]
+dev = ["pytest>=9.0.3", "reportlab>=4.2", "statsforecast>=2.0"]
 
 [project.scripts]
 m2lab = "m2lab.cli:main"

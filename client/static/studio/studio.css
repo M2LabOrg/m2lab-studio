@@ -239,6 +239,15 @@ h1 { overflow-wrap: anywhere; }
   .job .counts { grid-column: 2; }
 }
 
+/* forecasting */
+.fc-plan { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 12px 14px; }
+.fc-steps { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.fc-steps .worker { color: var(--muted); font-size: 12px; }
+.chk { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; margin-right: 10px; }
+.fc-chart { width: 100%; height: auto; border-radius: var(--radius-sm); background: #fff; border: 1px solid var(--line); }
+.fc-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.fc-table th, .fc-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+.fc-table td:not(:first-child), .fc-table th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
 /* review viewer: the file next to what was read */
 .rv-split { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 18px; align-items: start; }
 @media (max-width: 980px) { .rv-split { grid-template-columns: minmax(0, 1fr); } }

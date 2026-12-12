@@ -28,7 +28,7 @@ instructions for the agent, let it use the Document MCP server, or tick
 
 Recipes are matched by folder patterns (`drawings/**`, `*.dxf`). Built-in templates:
 Smart inbox, Drawing design review (always asks for approval), BOM check,
-Document digest, Index only (no AI).
+Document digest, Index only (no AI), Forecast and plan (see [forecasting.md](forecasting.md)).
 
 ## Human review
 

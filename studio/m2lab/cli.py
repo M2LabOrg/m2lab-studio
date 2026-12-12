@@ -5,6 +5,8 @@
     m2lab watch                watch the inbox folder and process what lands in it
     m2lab run PATH [PATH ...]  process files or folders once and print a summary
     m2lab ask "question"       ask the knowledge graph + knowledge base
+    m2lab forecast FILE        backtest, forecast and explain a CSV/Excel time series
+    m2lab forecast --demo      the same on built-in sample planning data (no key needed)
     m2lab samples DIR          write the sample files to DIR
     m2lab doctor               check the setup (model, MCP servers, folders)
 """
@@ -168,6 +170,87 @@ def cmd_ask(args) -> int:
     return 0
 
 
+def _parse_scenario(text: str) -> dict:
+    name, _, changes = text.partition(":")
+    if not changes:
+        name, changes = text, text
+    return {"name": name.strip()[:60], "changes": [c.strip() for c in changes.split(";") if c.strip()]}
+
+
+def cmd_forecast(args) -> int:
+    import time
+
+    from .forecast import DataError, harness
+    from .forecast import samples as fsamples
+
+    if args.demo:
+        folder = Path(args.out or "forecast-demo")
+        made = fsamples.generate(folder / "data")
+        path = made[0]
+        print(f"  Sample planning data written to {path.parent}")
+    elif not args.path:
+        print("Give a CSV or Excel file, or use --demo.")
+        return 2
+    else:
+        path = Path(args.path)
+    out = Path(args.out or "forecast-demo" if args.demo else args.out or f"{path.stem}-forecast")
+    if args.demo:
+        out = out / "report"
+    hints = {"target": args.target, "horizon": args.horizon}
+    try:
+        plan, _table, _schema = harness.plan_for(path, hints)
+    except DataError as exc:
+        print(f"  Cannot forecast {path.name}: {exc}")
+        return 1
+    for key, val in (("hierarchy", args.hierarchy), ("drivers", args.drivers)):
+        if val is not None:
+            plan[key] = [x.strip() for x in val.split(",") if x.strip()]
+    if args.scenario:
+        plan["scenarios"] = [_parse_scenario(x) for x in args.scenario]
+    if args.windows:
+        plan["windows"] = args.windows
+    if args.fix_anomalies:
+        plan["clean"]["fix_anomalies"] = True
+    t0 = time.time()
+
+    def show(kind, title, detail=None):
+        stamp = f"{time.time() - t0:5.1f}s"
+        if kind == "forecast_plan" and (detail or {}).get("steps"):
+            print(f"\n  {PRODUCT_NAME} forecasting agent · plan for {path.name}")
+            for i, st in enumerate((detail or {}).get("steps", []), 1):
+                print(f"    {i}. {st['title']}: {st['detail']}")
+            print()
+        elif kind == "stage":
+            print(f"  {stamp}  ▸ {title}")
+        elif kind in {"model", "node"}:
+            if sys.stdout.isatty() and not args.verbose:
+                print(f"\r  {stamp}      {title[:70]:<70}", end="\r", flush=True)
+            elif args.verbose:
+                print(f"  {stamp}      {title}")
+        elif kind in {"score", "select", "scenario", "hierarchy", "driver", "profile", "warning", "explain"}:
+            print(f"  {stamp}    {'⚠ ' if kind == 'warning' else ''}{title:<70}")
+
+    s = load_settings() if args.explain else None
+    pol = None
+    if args.explain:
+        from .policy import load_policy
+
+        pol = load_policy()
+    try:
+        r = harness.run(path, plan, out, on_event=show, settings=s, policy=pol, use_model=bool(args.explain))
+    except DataError as exc:
+        print(f"  Cannot forecast {path.name}: {exc}")
+        return 1
+    print("\n  Summary")
+    import re as _re
+    import textwrap
+
+    print(textwrap.indent(textwrap.fill(_re.sub(r"\s*\[FC\d+\]", "", r["summary"]), 96), "    "))
+    print(f"\n  Report: {out / r['outputs']['html']}\n          {out / r['outputs']['report']}\n"
+          f"  Excel:  {out / r['outputs']['excel']}\n")
+    return 0
+
+
 def cmd_doctor(args) -> int:
     from . import mcp_bridge
     from .policy import load_policy, policy_path
@@ -191,6 +274,16 @@ def cmd_doctor(args) -> int:
         except Exception as exc:
             ok = False
             print(f"  MCP {name:<9} FAILED: {scrub(str(exc))[:120]}")
+    try:
+        from .forecast import backends, models
+
+        print(f"  Forecasting: {len(models.available())} models" +
+              (" (statsforecast installed)" if models.statsforecast_available() else " (install statsforecast for AutoETS/ARIMA)"))
+        for b in backends.status():
+            if b["state"] != "off":
+                print(f"    {b['label']:<22} {b['state']}  · weights {b['weights_licence']}")
+    except ImportError:
+        print("  Forecasting: unavailable (numpy not installed)")
     print("\nAll good." if ok else "\nSome checks failed (see above).")
     return 0 if ok else 1
 
@@ -230,6 +323,19 @@ def main(argv: list[str] | None = None) -> int:
     sm = sub.add_parser("samples", help="Write sample files")
     sm.add_argument("target")
     sm.set_defaults(fn=cmd_samples)
+    f = sub.add_parser("forecast", help="Backtest, forecast and explain a time series (CSV or Excel)")
+    f.add_argument("path", nargs="?")
+    f.add_argument("--demo", action="store_true", help="Use built-in sample planning data")
+    f.add_argument("--target", help="Column to forecast (default: detected)")
+    f.add_argument("--horizon", type=int, help="Periods ahead (default: by frequency)")
+    f.add_argument("--hierarchy", help="Category columns, broadest first, e.g. region,product ('' for none)")
+    f.add_argument("--drivers", help="Driver columns, e.g. price,promo ('' for none)")
+    f.add_argument("--scenario", action="append", help="What-if, e.g. 'Price up:price +10%%' or 'promo = 1 from 2027-01'")
+    f.add_argument("--windows", type=int, help="Backtest windows (default 2-4)")
+    f.add_argument("--fix-anomalies", action="store_true", help="Replace anomalies before modelling")
+    f.add_argument("--explain", action="store_true", help="Let the configured model rewrite the summary (via the policy gateway)")
+    f.add_argument("--out", help="Output folder")
+    f.set_defaults(fn=cmd_forecast)
     dr = sub.add_parser("doctor", help="Check the setup")
     common(dr)
     dr.set_defaults(fn=cmd_doctor)

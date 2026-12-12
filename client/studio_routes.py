@@ -45,6 +45,9 @@ bp = Blueprint("studio", __name__)
 JOB_ID = re.compile(r"^[\w.-]{1,120}$")
 PREVIEW = re.compile(r"^previews/F\d+_?-?p\d+\.png$|^previews/F\d+-p\d+\.png$")
 RESULT_FILES = {"report.md", "extraction.xlsx", "result.json"}
+FORECAST_FILE = re.compile(r"^forecast/F\d{1,4}/(forecast-report\.(md|html)|forecast\.(xlsx|json|svg)|model-comparison\.svg|scenarios\.svg)$")
+# Generated forecast pages and charts: inline styles only, never scripts, never other origins
+FORECAST_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'"
 # Originals the browser may show inline in the review viewer (never html/svg/xml: they can carry scripts)
 INLINE_TYPES = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
                 ".webp": "image/webp", ".gif": "image/gif", ".bmp": "image/bmp"}
@@ -309,13 +312,17 @@ def job_events(job_id):
 @bp.route("/api/studio/jobs/<job_id>/files/<path:name>")
 def job_file(job_id, name):
     d = _job_dir(job_id)
-    if name not in RESULT_FILES and not PREVIEW.match(name):
+    forecast = bool(FORECAST_FILE.match(name))
+    if name not in RESULT_FILES and not PREVIEW.match(name) and not forecast:
         abort(404)
     target = (d / name).resolve()
     if not target.is_relative_to(d) or not target.exists():
         abort(404)
     as_attachment = request.args.get("download") == "1"
-    return send_from_directory(d, name, as_attachment=as_attachment)
+    resp = send_from_directory(d, name, as_attachment=as_attachment)
+    if forecast:
+        resp.headers["Content-Security-Policy"] = FORECAST_CSP
+    return resp
 
 
 @bp.route("/api/studio/jobs/<job_id>/source/<file_id>")
@@ -390,7 +397,26 @@ def decision(job_id):
             continue
         tb = {str(k)[:40]: str(v)[:200] for k, v in (e.get("title_block") or {}).items() if isinstance(v, (str, int, float))}
         edits.append({"file_id": str(e.get("file_id", ""))[:10], "title_block": tb, "doc_type": e.get("doc_type")})
-    lg.put_decision(job_id, {"action": action, "note": str(data.get("note", ""))[:500], "edits": edits})
+    plans = {}
+    raw_plans = data.get("forecast_plans") if isinstance(data.get("forecast_plans"), dict) else {}
+    for fid, e in list(raw_plans.items())[:20]:
+        if not isinstance(e, dict) or not re.fullmatch(r"F\d{1,4}", str(fid)):
+            continue
+        edit = {}
+        if isinstance(e.get("target"), str):
+            edit["target"] = e["target"][:60]
+        if isinstance(e.get("horizon"), (int, float, str)) and str(e["horizon"]).strip().isdigit():
+            edit["horizon"] = int(str(e["horizon"]).strip())
+        for k in ("hierarchy", "drivers"):
+            if isinstance(e.get(k), list):
+                edit[k] = [str(x)[:60] for x in e[k][:6]]
+        if isinstance(e.get("scenarios"), list):
+            edit["scenarios"] = [{"name": str(sc.get("name", "Scenario"))[:60],
+                                  "changes": [str(c)[:80] for c in (sc.get("changes") or [])[:8]]}
+                                 for sc in e["scenarios"][:6] if isinstance(sc, dict)]
+        plans[str(fid)] = edit  # the pipeline validates every value against the file's columns
+    lg.put_decision(job_id, {"action": action, "note": str(data.get("note", ""))[:500], "edits": edits,
+                             "forecast_plans": plans})
     lg.event(job_id, "review", "Your decision was sent to the agent", {"action": action})
     return jsonify({"ok": True})
 

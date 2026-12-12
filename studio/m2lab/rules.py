@@ -21,6 +21,7 @@ DOC_TYPES = {
     "bill_of_materials": "Bill of materials",
     "technical_document": "Technical document (spec, datasheet, report, procedure)",
     "spreadsheet": "Spreadsheet / data table",
+    "time_series": "Time series (dated numbers: sales, demand, KPIs)",
     "data_file": "Data file (JSON, XML, YAML, logs)",
     "image": "Image or photo",
     "general_document": "General document",
@@ -33,6 +34,7 @@ SKILL_FOR_TYPE = {
     "bill_of_materials": "bill-of-materials",
     "technical_document": "technical-document",
     "spreadsheet": "data-and-tables",
+    "time_series": "time-series-forecasting",
     "data_file": "data-and-tables",
     "image": "image",
     "general_document": "general-file",
@@ -55,6 +57,9 @@ def guess_type(fx: dict) -> tuple[str, float, str]:
     if fx["bom"] and kind in {"spreadsheet", "csv"}:
         return "bill_of_materials", 0.8, f"Table with part and quantity columns ({len(fx['bom'])} rows)."
     if kind in {"spreadsheet", "csv"}:
+        ts = time_series_signal(fx)
+        if ts:
+            return "time_series", ts[0], ts[1]
         return "spreadsheet", 0.7, "Tabular data."
     if kind == "text" and fx["ext"] in {".json", ".xml", ".yaml", ".yml", ".log", ".ini", ".cfg"}:
         return "data_file", 0.75, f"Structured data ({fx['ext']})."
@@ -69,6 +74,20 @@ def guess_type(fx: dict) -> tuple[str, float, str]:
             return "engineering_drawing", 0.45, f"Some drawing signals (score {score}) but not conclusive."
         return "general_document", 0.55, "Prose document."
     return "unknown", 0.3, "Could not tell from the content."
+
+
+def time_series_signal(fx: dict) -> tuple[float, str] | None:
+    """(confidence, reason) when a table has a date column and numeric measures."""
+    try:
+        from .forecast.data import Table, detect
+    except ImportError:  # numpy not installed: forecasting is unavailable, the rest still works
+        return None
+    best = None
+    for t in fx.get("tables") or []:
+        sch = detect(Table(t.get("name", ""), list(t.get("columns") or []), list(t.get("rows") or [])))
+        if sch.confidence >= 0.7 and (best is None or sch.confidence > best[0]):
+            best = (sch.confidence, sch.reason + ".")
+    return best
 
 
 def _f(fid: str, n: int, severity: str, category: str, title: str, detail: str, evidence: list[str],
