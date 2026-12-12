@@ -1055,3 +1055,24 @@ ul.lessons li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .rd-recheck .btn { justify-self: start; }
 .rd-recheck.is-resolved { border-color: var(--ok); }
 .rd-recheck .spin { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent-mark); border-radius: 50%; animation: rdspin 1s linear infinite; vertical-align: -1px; }
+
+/* Projects page */
+.pj-head { justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.pj-head h1 { margin: 0; }
+.pj-grid { list-style: none; margin: 0 0 28px; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.pj-card { background: var(--panel); border-radius: 14px; box-shadow: var(--shadow); display: grid; }
+.pj-card.has-review { box-shadow: var(--shadow), inset 3px 0 0 var(--accent-mark); }
+.pj-open { display: grid; gap: 4px; padding: 16px 16px 8px; color: var(--ink); text-decoration: none; border-radius: 14px 14px 0 0; }
+.pj-open:hover, .pj-open:focus-visible { background: var(--sunk); }
+.pj-open strong { font-size: 16px; }
+.pj-acts { display: flex; gap: 14px; padding: 6px 16px 12px; font-size: 13px; }
+.pj-files { list-style: none; margin: 0 0 12px; padding: 0; }
+.pj-file { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.pj-file:last-child { border-bottom: 0; }
+.pj-file a { flex: 1; min-width: 0; display: grid; gap: 2px; color: var(--ink); text-decoration: none; }
+.pj-file a strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
+.pj-facts { display: flex; gap: 12px; font-size: 13px; flex: none; }
+.pj-head .btn { white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+.pj-head .btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+#pj-add { white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+#pj-add svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }

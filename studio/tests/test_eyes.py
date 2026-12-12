@@ -156,3 +156,9 @@ def test_look_needs_a_cited_page(web, env):
     plan = web.get("/api/studio/jobs/job-nopage/findings/A1/look").get_json()
     assert plan["can"] is False and "does not point at a page" in plan["reason"]
     assert web.get("/api/studio/jobs/job-nopage/findings/ZZ/look").status_code == 404
+
+
+def test_projects_tab_and_settings_gear_are_in_the_menu(web):
+    page = web.get("/studio").get_data(as_text=True)
+    assert 'href="#/projects"' in page and 'class="gear"' in page
+    assert 'class="nav mob" href="#/settings"' in page  # Settings stays in the menu on phones only
