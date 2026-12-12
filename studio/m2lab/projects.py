@@ -156,6 +156,51 @@ class Projects:
             r = c.execute("SELECT id FROM projects WHERE folder=? AND folder != ''", (first,)).fetchone()
         return r["id"] if r else ALL
 
+    def move_entry(self, src: str | Path, pid: str) -> Path:
+        """Move a dropped file (or dropped folder) into a project's folder, or back to the inbox for "all".
+
+        Only the file moves: nothing is deleted, and the job's results stay where they are. The entry must be
+        directly inside the inbox or directly inside a project folder (that is what one drop is), never a link,
+        and a name already taken in the target gets a number added.
+        """
+        p = self.get(pid)
+        if not p:
+            raise ValueError("No such project.")
+        root = Path(os.path.realpath(self.inbox))
+        raw = Path(src)
+        if raw.is_symlink():
+            raise ValueError(OUTSIDE)
+        entry = Path(os.path.realpath(raw))
+        try:
+            rel = entry.relative_to(root)
+        except ValueError:
+            raise ValueError(OUTSIDE) from None
+        if not entry.exists():
+            raise FileNotFoundError("The file is no longer in the inbox.")
+        if not rel.parts or entry.name == PROJECT_MARKER:
+            raise ValueError(OUTSIDE)
+        if len(rel.parts) == 2:
+            with self._conn() as c:
+                known = c.execute("SELECT 1 FROM projects WHERE folder=? AND folder != ''", (rel.parts[0],)).fetchone()
+            if not known:
+                raise ValueError("Only files dropped straight into a project can be moved.")
+        elif len(rel.parts) != 1:
+            raise ValueError("Only files dropped straight into a project can be moved.")
+        if len(rel.parts) == 1 and self.get(rel.parts[0]) and entry.is_dir():
+            raise ValueError("A project folder can't be moved into another project.")
+        target = self.folder_path("" if p["builtin"] else p["folder"])
+        target.mkdir(parents=True, exist_ok=True)
+        if entry.parent == target:
+            return entry
+        dest = target / entry.name
+        stem, suffix = (entry.name, "") if entry.is_dir() else (entry.stem, entry.suffix)
+        n = 2
+        while dest.exists() or dest.is_symlink():
+            dest = target / f"{stem}-{n}{suffix}"
+            n += 1
+        os.replace(entry, dest)  # one inbox, one filesystem: an atomic rename
+        return dest
+
     def file_names(self, pid: str, limit: int = 20000) -> set[str] | None:
         """Names of the files in a project (None means no limit: the whole inbox)."""
         p = self.get(pid)

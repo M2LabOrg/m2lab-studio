@@ -169,6 +169,16 @@ class Ledger:
         with self._lock, self._conn() as c:
             c.execute(f"UPDATE jobs SET {', '.join(sets)}, updated_at=? WHERE id=?", vals)
 
+    def relocate(self, old_source: str, new_source: str, old_fp: str | None, new_fp: str | None) -> int:
+        """A file moved inside the inbox (into or out of a project): point its jobs at the new place.
+
+        The new fingerprint is recorded too, so the watcher sees the moved file as already processed."""
+        with self._lock, self._conn() as c:
+            n = c.execute("UPDATE jobs SET source=? WHERE source=?", (new_source, old_source)).rowcount
+            if old_fp and new_fp and old_fp != new_fp:
+                c.execute("UPDATE jobs SET fingerprint=? WHERE source=? AND fingerprint=?", (new_fp, new_source, old_fp))
+        return n
+
     def get_job(self, job_id: str) -> dict | None:
         with self._conn() as c:
             row = c.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()

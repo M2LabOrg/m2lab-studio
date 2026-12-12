@@ -691,6 +691,45 @@ def rerun(job_id):
     return jsonify({"ok": True, "job_id": new_id})
 
 
+_BUSY = {"queued", "extracting", "checking", "planning", "thinking", "forecasting", "publishing", "stopping"}
+
+
+@bp.route("/api/studio/jobs/<job_id>/move", methods=["POST"])
+def move_job(job_id):
+    """Move a job's file into another project (or out of every project, back to the inbox).
+
+    The file itself is moved, never deleted; its results, review and chats stay as they are."""
+    row = ledger().get_job(job_id)
+    if not row:
+        abort(404)
+    if row["status"] in _BUSY:
+        return jsonify({"error": "This file is still being worked on. Wait until it is done, or stop it first."}), 409
+    pid = str((request.get_json(force=True, silent=True) or {}).get("project") or "all")
+    pr = projects()
+    if not pr.get(pid):
+        return jsonify({"error": "That project no longer exists."}), 404
+    old = Path(row["source"])
+    try:
+        new = pr.move_entry(old, pid)
+    except FileNotFoundError as e:
+        return jsonify({"error": str(e)}), 409
+    except (ValueError, OSError) as e:
+        log.warning("move %s failed: %s", job_id, type(e).__name__)
+        return jsonify({"error": str(e) if isinstance(e, ValueError) else "The file could not be moved."}), 400
+    if new != Path(os.path.realpath(old)):
+        from m2lab.watcher import fingerprint, safe_entries
+
+        new = S().inbox / new.relative_to(os.path.realpath(S().inbox))  # the inbox as the watcher spells it
+
+        try:
+            sources, _ = safe_entries(S(), new)
+            fp = fingerprint(sources) if sources else None
+        except OSError:
+            fp = None
+        ledger().relocate(row["source"], str(new), row.get("fingerprint"), fp)
+    return jsonify({"ok": True, "project": pr.project_for_path(new), "name": new.name})
+
+
 def _move_into(tmp: Path, dest: Path) -> None:
     """Move a finished staged file into the inbox, even across filesystems.
 
