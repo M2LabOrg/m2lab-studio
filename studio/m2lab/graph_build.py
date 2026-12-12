@@ -21,6 +21,10 @@ YEAR = re.compile(r"\((\d{4})[a-z]?\)|\b(19\d{2}|20\d{2})\b")
 FIG = re.compile(r"^\s*(FIGURE|Figure|Fig\.)\s*(\d+[a-z]?)\b[.:]?\s*(.*)", re.S)
 TAB = re.compile(r"^\s*(TABLE|Table)\s*(\d+[a-z]?)\b[.:]?\s*(.*)", re.S)
 DRAWING_TYPES = {"engineering_drawing", "cad_model"}
+# "see Figure 3", "Fig. 2a", "Table 1" in running text
+MENTION = re.compile(r"\b(Figure|FIGURE|Fig\.|Table|TABLE)\s*(\d+[a-z]?)\b")
+# a numbered citation glued to a word: "ecosystems.3", "collapse,12"
+NUM_CITE = re.compile(r"[a-z\)][.,;]?(\d{1,2})(?=[\s,;)]|$)")
 
 
 def _text(e: dict) -> str:
@@ -93,16 +97,23 @@ def document_facts(fx: dict) -> list[dict]:
     refs_text: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
     people = {p.lower() for p in _people(val("author") or "")}
+    section = None                       # the section the text is in, once there is one
+    body: dict[str, list[tuple[str, str]]] = {}  # section → its running text, for mentions and citations
+    parent = lambda: section or doc       # noqa: E731
     for e in evidence:
         role, t, loc = e.get("role"), _text(e), e.get("loc", "")
         if not t:
             continue
         if role == "heading" and _is_section(t) and t.lower() not in people:
             in_refs = t.lower().startswith("reference")
-            if not in_refs and ("section", t) not in seen:
-                seen.add(("section", t))
-                fact(doc, "has_section", ("section", t), loc)
+            if not in_refs and t.lower() not in {"acknowledgements", "acknowledgments"}:
+                section = ("section", t)
+                if section not in seen:
+                    seen.add(section)
+                    fact(doc, "has_section", section, loc)
             continue
+        if not in_refs and role in {"heading", "paragraph"} and section and t.lower() not in people:
+            body.setdefault(section[1], []).append((t, loc))
         if role == "caption":
             for rx, kind in ((FIG, "figure"), (TAB, "table")):
                 m = rx.match(t)
@@ -112,13 +123,13 @@ def document_facts(fx: dict) -> list[dict]:
                 if m and (kind, m.group(2)) not in seen:
                     seen.add((kind, m.group(2)))
                     label = f"{doc[1][:40]} · {kind.title()} {m.group(2)}"
-                    fact(doc, f"has_{kind}", (kind, label), loc, m.group(3), {"number": m.group(2), "page": e.get("page"),
+                    fact(parent(), f"has_{kind}", (kind, label), loc, m.group(3), {"number": m.group(2), "page": e.get("page"),
                                                                              "caption": _short(m.group(3), 280), "evidence": e.get("id")})
             continue
         if role == "equation":
             n = len([k for k in seen if k[0] == "formula"]) + 1
             seen.add(("formula", str(n)))
-            fact(doc, "has_formula", ("formula", f"{doc[1][:40]} · Formula {e.get('number') or n}"), loc, t,
+            fact(parent(), "has_formula", ("formula", f"{doc[1][:40]} · Formula {e.get('number') or n}"), loc, t,
                  {"latex": t[:500], "page": e.get("page"), "evidence": e.get("id")})
             continue
         if in_refs and role in {None, "paragraph"} and e.get("id"):
@@ -126,14 +137,40 @@ def document_facts(fx: dict) -> list[dict]:
     # references are often one long run of text: "1. Erikstad, K. E., … 2. Wilks, D. (2011) …"
     joined = " ".join(t for t, _ in refs_text)
     loc = refs_text[0][1] if refs_text else ""
-    for part in REF_SPLIT.split(joined)[1:]:
+    numbered: dict[str, str] = {}
+    refs: list[str] = []
+    nums = [m.group(1) for m in re.finditer(r"(?:^|\s)(\d{1,3})[.)]\s+(?=[A-ZÀ-Ý][\w'’-]+,\s)", joined)]
+    for i, part in enumerate(REF_SPLIT.split(joined)[1:]):
         part = part.strip()
         if len(part) < 12 or not YEAR.search(part):
             continue
         label = ref_label(part)
         if len(label) > 4 and ("reference", label) not in seen:
             seen.add(("reference", label))
+            refs.append(label)
+            if i < len(nums):
+                numbered[nums[i]] = label
             fact(doc, "cites", ("reference", label), loc, part, {"full": _short(part, 400)})
+    # what each section shows and leans on: "see Figure 3", "Erikstad et al.", "ecosystems.3"
+    shown = {(k[0], k[1]) for k in seen}
+    for sec, chunks in body.items():
+        done: set[tuple[str, str]] = set()
+        for t, l in chunks:
+            for m in MENTION.finditer(t):
+                kind = "table" if m.group(1).lower().startswith("tab") else "figure"
+                if (kind, m.group(2)) in shown and (kind, m.group(2)) not in done:
+                    done.add((kind, m.group(2)))
+                    fact(("section", sec), "refers_to", (kind, f"{doc[1][:40]} · {kind.title()} {m.group(2)}"), l, _short(t, 200))
+            for label in refs:
+                surname = label.split()[0]
+                if len(surname) > 2 and ("reference", label) not in done and re.search(rf"\b{re.escape(surname)}\b\W{{0,3}}(?:et al|and|&|\(?\d{{4}})", t):
+                    done.add(("reference", label))
+                    fact(("section", sec), "cites", ("reference", label), l, _short(t, 200))
+            for m in NUM_CITE.finditer(t) if numbered else ():
+                label = numbered.get(m.group(1))
+                if label and ("reference", label) not in done:
+                    done.add(("reference", label))
+                    fact(("section", sec), "cites", ("reference", label), l, _short(t, 200))
     for i, tbl in enumerate(fx.get("tables") or [], start=1):
         if isinstance(tbl, dict) and ("table", str(i)) not in seen:
             fact(doc, "has_table", ("table", f"{doc[1][:40]} · Table {i}"), tbl.get("loc", ""),
@@ -177,7 +214,7 @@ def project_name(source: str, inbox: Path, projects) -> str | None:
     return p["name"] if p and not p.get("builtin") else None
 
 
-MARK = "graph-v2.done"
+MARK = "graph-v3.done"   # v3: sections hold their figures, and point to what they mention and cite
 
 
 def backfill(settings, graph, ledger, projects) -> int:
@@ -196,6 +233,7 @@ def backfill(settings, graph, ledger, projects) -> int:
             continue
         if result.get("status") not in {None, "done"} or (result.get("review") or {}).get("decision") == "reject":
             continue
+        graph.drop_rules_edges(d.name)  # the document structure is rebuilt below
         row = ledger.get_job(d.name)
         proj = project_name(row["source"], settings.inbox, projects) if row else None
         facts = []

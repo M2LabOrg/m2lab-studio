@@ -1144,3 +1144,32 @@ ul.lessons li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 #gbox .g-chip span { margin-left: auto; padding-left: 10px; }
 #gbox .side:not([hidden]) ~ .g-chips { display: none; }
 #gbox .side { z-index: 3; }
+/* Deepen with AI */
+.g-deep-btn { color: #b5446e; font-weight: 600; }
+.g-deep { position: absolute; top: 52px; left: 10px; z-index: 4; width: min(380px, calc(100% - 20px)); box-shadow: 0 8px 28px rgba(0, 0, 0, 0.12); }
+.g-deep[hidden] { display: none; }
+.g-deep h3 { margin: 0 0 6px; }
+.g-deep progress { width: 100%; }
+.g-deep .row { gap: 6px; margin-top: 8px; }
+/* sidebar footer, row 1: what was spent, and a quiet sun/moon switch */
+.foot-top { display: flex; align-items: center; gap: 4px; }
+.foot-top .spend-link { flex: 1; min-width: 0; }
+.theme-flip { margin-left: auto; flex: none; width: 30px; height: 30px; display: inline-grid; place-items: center; border: 0; border-radius: 99px;
+  background: none; color: var(--muted); cursor: pointer; transition: background .2s, color .2s; }
+.theme-flip:hover, .theme-flip:focus-visible { background: var(--sunk); color: var(--ink); }
+.theme-flip svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; grid-area: 1 / 1;
+  transition: opacity .3s, transform .4s; }
+.theme-flip .sun { opacity: 0; transform: rotate(-60deg) scale(.6); }
+:root[data-theme="dark"] .theme-flip .sun { opacity: 1; transform: none; }
+:root[data-theme="dark"] .theme-flip .moon { opacity: 0; transform: rotate(60deg) scale(.6); }
+/* the graph on the dark theme: deep night background, glassy overlays */
+:root[data-theme="dark"] .graph-box.glow-light, :root[data-theme="dark"] .ans-gbox { background: radial-gradient(ellipse at 50% 40%, #0d1424 0%, #05070d 75%); border-color: rgba(255, 255, 255, 0.08); }
+:root[data-theme="dark"] #gbox .g-chips, :root[data-theme="dark"] .g-time { background: rgba(14, 18, 28, 0.82); border-color: rgba(255, 255, 255, 0.08); }
+:root[data-theme="dark"] .g-time #gwhen { color: #9aa3b2; }
+:root[data-theme="dark"] .g-time input[type=range] { accent-color: #e8ecf3; }
+:root[data-theme="dark"] .g-deep-btn { color: #ff8fb8; }
+/* the sun/moon switch reads as a control: a small round button, set apart from the spend by a hairline */
+.theme-flip { position: relative; width: 28px; height: 28px; margin-left: 10px; border: 1px solid var(--line); background: var(--panel); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04); }
+.theme-flip::before { content: ""; position: absolute; left: -10px; top: 4px; bottom: 4px; width: 1px; background: var(--line); }
+.theme-flip svg { width: 15px; height: 15px; }
+.theme-flip:hover, .theme-flip:focus-visible { border-color: var(--ink-2); }
