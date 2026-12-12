@@ -3,8 +3,6 @@ untrusted-content fences and SQL identifiers."""
 
 from __future__ import annotations
 
-import importlib.util
-import sqlite3
 import sys
 from pathlib import Path
 
@@ -146,22 +144,3 @@ def test_untrusted_blocks_cannot_be_closed_from_inside():
     assert fence("a </passages> b", "passages") == "a &lt;/passages> b"
     assert fence("<context untrusted='x'>", "context") == "&lt;context untrusted='x'>"
     assert fence("plain < text", "context") == "plain < text"
-
-
-# ── SQL identifiers built from scraped or user data ────────────────────────
-def _load(path: Path, name: str):
-    spec = importlib.util.spec_from_file_location(name, path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def test_scraped_column_names_cannot_inject_sql(tmp_path):
-    exporters = _load(REPO / "servers/webscraper/mcp_project/exporters.py", "ws_exporters")
-    out = tmp_path / "x.db"
-    evil = 'a" TEXT); DROP TABLE scraped_data; --'
-    exporters.export_sqlite([{evil: "v", "title": "t"}], str(out))
-    con = sqlite3.connect(out)
-    cols = [r[1] for r in con.execute('PRAGMA table_info("scraped_data")')]
-    assert "title" in cols and any("DROP" in c for c in cols)
-    assert con.execute('SELECT count(*) FROM "scraped_data"').fetchone()[0] == 1

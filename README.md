@@ -97,13 +97,6 @@ M2Lab Studio is built on the DEVAN MCP servers in this repository. Each is an in
 | [`indexer`](servers/indexer/) | SQLite chunk index with cited answers | any text |
 | [`graph`](servers/graph/) | Read-only knowledge graph: search, where-used, revisions | — |
 | [`document`](servers/document/) | Extract and reason over documents | PDF, Word, Excel, PowerPoint, HTML |
-| [`data-modelling`](servers/data-modelling/) | Schema inference, transformation pipelines | Excel, CSV, XML |
-| [`excel-pipeline`](servers/excel-pipeline/) | Excel extraction, canonical modelling, validation | Excel |
-| [`excel-retriever`](servers/excel-retriever/) | Excel analysis with table detection | Excel |
-| [`pdf-extractor`](servers/pdf-extractor/) | PDF extraction for LLM and RAG pipelines | PDF |
-| [`prompt-engineering`](servers/prompt-engineering/) | Prompt library management | PDF |
-| [`webdesign`](servers/webdesign/) | React component and page generation | — |
-| [`webscraper`](servers/webscraper/) | Web scraping (Firecrawl, BeautifulSoup) | HTML |
 
 ```json
 { "mcpServers": { "devan-document": { "command": "python", "args": ["-m", "mcp_project.server"] } } }
