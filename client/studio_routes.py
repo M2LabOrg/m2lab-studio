@@ -16,6 +16,7 @@ Security
 
 from __future__ import annotations
 
+import errno
 import hmac
 import ipaddress
 import json
@@ -23,6 +24,7 @@ import logging
 import os
 import re
 import secrets
+import shutil
 import sys
 import threading
 import time
@@ -599,6 +601,28 @@ def rerun(job_id):
     return jsonify({"ok": True, "job_id": new_id})
 
 
+def _move_into(tmp: Path, dest: Path) -> None:
+    """Move a finished staged file into the inbox, even across filesystems.
+
+    Staging lives in the outbox and the inbox may be another mount (two Docker
+    volumes), where os.replace fails with EXDEV. Then the file is copied under a
+    hidden name the watcher ignores and renamed in place, so the watcher still
+    only ever sees complete files.
+    """
+    try:
+        os.replace(tmp, dest)
+    except OSError as e:
+        if e.errno != errno.EXDEV:
+            raise
+        part = dest.with_name(f".{dest.name}.part")
+        try:
+            shutil.copyfile(tmp, part)
+            os.replace(part, dest)
+        finally:
+            part.unlink(missing_ok=True)
+        tmp.unlink(missing_ok=True)
+
+
 # ── upload (also from a phone camera) and samples ──────────────────────────
 @bp.route("/api/studio/upload", methods=["POST"])
 def upload():
@@ -640,7 +664,7 @@ def upload():
             while dest.exists():
                 dest = target / f"{Path(name).stem}-{i}{Path(name).suffix}"
                 i += 1
-            os.replace(tmp, dest)
+            _move_into(tmp, dest)
             saved.append(str(dest.relative_to(s.inbox)))
     return jsonify({"saved": saved, "rejected": rejected})
 
@@ -724,7 +748,7 @@ def scan_file():
     for tmp, name in out:  # move in only once written: the watcher sees complete files
         dest = s.inbox / name
         s.inbox.mkdir(parents=True, exist_ok=True)
-        os.replace(tmp, dest)
+        _move_into(tmp, dest)
         saved.append(name)
     return jsonify({"saved": saved, "ocr": scan.ocr_available()})
 

@@ -66,6 +66,29 @@ def test_upload_validation(web, env):
     assert not (env / "evil.txt").exists()
 
 
+def test_upload_when_inbox_is_another_filesystem(web, env, monkeypatch):
+    """Docker mounts inbox and outbox as separate volumes: a rename between them fails with EXDEV."""
+    import errno
+    import os
+
+    import studio_routes
+
+    real_replace = os.replace
+
+    def replace(src, dst):
+        if ".state" in str(src) and "inbox" in str(dst):
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(studio_routes.os, "replace", replace)
+    data = {"files": [(io.BytesIO(b"%PDF-1.4 paper"), "paper.pdf")]}
+    r = web.post("/api/studio/upload", headers=H, data=data, content_type="multipart/form-data")
+    assert r.status_code == 200 and r.get_json()["saved"] == ["paper.pdf"]
+    assert (env / "inbox" / "paper.pdf").read_bytes() == b"%PDF-1.4 paper"
+    assert not list((env / "inbox").glob(".*.part"))
+    assert not list((env / "outbox" / ".state" / "uploads").iterdir())
+
+
 def test_downloads_are_restricted(web, env):
     jobdir = env / "outbox" / "job1"
     jobdir.mkdir(parents=True)
