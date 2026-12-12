@@ -719,3 +719,16 @@ path.fcx-mbar.hover { filter: brightness(1.08) saturate(1.1); }
 .fcx-tip-r.plain { grid-template-columns: auto 1fr; }
 .fcx-main:focus:not(:focus-visible) { outline: none; }
 .fcx-tip-r.plain > * { grid-column: auto !important; }
+
+/* OpenRouter model picker */
+.mpick { display: grid; gap: 6px; font-size: 14px; }
+.mbox { position: relative; }
+.mbox input { width: 100%; }
+.mlist { position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px); max-height: 320px; overflow-y: auto; margin: 0; padding: 4px; list-style: none; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 32px rgba(0, 0, 0, .14); }
+.mlist li { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
+.mlist li small { color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
+.mlist li:hover, .mlist li[aria-selected="true"] { background: var(--sunk); }
+.mlist li[aria-disabled="true"] { cursor: default; }
+.mres { color: var(--muted); }
+.mres.ok { color: var(--ok); font-weight: 600; }
+.mres.err { color: var(--crit); }

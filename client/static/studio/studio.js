@@ -160,6 +160,7 @@
       }
       main.innerHTML = `<section class="setup" aria-labelledby="setup-h"><div class="row small muted" aria-hidden="true">${dots}</div><div class="card stack" id="setup-h">${body}</div></section>`;
       $$(".choice button").forEach((b) => b.addEventListener("click", () => { st.provider = b.dataset.p; draw(); }));
+      bindModelPicker();
       $("#back")?.addEventListener("click", () => { st.step--; draw(); });
       $("#next")?.addEventListener("click", async (ev) => {
         ev.target.disabled = true;
@@ -189,7 +190,13 @@
         <label class="field">OpenRouter API key
           <input type="password" id="api_key" placeholder="${s.has_api_key && s.provider === "openrouter" ? h(s.api_key) + " (saved)" : "sk-or-…"}" autocomplete="off"></label>
         <p class="small muted">Get one at openrouter.ai/keys. It is stored only on this computer and never shown again.</p>
-        <label class="field">Model<input type="text" id="model" value="${h(s.provider === "openrouter" ? s.model : "anthropic/claude-sonnet-4.5")}" spellcheck="false"></label>`;
+        <div class="field mpick">
+          <label for="model">Model</label>
+          <div class="mbox"><input type="text" id="model" role="combobox" aria-expanded="false" aria-controls="mlist" aria-autocomplete="list" aria-describedby="mhint" autocomplete="off" spellcheck="false"
+            data-id="${h(s.provider === "openrouter" ? s.model : "anthropic/claude-sonnet-4.5")}" value="${h(s.provider === "openrouter" ? s.model : "anthropic/claude-sonnet-4.5")}" placeholder="Search by name, for example DeepSeek, Claude or GPT">
+          <ul id="mlist" class="mlist" role="listbox" aria-label="OpenRouter models" hidden></ul></div>
+          <p class="small muted" id="mhint">Type to search OpenRouter's models by name. The model's ID is saved for you.</p>
+        </div>`;
     }
     if (p === "ollama" || p === "openai-compatible") {
       return `
@@ -201,11 +208,64 @@
   }
   function collectProvider(p) {
     const body = { provider: p };
-    if ($("#model")) body.model = $("#model").value;
+    if ($("#model")) body.model = (p === "openrouter" && $("#model").dataset.id) || $("#model").value;
     if ($("#base_url")) body.base_url = $("#base_url").value;
     if ($("#api_key") && $("#api_key").value.trim()) body.api_key = $("#api_key").value.trim();
     if (p === "ollama" && body.base_url && !/11434/.test(body.base_url)) body.provider = "openai-compatible";
     return body;
+  }
+
+  // Searchable OpenRouter model picker: shows names, saves IDs.
+  let modelCache = null;
+  const usd = (v) => (v == null ? "" : v === 0 ? "free" : `$${v < 10 ? v.toFixed(2) : v.toFixed(0)}`);
+  const ctx = (n) => (n ? (n >= 1e6 ? `${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : `${Math.round(n / 1000)}k`) + " context" : "");
+  function modelFacts(m) {
+    const price = m.in_price == null ? "" : m.in_price === 0 && m.out_price === 0 ? "free" : `${usd(m.in_price)} in / ${usd(m.out_price)} out per 1M tokens`;
+    return [m.id, ctx(m.context), price, m.vision ? "reads images" : ""].filter(Boolean).join(" · ");
+  }
+  async function bindModelPicker() {
+    const input = $("#model"), list = $("#mlist"), hint = $("#mhint");
+    if (!input || !list) return;
+    let models = [], shown = [], active = -1;
+    const show = (m) => { input.value = m.name; input.dataset.id = m.id; hint.textContent = modelFacts(m); };
+    const close = () => { list.hidden = true; input.setAttribute("aria-expanded", "false"); input.setAttribute("aria-activedescendant", ""); active = -1; };
+    const paint = () => {
+      const q = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const picked = input.dataset.id && models.find((m) => m.id === input.dataset.id && m.name === input.value);
+      shown = (picked || !q.length ? models : models.filter((m) => { const t = (m.name + " " + m.id).toLowerCase(); return q.every((w) => t.includes(w)); })).slice(0, 60);
+      list.innerHTML = shown.length
+        ? shown.map((m, i) => `<li role="option" id="mopt-${i}" data-i="${i}" aria-selected="${i === active}"><strong>${h(m.name)}</strong><small>${h(modelFacts(m))}</small></li>`).join("")
+        : `<li class="muted small" aria-disabled="true">No model matches. You can also type an ID such as deepseek/deepseek-v4-pro.</li>`;
+      list.hidden = false;
+      input.setAttribute("aria-expanded", "true");
+      input.setAttribute("aria-activedescendant", active >= 0 ? `mopt-${active}` : "");
+      if (active >= 0) $(`#mopt-${active}`)?.scrollIntoView({ block: "nearest" });
+    };
+    const pick = (i) => { if (shown[i]) { show(shown[i]); close(); } };
+    input.addEventListener("input", () => { input.dataset.id = ""; active = -1; hint.textContent = "Pick a model from the list."; if (models.length) paint(); });
+    input.addEventListener("focus", () => { if (models.length) { input.select(); paint(); } });
+    input.addEventListener("blur", () => setTimeout(close, 150));
+    input.addEventListener("keydown", (e) => {
+      if (list.hidden && (e.key === "ArrowDown" || e.key === "ArrowUp") && models.length) { paint(); return; }
+      if (e.key === "ArrowDown") { e.preventDefault(); active = Math.min(active + 1, shown.length - 1); paint(); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); active = Math.max(active - 1, 0); paint(); }
+      else if (e.key === "Enter" && !list.hidden && active >= 0) { e.preventDefault(); pick(active); }
+      else if (e.key === "Escape") close();
+    });
+    list.addEventListener("mousedown", (e) => { const li = e.target.closest("[data-i]"); if (li) { e.preventDefault(); pick(+li.dataset.i); } });
+    try {
+      if (!modelCache) modelCache = await api("/models");
+      models = modelCache.models || [];
+    } catch { models = []; }
+    if (!document.body.contains(input)) return;
+    if (!models.length) {
+      hint.textContent = modelCache && modelCache.source === "off"
+        ? "Your policy is set to No AI at all, so the model list is not loaded. Type a model ID, for example deepseek/deepseek-v4-pro."
+        : "Could not load OpenRouter's model list. Type a model ID in the form provider/model, for example deepseek/deepseek-v4-pro.";
+      return;
+    }
+    const cur = models.find((m) => m.id === input.dataset.id);
+    if (cur && document.activeElement !== input) show(cur);
   }
 
   // ── inbox ─────────────────────────────────────────────────────────────────
@@ -2129,7 +2189,8 @@
       <div class="card stack">
         <div class="seg" role="group" aria-label="Provider">${[["openrouter", "OpenRouter"], ["ollama", "Local"], ["none", "No AI"]].map(([v, l]) => `<button type="button" data-prov="${v}" aria-pressed="${(provider === "openai-compatible" ? "ollama" : provider) === v}">${l}</button>`).join("")}</div>
         <div id="provf" class="stack">${providerFields(provider === "openai-compatible" ? "ollama" : provider, s)}</div>
-        <div class="row"><button class="btn primary" id="msave" type="button">Save</button><button class="btn" id="mtest" type="button">Test connection</button><span class="small muted" id="mres"></span></div>
+        <div class="row"><button class="btn primary" id="msave" type="button">Save and test</button><span class="small mres" id="mres" role="status" aria-live="polite"></span></div>
+        <p class="small muted">Saving checks the model with a tiny message, so you know right away that it works.</p>
       </div>
 
       <h2>Appearance</h2>
@@ -2182,14 +2243,27 @@
       provider = b.dataset.prov;
       $$("[data-prov]").forEach((x) => x.setAttribute("aria-pressed", x === b));
       $("#provf").innerHTML = providerFields(provider, s);
+      bindModelPicker();
     }));
-    $("#msave").addEventListener("click", async () => {
-      try { await api("/setup", { method: "POST", body: collectProvider(provider) }); await loadState(); toast("Model saved."); }
-      catch (e) { toast(e.message); }
-    });
-    $("#mtest").addEventListener("click", async () => {
-      $("#mres").textContent = "Testing…";
-      try { const r = await api("/test-model", { method: "POST" }); $("#mres").textContent = r.message; } catch (e) { $("#mres").textContent = e.message; }
+    bindModelPicker();
+    const mres = (text, state = "") => { const el = $("#mres"); el.textContent = text; el.className = `small mres ${state}`; };
+    $("#provf").addEventListener("input", () => mres(""));
+    $$("[data-prov]").forEach((b) => b.addEventListener("click", () => mres("")));
+    $("#msave").addEventListener("click", async (ev) => {
+      const btn = ev.currentTarget;
+      btn.disabled = true;
+      mres("Saving…", "busy");
+      try {
+        const r = await api("/setup", { method: "POST", body: collectProvider(provider) });
+        await loadState();
+        if (r.settings && $("#model") && r.settings.model && provider === "openrouter") $("#model").dataset.id = r.settings.model;
+        if (!r.settings || !r.settings.agent_enabled) { mres(provider === "none" ? "✓ Saved. No AI is used." : "Saved, but the model is not complete yet.", provider === "none" ? "ok" : "err"); return; }
+        mres(`${r.note ? r.note + " " : ""}Testing the connection…`, "busy");
+        const t = await api("/test-model", { method: "POST" });
+        const saved = r.note ? `${r.note} ` : "";
+        mres(t.ok ? `✓ ${saved}Saved and working: ${t.message.replace(/^Connected to /, "")}` : `${saved}Saved, but the test failed. ${t.message}`, t.ok ? "ok" : "err");
+      } catch (e) { mres(e.message, "err"); }
+      finally { btn.disabled = false; }
     });
     let hitl = s.hitl;
     $$("[data-hitl]").forEach((b) => b.addEventListener("click", () => { hitl = b.dataset.hitl; $$("[data-hitl]").forEach((x) => x.setAttribute("aria-pressed", x === b)); }));

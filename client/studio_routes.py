@@ -231,8 +231,42 @@ def setup():
         clean["inbox"] = str(inbox)
     if clean.get("base_url") and not re.match(r"^https?://", clean["base_url"]):
         return jsonify({"error": "The server address must start with http:// or https://"}), 400
+    note = ""
+    if provider == "openrouter" and clean.get("model"):
+        from m2lab import models as om
+
+        typed = clean["model"]
+        found, _src = om.list_models(S().outbox) if _catalog_allowed() else ([], "off")
+        if found:
+            mid, sugg = om.resolve(typed, found)
+            if not mid:
+                return jsonify({"error": om.explain(typed, sugg), "suggestions": sugg}), 400
+            if mid != typed:
+                note = f"Saved as {mid}."
+            clean["model"] = mid
+        elif not om.ID_SHAPE.match(typed):
+            return jsonify({"error": om.explain(typed, [])}), 400
     save_setup(S().outbox, clean)
-    return jsonify({"ok": True, "settings": S().public_dict()})
+    return jsonify({"ok": True, "note": note, "settings": S().public_dict()})
+
+
+def _catalog_allowed() -> bool:
+    """Fetching the public model list sends no user data, but "No AI at all" means no calls."""
+    try:
+        return pol.load_policy().get("mode") != "offline"
+    except Exception:
+        return True
+
+
+@bp.route("/api/studio/models")
+def openrouter_models():
+    """OpenRouter's public model list (names, IDs, prices), cached for a day."""
+    from m2lab import models as om
+
+    if not _catalog_allowed():
+        return jsonify({"models": [], "source": "off"})
+    found, src = om.list_models(S().outbox, refresh=request.args.get("refresh") == "1")
+    return jsonify({"models": found, "source": src})
 
 
 @bp.route("/api/studio/test-model", methods=["POST"])
@@ -253,6 +287,11 @@ def test_model():
         return jsonify({"ok": True, "message": f"Connected to {s.describe_model()}: {str(out.content)[:40]}"})
     except Exception as exc:
         msg = pol.scrub(str(exc))[:200]
+        if s.provider == "openrouter" and "valid model" in msg.lower():
+            from m2lab.models import EXAMPLE_ID
+
+            msg = (f"{s.model} is not an OpenRouter model ID. Pick a model from the list in Settings, "
+                   f"or use an ID such as {EXAMPLE_ID}.")
         return jsonify({"ok": False, "message": f"Could not reach the model: {msg}"})
 
 
