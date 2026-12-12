@@ -206,6 +206,7 @@ class GraphStore:
             facts.append({
                 "fact": f"{labels.get(e['src'], e['src'])} —{e['rel']}→ {labels.get(e['dst'], e['dst'])}",
                 "source": f"{e['file']} ({e['loc']})" if e.get("loc") else e.get("file", ""),
+                "file": e.get("file", ""),  # filter on this, not on "source": file names can contain " ("
                 "snippet": e.get("snippet", ""),
                 "origin": e.get("origin", "rules"),
             })
@@ -226,7 +227,13 @@ class GraphStore:
             if e["rel"] == "has_revision":
                 node = self.get_node(e["dst"])
                 if node:
-                    revs.append({**node, "file": e["file"], "loc": e["loc"], "job_id": e["job_id"]})
+                    # rev and sha256 are recorded on the has_revision edge (one per file), not on the node
+                    try:
+                        eprops = json.loads(e.get("props") or "{}")
+                    except ValueError:
+                        eprops = {}
+                    revs.append({**node, "props": {**(node.get("props") or {}), **eprops},
+                                 "file": e["file"], "loc": e["loc"], "job_id": e["job_id"]})
         return revs
 
     def export(self, limit: int = 600) -> dict:

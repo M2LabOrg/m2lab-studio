@@ -258,6 +258,8 @@ def setup():
         elif not om.ID_SHAPE.match(typed):
             return jsonify({"error": om.explain(typed, [])}), 400
     save_setup(S().outbox, clean)
+    if _inbox_ref is not None:  # the embedded worker picks up the new model, review and privacy settings
+        _inbox_ref.reload_settings()
     return jsonify({"ok": True, "note": note, "settings": S().public_dict()})
 
 
@@ -318,7 +320,7 @@ def _job_dir(job_id: str) -> Path:
 
 @bp.route("/api/studio/jobs")
 def jobs():
-    rows = ledger().list_jobs(limit=min(500, int(request.args.get("limit", 100))))
+    rows = ledger().list_jobs(limit=max(1, min(500, request.args.get("limit", 100, type=int) or 100)))
     pr = projects()
     for r in rows:
         r["project"] = pr.project_for_path(r.get("source", ""))
@@ -474,9 +476,12 @@ def job(job_id):
     d = _job_dir(job_id)
     result = None
     if (d / "result.json").exists():
-        r = json.loads((d / "result.json").read_text())
-        r["files"] = [_slim_file(f) for f in r.get("files", [])]
-        result = r
+        try:  # the pipeline may be rewriting it right now
+            r = json.loads((d / "result.json").read_text())
+            r["files"] = [_slim_file(f) for f in r.get("files", [])]
+            result = r
+        except (OSError, ValueError):
+            result = None
     if result is None and row["status"] == "needs_review":
         files, _ = _job_files(d)
         result = {"files": [_slim_file(f) for f in files],
@@ -505,6 +510,31 @@ def job_file(job_id, name):
     return resp
 
 
+def _moved_source(job_id: str, old: Path, inbox: Path, n_files: int) -> Path | None:
+    """Where a job's file is now, when it was moved into or out of a project after the job ran.
+
+    The results keep the path the file had then; the ledger has where its drop is now."""
+    src = (ledger().get_job(job_id) or {}).get("source")
+    if not src:
+        return None
+    entry = Path(src)
+    if entry.is_file():
+        return entry if n_files == 1 else None
+    if not entry.is_dir():
+        return None
+    try:
+        parts = old.relative_to(inbox).parts
+    except ValueError:
+        return None
+    # the drop was a folder straight in the inbox (inbox/drop/...) or in a project (inbox/project/drop/...)
+    for skip in (1, 2):
+        if len(parts) > skip:
+            cand = entry.joinpath(*parts[skip:])
+            if cand.is_file():
+                return cand
+    return None
+
+
 @bp.route("/api/studio/jobs/<job_id>/source/<file_id>")
 def job_source(job_id, file_id):
     """The original file, so a reviewer can look at it before approving.
@@ -521,6 +551,8 @@ def job_source(job_id, file_id):
         abort(404)
     raw = Path(rec_["path"])
     inbox = S().inbox.resolve()
+    if not raw.exists() and not raw.is_symlink():
+        raw = _moved_source(job_id, raw, inbox, len(files)) or raw
     try:
         real = raw.resolve(strict=True)
     except (OSError, RuntimeError):
@@ -685,9 +717,8 @@ def rerun(job_id):
         return jsonify({"error": "The inbox worker is not running in this process."}), 409
     data = request.get_json(force=True, silent=True) or {}
     recipe = rec.RecipeBook(s.state_dir).get(data.get("recipe_id", "")) if data.get("recipe_id") else None
-    _inbox_ref.reprocess = True
-    new_id = _inbox_ref.submit(src, recipe=recipe)
-    _inbox_ref.reprocess = False
+    # per-call override: flipping the shared flag would race the watcher thread's own submits
+    new_id = _inbox_ref.submit(src, recipe=recipe, reprocess=True)
     return jsonify({"ok": True, "job_id": new_id})
 
 
@@ -752,6 +783,14 @@ def _move_into(tmp: Path, dest: Path) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def _inbox_rel(p: Path, inbox: Path) -> str:
+    """``p`` relative to the inbox, also when one of them is spelled through a symlink (project folders are real paths)."""
+    try:
+        return str(p.relative_to(inbox))
+    except ValueError:
+        return str(Path(os.path.realpath(p)).relative_to(os.path.realpath(inbox)))
+
+
 # ── upload (also from a phone camera) and samples ──────────────────────────
 @bp.route("/api/studio/upload", methods=["POST"])
 def upload():
@@ -800,7 +839,7 @@ def upload():
                 tmp.unlink(missing_ok=True)
                 rejected.append(f"{name}: could not be saved in the inbox folder ({e.strerror or type(e).__name__})")
                 continue
-            saved.append(str(dest.relative_to(s.inbox)))
+            saved.append(_inbox_rel(dest, s.inbox))
     if rejected and not saved:
         return jsonify({"error": "Nothing was added. " + " · ".join(rejected), "saved": [], "rejected": rejected}), 422
     return jsonify({"saved": saved, "rejected": rejected})
@@ -883,10 +922,13 @@ def scan_file():
         out[0][0].write_bytes(scan.to_pdf(pages))
     saved = []
     for tmp, name in out:  # move in only once written: the watcher sees complete files
-        dest = s.inbox / name
         s.inbox.mkdir(parents=True, exist_ok=True)
+        dest, i = s.inbox / name, 2
+        while dest.exists() or dest.is_symlink():  # two scans in the same second: never replace the first
+            dest = s.inbox / f"{Path(name).stem}-{i}{Path(name).suffix}"
+            i += 1
         _move_into(tmp, dest)
-        saved.append(name)
+        saved.append(dest.name)
     return jsonify({"saved": saved, "ocr": scan.ocr_available()})
 
 
@@ -951,14 +993,18 @@ def expenses_item(item_id: int):
     it = ex.item(item_id)
     if not it:
         abort(404)
+    old_trip = it["trip"]  # read before the change: a receipt moved to another trip leaves this one
     if request.method == "DELETE":
         ex.delete_item(item_id)
     else:
-        it = ex.update_item(item_id, request.get_json(force=True, silent=True) or {})
-    for trip in {it["trip"], (ex.item(item_id) or it)["trip"]}:
-        if ex.trip(trip)["count"]:
-            ex.write_reports(trip, S().outbox)
-    return jsonify({"ok": True, "item": ex.item(item_id)})
+        ex.update_item(item_id, request.get_json(force=True, silent=True) or {})
+    now = ex.item(item_id)
+    out = S().outbox
+    for trip in {old_trip, (now or it)["trip"]}:
+        # rewrite a trip that is now empty too, or its download would keep listing the receipt
+        if ex.trip(trip)["count"] or (out / "expenses" / trip).exists():
+            ex.write_reports(trip, out)
+    return jsonify({"ok": True, "item": now})
 
 
 @bp.route("/api/studio/expenses/<trip>/download/<name>")
@@ -983,11 +1029,11 @@ def samples():
         from m2lab.samples import generate_receipts
 
         made = generate_receipts(s.inbox)
-        return jsonify({"saved": [str(p.relative_to(s.inbox)) for p in made]})
+        return jsonify({"saved": [_inbox_rel(p, s.inbox) for p in made]})
     p = projects().get(str((request.get_json(force=True, silent=True) or {}).get("project") or "all"))
     target = projects().folder_path(p["folder"]) if p and not p["builtin"] else s.inbox
     made = generate(target)  # each sample becomes its own job (the pump folder is one package)
-    return jsonify({"saved": [str(p.relative_to(s.inbox)) for p in made]})
+    return jsonify({"saved": [_inbox_rel(p, s.inbox) for p in made]})
 
 
 # ── ask, graph ──────────────────────────────────────────────────────────────
@@ -1150,7 +1196,9 @@ def start_watcher() -> bool:
         log.warning("M2Lab Studio inbox worker not started (agent runtime not installed: %s)", exc)
         return False
     s = S()
-    _inbox_ref = Inbox(s, lambda: Pipeline(s))
+    # Built from the saved setup each time the inbox asks for it (after a setup change), but on the
+    # folders this worker watches: moving the inbox itself needs a restart.
+    _inbox_ref = Inbox(s, lambda: Pipeline(load_settings(inbox=str(s.inbox), outbox=str(s.outbox))))
     t = threading.Thread(target=_inbox_ref.run_forever, name="m2lab-inbox", daemon=True)
     t.start()
     _watcher_started = True

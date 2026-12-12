@@ -31,9 +31,10 @@ from .settings import ALLOWED_EXTENSIONS, Settings, scrub
 log = logging.getLogger("m2lab.inbox")
 
 SETTLE_SECONDS = 2.0
-IN_FLIGHT = ("queued", "extracting", "checking", "thinking", "publishing")
+IN_FLIGHT = ("queued", "extracting", "checking", "planning", "thinking", "forecasting", "publishing")
 INTERRUPTED = "Stopped when Studio restarted. It is being run again."
 INTERRUPTED_GONE = "Stopped when Studio restarted. The file is no longer in the inbox."
+INTERRUPTED_STOPPING = "Stopped by you (Studio restarted before it finished stopping)."
 IGNORED = re.compile(r"(^\.|^~\$|\.(part|crdownload|tmp|download|swp)$|^Thumbs\.db$|^desktop\.ini$)", re.IGNORECASE)
 
 
@@ -154,6 +155,10 @@ class Inbox:
             self._pipeline = self.pipeline_factory()
         return self._pipeline
 
+    def reload_settings(self) -> None:
+        """The saved setup changed: the next job builds its pipeline again, with the new settings."""
+        self._pipeline = None
+
     # ── change detection ────────────────────────────────────────────────────
     def top_entry(self, path: Path) -> Path | None:
         try:
@@ -199,10 +204,17 @@ class Inbox:
                 ready.append(entry)
                 del self.pending[entry]
         for entry in ready:
-            if entry.exists():
-                self.submit(entry)
+            # A folder that became a project after it was first seen holds separate drops: its
+            # children are queued on their own, so don't run the whole folder as one job.
+            if entry.exists() and not is_project_folder(entry):
+                try:
+                    self.submit(entry)
+                except Exception as exc:  # unreadable or vanished file: never let it kill the watcher
+                    log.error("Could not queue %s: %s", entry.name, scrub(str(exc)))
 
-    def submit(self, entry: Path, recipe: dict | None = None) -> str | None:
+    def submit(self, entry: Path, recipe: dict | None = None, reprocess: bool | None = None) -> str | None:
+        """Queue an inbox entry. ``reprocess`` overrides the inbox-wide setting for this one call."""
+        reprocess = self.reprocess if reprocess is None else reprocess
         sources, skipped = safe_entries(self.s, entry)
         if not sources:
             if skipped:
@@ -212,7 +224,7 @@ class Inbox:
                 self.ledger.set_status(job_id, "skipped", "; ".join(skipped)[:300])
             return None
         fp = fingerprint(sources)
-        if not self.reprocess:
+        if not reprocess:
             prev = self.ledger.seen_fingerprint(fp)
             if prev:
                 log.info("Already processed %s as %s", entry.name, prev)
@@ -225,9 +237,15 @@ class Inbox:
         self.jobs.put(("run", job_id, entry.name, sources, rel_root, recipe))
         return job_id
 
-    @staticmethod
-    def _job_id(name: str, fp: str) -> str:
-        return f"{datetime.now():%Y%m%d-%H%M%S}-{_slug(Path(name).stem)}-{fp[:6]}"
+    def _job_id(self, name: str, fp: str) -> str:
+        # Two drops of the same file (or two skipped files with the same name) in one second
+        # must not share an id: create_job would overwrite the first job's row.
+        base = f"{datetime.now():%Y%m%d-%H%M%S}-{_slug(Path(name).stem)}-{fp[:6]}"
+        job_id, n = base, 1
+        while self.ledger.get_job(job_id) is not None:
+            n += 1
+            job_id = f"{base}-{n}"
+        return job_id
 
     def recover_interrupted(self) -> list[str]:
         """Jobs that were mid-way when the app stopped would otherwise stay "in progress" forever.
@@ -242,6 +260,8 @@ class Inbox:
                 again = Path(job["source"]).exists()
                 self.ledger.set_status(job["id"], "failed", INTERRUPTED if again else INTERRUPTED_GONE)
                 stuck.append(job["id"])
+        for job in self.ledger.jobs_with_status("stopping"):  # the person asked to stop it: don't run it again
+            self.ledger.set_status(job["id"], "cancelled", INTERRUPTED_STOPPING)
         if stuck:
             log.info("Running again %d job(s) interrupted by a restart", len(stuck))
         return stuck
@@ -272,6 +292,12 @@ class Inbox:
             log.info("%s → %s", job_id, res.get("status"))
         except Exception as exc:  # never let one file kill the inbox
             log.error("Job failed: %s", scrub(str(exc)))
+            if item[0] == "run":  # failed before the pipeline could record it: don't leave it "queued"
+                try:
+                    if (self.ledger.get_job(item[1]) or {}).get("status") == "queued":
+                        self.ledger.set_status(item[1], "failed", scrub(f"{type(exc).__name__}: {exc}")[:300])
+                except Exception:
+                    pass
         return True
 
     def run_forever(self) -> None:
@@ -293,8 +319,11 @@ class Inbox:
         log.info("Watching %s → results in %s", self.s.inbox, self.s.outbox)
         try:
             while not self.stop.is_set():
-                self.settle()
-                self.poll_decisions()
+                try:
+                    self.settle()
+                    self.poll_decisions()
+                except Exception as exc:  # e.g. the ledger is briefly locked: try again on the next tick
+                    log.error("Inbox check failed: %s", scrub(str(exc)))
                 self.work_once(timeout=0.5)
         finally:
             observer.stop()

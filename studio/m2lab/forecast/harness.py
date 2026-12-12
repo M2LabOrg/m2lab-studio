@@ -115,6 +115,8 @@ def run(path: Path, plan: dict | None = None, out_dir: Path | None = None, on_ev
         if ens:
             bt["models"]["ensemble"] = ens
             bt["ranking"] = sorted(bt["ranking"] + ["ensemble"], key=lambda k: (bt["models"][k]["mase"], bt["models"][k]["rmse"]))
+    if not bt["ranking"]:  # every model failed: say so plainly instead of "list index out of range"
+        raise data.DataError("none of the models could be tested on this history (it may be too short or too gappy)")
     best = bt["ranking"][0]
     for k in bt["ranking"][:5]:
         r = bt["models"][k]

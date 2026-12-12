@@ -106,6 +106,7 @@ class JobContext:
         self.facts: list[dict] = []
         self.summary = ""
         self.instructions = ""  # from the user's recipe
+        self.hidden_files: set[str] = set()  # graph facts from these files never reach the model (folder rules)
         self.index: dict[str, tuple[str, dict]] = {}
         for f in files:
             for e in f["evidence"]:
@@ -347,6 +348,8 @@ def build_tools(ctx: JobContext) -> list[StructuredTool]:
         from .graph_store import format_context
 
         res = ctx.graph.search(question)
+        if ctx.hidden_files:  # earlier drops from folders whose rules keep them away from this model
+            res["facts"] = [f for f in res["facts"] if f.get("file", "") not in ctx.hidden_files]
         ctx.on_event("graph", f"Graph search: {question[:80]}", {"facts": len(res["facts"])})
         return format_context(res)
 
@@ -567,6 +570,10 @@ def run_agent(ctx: JobContext, settings: Settings, policy: dict, workspace: Path
     from .llm import GatewayMiddleware, make_model
 
     budget = pol.Budget(policy)
+    if ctx.graph is not None and policy.get("folders"):
+        from .ask import _blocked_names
+
+        ctx.hidden_files = _blocked_names(policy, settings)
     gateway = GatewayMiddleware(settings, policy, budget, ctx.job_id, rel_path, ctx.on_event)
     model = model or make_model(settings, policy)
     agent = build_agent(model, ctx, [gateway], workspace, extra_tools)

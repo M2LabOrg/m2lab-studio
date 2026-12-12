@@ -88,7 +88,7 @@ def answer(question: str, s: Settings, history: list[dict] | None = None, scope:
     passages = _kb_passages(question, s, k=12 if scope is not None else 6)
     if scope is not None:
         folder = folder.resolve() if folder is not None else None
-        g["facts"] = [f for f in g["facts"] if f["source"].split(" (")[0] in scope]
+        g["facts"] = [f for f in g["facts"] if f.get("file", "") in scope]
         passages = [c for c in passages if _in_scope(c.get("file_name", ""), c.get("file_path", ""), scope, folder)][:6]
 
     policy = pol.load_policy()
@@ -100,7 +100,7 @@ def answer(question: str, s: Settings, history: list[dict] | None = None, scope:
         before = len(passages) + len(g["facts"])
         passages = [c for c in passages if _file_allowed(policy, s, c.get("file_path", ""))
                     and c.get("file_name") not in blocked]
-        g["facts"] = [f for f in g["facts"] if f["source"].split(" (")[0] not in blocked]
+        g["facts"] = [f for f in g["facts"] if f.get("file", "") not in blocked]
         withheld = before - len(passages) - len(g["facts"])
 
     sources, ctx_lines = [], []
@@ -142,7 +142,11 @@ def answer(question: str, s: Settings, history: list[dict] | None = None, scope:
     # Thinking models (DeepSeek V4, o-series, ...) reason before they answer and can use the whole
     # budget on it, leaving an empty answer. Ask for light reasoning and retry once with more room.
     for max_tokens, reasoning in ((4000, {"effort": "low"}), (12000, {"effort": "low"})):
-        budget.before_call()
+        try:
+            budget.before_call()
+        except pol.PolicyViolation as exc:  # limits.max_calls_per_job reached: answer with the passages
+            problem = str(exc)
+            break
         try:
             resp = make_model(s, policy, max_tokens=max_tokens, reasoning=reasoning).invoke(msgs)
         except Exception as exc:

@@ -16,6 +16,7 @@ import json
 import math
 import re
 from collections import Counter
+from pathlib import Path
 
 from . import policy as pol
 from .settings import Settings
@@ -105,6 +106,20 @@ def _source(p: dict) -> dict:
             "label": p["label"], "excerpt": p["text"][:300]}
 
 
+def _rel_paths(f: dict, inbox: Path | None) -> set[str]:
+    """The file's place in the inbox, for folder rules.
+
+    ``rel_path`` alone is not enough: for a file dropped into a project folder it is just the file
+    name, so a rule like ``hr/**`` would never match it."""
+    out = {f["rel_path"]} if f.get("rel_path") else set()
+    if f.get("path") and inbox is not None:
+        try:
+            out.add(Path(f["path"]).resolve().relative_to(Path(inbox).resolve()).as_posix())
+        except (OSError, ValueError):
+            pass
+    return out
+
+
 def answer_document(question: str, s: Settings, files: list[dict], history: list[dict] | None = None,
                     findings: list[dict] | None = None) -> dict:
     question = (question or "").strip()[:2000]
@@ -120,7 +135,7 @@ def answer_document(question: str, s: Settings, files: list[dict], history: list
     decision = pol.decide(policy, s.provider, s.model, None) if s.agent_enabled else pol.Decision(False, "offline")
     if decision.allowed:
         for f in files:  # folder rules: never send text from a folder kept away from this model
-            if f.get("rel_path") and not pol.decide(policy, s.provider, s.model, f["rel_path"]).allowed:
+            if any(not pol.decide(policy, s.provider, s.model, rel).allowed for rel in _rel_paths(f, getattr(s, "inbox", None))):
                 decision = pol.Decision(False, f"Folder rules keep {f.get('name')} away from {s.model}.")
                 break
     if not decision.allowed:
@@ -148,7 +163,7 @@ def answer_document(question: str, s: Settings, files: list[dict], history: list
     msgs.append(HumanMessage(DOC_PROMPT.format(names=names, findings=pol.redact_text(found, policy)[0],
                                                question=pol.redact_text(question, policy)[0], context=context)))
     budget = pol.Budget(policy)
-    budget.before_call()
+
     def call(tokens: int):
         # thinking models spend tokens before they answer: give room, and ask for little thinking where supported
         try:
@@ -158,6 +173,7 @@ def answer_document(question: str, s: Settings, files: list[dict], history: list
         return model.invoke(msgs)
 
     try:
+        budget.before_call()
         resp = call(4000)
         if not _text(resp).strip():
             budget.before_call()

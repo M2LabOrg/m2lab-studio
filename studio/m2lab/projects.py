@@ -21,7 +21,7 @@ import threading
 import time
 from pathlib import Path
 
-from .watcher import PROJECT_MARKER
+from .watcher import PROJECT_MARKER, is_project_folder
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS projects (
@@ -104,9 +104,17 @@ class Projects:
         if not name:
             raise ValueError("Give the project a name.")
         base = slug(name)
+        def taken(c: sqlite3.Connection, folder: str) -> bool:
+            if folder == ALL or c.execute("SELECT 1 FROM projects WHERE folder=? OR id=?", (folder, folder)).fetchone():
+                return True
+            # a file or folder someone dropped with this name is not turned into a project (a folder left
+            # behind by a deleted project, with its marker, is taken back)
+            here = Path(self.inbox) / folder
+            return (here.exists() or here.is_symlink()) and not is_project_folder(here)
+
         with self._lock, self._conn() as c:
             folder, n = base, 2
-            while c.execute("SELECT 1 FROM projects WHERE folder=? OR id=?", (folder, folder)).fetchone() or folder == ALL:
+            while taken(c, folder):
                 folder, n = f"{base}-{n}", n + 1
             c.execute("INSERT INTO projects VALUES (?,?,?,?,?)", (folder, name, folder, int(bool(keep_history)), time.time()))
         d = self.folder_path(folder)
