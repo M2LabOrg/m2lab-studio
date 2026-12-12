@@ -128,5 +128,6 @@ def test_graph_page_has_the_new_tools():
     from pathlib import Path
 
     src = (Path(__file__).resolve().parents[2] / "client" / "static" / "studio" / "studio.js").read_text()
-    for bit in ('id="gproj"', 'id="gchips"', "How is it connected to", "function graphUsed", "See them"):
+    for bit in ('id="gproj"', 'id="gchips"', "How is it connected to", "function graphUsed", "Open in Graph",
+                "data-layout", "id=\"grange\"", "function saveGraphPicture", "linkDirectionalArrowLength"):
         assert bit in src

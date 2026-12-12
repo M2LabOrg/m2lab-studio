@@ -646,14 +646,8 @@ def _moved_source(job_id: str, old: Path, inbox: Path, n_files: int) -> Path | N
     return None
 
 
-@bp.route("/api/studio/jobs/<job_id>/source/<file_id>")
-def job_source(job_id, file_id):
-    """The original file, so a reviewer can look at it before approving.
-
-    Only files of this job, only from inside the inbox, never through a symlink.
-    PDFs and images are shown inline; everything else is a download (or plain
-    text with ?as=text), so nothing a dropped file contains can run in the page.
-    """
+def _source_path(job_id: str, file_id: str) -> Path:
+    """The job's original file: only files of this job, only from inside the inbox, never through a symlink."""
     if not re.fullmatch(r"F\d{1,4}", file_id):
         abort(404)
     files, _ = _job_files(_job_dir(job_id))
@@ -670,6 +664,87 @@ def job_source(job_id, file_id):
         abort(404)
     if raw.is_symlink() or not real.is_relative_to(inbox) or not real.is_file():
         abort(404)
+    return real
+
+
+THUMB_SIDE = 360
+
+
+@bp.route("/api/studio/jobs/<job_id>/thumb/<file_id>/<int:page>")
+def job_thumb(job_id, file_id, page):
+    """A small picture of one page (PDF) or of the image itself, for the graph. Kept with the job's results."""
+    import io
+
+    from PIL import Image
+
+    if not 1 <= page <= 5000:
+        abort(404)
+    d = _job_dir(job_id)
+    cache = d / "thumbs" / f"{file_id}-p{page}.jpg"
+    if not cache.exists():
+        real = _source_path(job_id, file_id)
+        ext = real.suffix.lower()
+        try:
+            if ext == ".pdf":
+                from m2lab.eyes import render_page
+
+                data = render_page(real, page, max_side=THUMB_SIDE)
+            elif ext in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff"} and page == 1:
+                im = Image.open(real)
+                im.thumbnail((THUMB_SIDE, THUMB_SIDE))
+                buf = io.BytesIO()
+                im.convert("RGB").save(buf, "JPEG", quality=82)
+                data = buf.getvalue()
+            else:
+                abort(404)
+        except Exception:
+            abort(404)
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_bytes(data)
+    resp = make_response(cache.read_bytes())
+    resp.headers["Content-Type"] = "image/jpeg"
+    resp.headers["Cache-Control"] = "private, max-age=86400"
+    return resp
+
+
+def _with_thumbs(nodes: list[dict], edges: list[dict]) -> None:
+    """Give figures, tables and drawings a picture of their page (shown in the graph's dots)."""
+    want = {n["id"]: n for n in nodes if n["type"] in {"figure", "table", "formula", "drawing", "document"}}
+    files_of: dict[str, dict] = {}
+
+    def file_id(job: str, name: str) -> str | None:
+        if job not in files_of:
+            try:
+                files_of[job] = {f.get("name"): f.get("file_id") for f in _job_files(_job_dir(job))[0]}
+            except Exception:
+                files_of[job] = {}
+        return files_of[job].get(name)
+
+    for e in edges:
+        n = want.get(e["dst"]) or (want.get(e["src"]) if want.get(e["src"], {}).get("type") in {"drawing", "document"} else None)
+        if not n or n.get("thumb") or not e.get("job_id") or not JOB_ID.match(e["job_id"]):
+            continue
+        try:
+            props = json.loads(e.get("props") or "{}") if isinstance(e.get("props"), str) else (e.get("props") or {})
+        except ValueError:
+            props = {}
+        fid = str(props.get("evidence") or "").split(":")[0] or file_id(e["job_id"], e.get("file", ""))
+        page = props.get("page") or 1
+        if n["type"] in {"drawing", "document"}:
+            page = 1
+        if fid and re.fullmatch(r"F\d{1,4}", fid) and isinstance(page, int):
+            n["thumb"] = f"/api/studio/jobs/{e['job_id']}/thumb/{fid}/{page}"
+
+
+@bp.route("/api/studio/jobs/<job_id>/source/<file_id>")
+def job_source(job_id, file_id):
+    """The original file, so a reviewer can look at it before approving.
+
+    Only files of this job, only from inside the inbox, never through a symlink.
+    PDFs and images are shown inline; everything else is a download (or plain
+    text with ?as=text), so nothing a dropped file contains can run in the page.
+    """
+    real = _source_path(job_id, file_id)
     ext = real.suffix.lower()
     want_text = request.args.get("as") == "text"
     if want_text:
@@ -1513,8 +1588,11 @@ def graph():
             res["edges"] = [e for e in res["edges"] if e.get("job_id") in jobs]
             keep = {e["src"] for e in res["edges"]} | {e["dst"] for e in res["edges"]}
             res["nodes"] = [n for n in res["nodes"] if n["id"] in keep]
+        _with_thumbs(res["nodes"], res["edges"])
         return jsonify({"nodes": res["nodes"], "edges": res["edges"], "facts": res["facts"]})
-    return jsonify(g.export(limit=min(max(request.args.get("limit", 400, type=int), 1), 2000), job_ids=jobs))
+    out = g.export(limit=min(max(request.args.get("limit", 400, type=int), 1), 2000), job_ids=jobs)
+    _with_thumbs(out["nodes"], out["edges"])
+    return jsonify(out)
 
 
 @bp.route("/api/studio/graph/node")
