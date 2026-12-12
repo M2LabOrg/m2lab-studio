@@ -1,0 +1,203 @@
+"""Job ledger: one small SQLite file shared by the watcher and the web UI.
+
+Tables
+  jobs       one row per processed file or folder ("package")
+  events     the live trace: plan updates, tool calls, findings, status changes
+  decisions  human-in-the-loop answers written by the UI, consumed by the worker
+
+Stdlib only: imported by the Flask app.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterator
+
+# Plain-language status shown in the UI, keyed by internal status.
+STATUS_TEXT = {
+    "queued": "Waiting its turn",
+    "extracting": "Reading the file",
+    "checking": "Checking for sensitive data",
+    "thinking": "Agent is analysing it",
+    "needs_review": "Waiting for your review",
+    "publishing": "Saving results and linking to the knowledge graph",
+    "done": "Done",
+    "rejected": "Rejected by you, nothing was published",
+    "skipped": "Skipped",
+    "failed": "Something went wrong",
+}
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS jobs (
+    id            TEXT PRIMARY KEY,
+    created_at    REAL NOT NULL,
+    updated_at    REAL NOT NULL,
+    source        TEXT NOT NULL,
+    name          TEXT NOT NULL,
+    fingerprint   TEXT,
+    status        TEXT NOT NULL,
+    status_detail TEXT,
+    doc_types     TEXT DEFAULT '[]',
+    summary       TEXT DEFAULT '',
+    counts        TEXT DEFAULT '{}',
+    review        TEXT,
+    mode          TEXT DEFAULT '',
+    recipe        TEXT
+);
+CREATE INDEX IF NOT EXISTS jobs_fingerprint ON jobs(fingerprint);
+CREATE TABLE IF NOT EXISTS events (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id  TEXT NOT NULL,
+    ts      REAL NOT NULL,
+    kind    TEXT NOT NULL,
+    title   TEXT NOT NULL,
+    detail  TEXT DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS events_job ON events(job_id, id);
+CREATE TABLE IF NOT EXISTS decisions (
+    job_id     TEXT PRIMARY KEY,
+    created_at REAL NOT NULL,
+    decision   TEXT NOT NULL,
+    consumed   INTEGER DEFAULT 0
+);
+"""
+
+
+class Ledger:
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        with self._conn() as c:
+            c.executescript(_SCHEMA)
+
+    @contextmanager
+    def _conn(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(self.path, timeout=15)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        try:
+            yield conn
+            conn.commit()
+        finally:
+            conn.close()
+
+    # ── jobs ────────────────────────────────────────────────────────────────
+    def create_job(self, job_id: str, source: str, name: str, fingerprint: str, mode: str = "") -> None:
+        now = time.time()
+        with self._lock, self._conn() as c:
+            c.execute(
+                "INSERT OR REPLACE INTO jobs(id, created_at, updated_at, source, name, fingerprint, status, mode)"
+                " VALUES (?,?,?,?,?,?,?,?)",
+                (job_id, now, now, source, name, fingerprint, "queued", mode),
+            )
+        self.event(job_id, "status", STATUS_TEXT["queued"], {"status": "queued"})
+
+    def seen_fingerprint(self, fingerprint: str) -> str | None:
+        with self._conn() as c:
+            row = c.execute(
+                "SELECT id FROM jobs WHERE fingerprint=? AND status NOT IN ('failed') ORDER BY created_at DESC LIMIT 1",
+                (fingerprint,),
+            ).fetchone()
+        return row["id"] if row else None
+
+    def set_status(self, job_id: str, status: str, detail: str = "") -> None:
+        with self._lock, self._conn() as c:
+            c.execute(
+                "UPDATE jobs SET status=?, status_detail=?, updated_at=? WHERE id=?",
+                (status, detail, time.time(), job_id),
+            )
+        self.event(job_id, "status", STATUS_TEXT.get(status, status), {"status": status, "detail": detail})
+
+    def update(self, job_id: str, **fields: Any) -> None:
+        allowed = {"doc_types", "summary", "counts", "review", "mode", "name", "recipe"}
+        sets, vals = [], []
+        for k, v in fields.items():
+            if k not in allowed:
+                continue
+            sets.append(f"{k}=?")
+            vals.append(json.dumps(v) if isinstance(v, (dict, list)) else v)
+        if not sets:
+            return
+        vals += [time.time(), job_id]
+        with self._lock, self._conn() as c:
+            c.execute(f"UPDATE jobs SET {', '.join(sets)}, updated_at=? WHERE id=?", vals)
+
+    def get_job(self, job_id: str) -> dict | None:
+        with self._conn() as c:
+            row = c.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+        return _job_dict(row) if row else None
+
+    def list_jobs(self, limit: int = 100) -> list[dict]:
+        with self._conn() as c:
+            rows = c.execute("SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
+        return [_job_dict(r) for r in rows]
+
+    def jobs_with_status(self, status: str) -> list[dict]:
+        with self._conn() as c:
+            rows = c.execute("SELECT * FROM jobs WHERE status=? ORDER BY created_at", (status,)).fetchall()
+        return [_job_dict(r) for r in rows]
+
+    # ── events (live trace) ─────────────────────────────────────────────────
+    def event(self, job_id: str, kind: str, title: str, detail: dict | None = None) -> None:
+        with self._lock, self._conn() as c:
+            c.execute(
+                "INSERT INTO events(job_id, ts, kind, title, detail) VALUES (?,?,?,?,?)",
+                (job_id, time.time(), kind, title[:500], json.dumps(detail or {}, default=str)[:20000]),
+            )
+
+    def events(self, job_id: str, after_id: int = 0) -> list[dict]:
+        with self._conn() as c:
+            rows = c.execute(
+                "SELECT * FROM events WHERE job_id=? AND id>? ORDER BY id", (job_id, after_id)
+            ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["detail"] = json.loads(d["detail"] or "{}")
+            out.append(d)
+        return out
+
+    def latest_event_id(self) -> int:
+        with self._conn() as c:
+            row = c.execute("SELECT MAX(id) AS m FROM events").fetchone()
+        return int(row["m"] or 0)
+
+    # ── human-in-the-loop decisions ─────────────────────────────────────────
+    def put_decision(self, job_id: str, decision: dict) -> None:
+        with self._lock, self._conn() as c:
+            c.execute(
+                "INSERT OR REPLACE INTO decisions(job_id, created_at, decision, consumed) VALUES (?,?,?,0)",
+                (job_id, time.time(), json.dumps(decision)),
+            )
+
+    def pending_decisions(self) -> list[tuple[str, dict]]:
+        with self._conn() as c:
+            rows = c.execute("SELECT job_id, decision FROM decisions WHERE consumed=0").fetchall()
+        return [(r["job_id"], json.loads(r["decision"])) for r in rows]
+
+    def consume_decision(self, job_id: str) -> None:
+        with self._lock, self._conn() as c:
+            c.execute("UPDATE decisions SET consumed=1 WHERE job_id=?", (job_id,))
+
+    def stats(self) -> dict:
+        with self._conn() as c:
+            rows = c.execute("SELECT status, COUNT(*) AS n FROM jobs GROUP BY status").fetchall()
+        return {r["status"]: r["n"] for r in rows}
+
+
+def _job_dict(row: sqlite3.Row) -> dict:
+    d = dict(row)
+    for k in ("doc_types", "counts", "review", "recipe"):
+        if d.get(k):
+            try:
+                d[k] = json.loads(d[k])
+            except (TypeError, json.JSONDecodeError):
+                pass
+    d["status_text"] = STATUS_TEXT.get(d["status"], d["status"])
+    return d

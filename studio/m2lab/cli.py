@@ -1,0 +1,206 @@
+"""``m2lab``: command line for M2Lab Studio's inbox agent.
+
+    m2lab demo                 copy sample files into the inbox and start watching
+    m2lab watch                watch the inbox folder and process what lands in it
+    m2lab run PATH [PATH ...]  process files or folders once and print a summary
+    m2lab ask "question"       ask the knowledge graph + knowledge base
+    m2lab samples DIR          write the sample files to DIR
+    m2lab doctor               check the setup (model, MCP servers, folders)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import shutil
+import sys
+from pathlib import Path
+
+from .settings import PRODUCT_NAME, load_settings, scrub
+
+
+class _ScrubFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.msg = scrub(str(record.msg))
+        return True
+
+
+def _setup_logging(verbose: bool) -> None:
+    logging.basicConfig(level=logging.DEBUG if verbose else logging.INFO, format="%(asctime)s  %(message)s",
+                        datefmt="%H:%M:%S")
+    for h in logging.getLogger().handlers:
+        h.addFilter(_ScrubFilter())
+    for noisy in ("httpx", "httpcore", "watchdog", "mcp", "openai", "langchain"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+def _pipeline(settings):
+    from .pipeline import Pipeline
+
+    return Pipeline(settings)
+
+
+def cmd_watch(args) -> int:
+    from .watcher import Inbox
+
+    s = load_settings(inbox=args.inbox, outbox=args.outbox)
+    print(f"\n  {PRODUCT_NAME} inbox\n  Drop files or folders in: {s.inbox}\n  Results appear in:        {s.outbox}\n"
+          f"  Model: {s.describe_model()}\n")
+    inbox = Inbox(s, lambda: _pipeline(s), reprocess=args.reprocess)
+    try:
+        inbox.run_forever()
+    except KeyboardInterrupt:
+        print("\nStopped.")
+    return 0
+
+
+def cmd_demo(args) -> int:
+    from .samples import generate
+
+    s = load_settings(inbox=args.inbox, outbox=args.outbox)
+    made = generate(s.inbox / "samples")
+    print(f"Copied {len(made)} sample files into {s.inbox / 'samples'}")
+    return cmd_watch(args)
+
+
+def cmd_samples(args) -> int:
+    from .samples import generate
+
+    for p in generate(Path(args.target)):
+        print(p)
+    return 0
+
+
+def cmd_run(args) -> int:
+    from .watcher import Inbox
+
+    s = load_settings(inbox=args.inbox, outbox=args.outbox)
+    if args.hitl:
+        s.hitl = args.hitl
+    inbox = Inbox(s, lambda: _pipeline(s), reprocess=True)
+    job_ids = []
+    for raw in args.paths:
+        p = Path(raw).expanduser().resolve()
+        if not p.exists():
+            print(f"Not found: {raw}", file=sys.stderr)
+            continue
+        if not p.is_relative_to(s.inbox.resolve()):  # copy outside files into the inbox first
+            dest = s.inbox / p.name
+            if p.is_dir():
+                shutil.copytree(p, dest, dirs_exist_ok=True, symlinks=False)
+            else:
+                shutil.copy2(p, dest)
+            p = dest
+        jid = inbox.submit(p)
+        if jid:
+            job_ids.append(jid)
+    while inbox.work_once(timeout=0.1):
+        pass
+    for jid in job_ids:
+        _print_job(inbox.ledger.get_job(jid), s)
+        job = inbox.ledger.get_job(jid)
+        while job and job["status"] == "needs_review" and sys.stdin.isatty() and not args.no_input:
+            print("\n  Waiting for your review:", "; ".join(job["review"].get("reasons", [])))
+            ans = input("  [a]pprove / [r]eject? ").strip().lower()
+            decision = {"action": "reject" if ans.startswith("r") else "approve", "note": "via CLI"}
+            inbox.pipeline.resume(jid, decision)
+            job = inbox.ledger.get_job(jid)
+            _print_job(job, s)
+    return 0
+
+
+def _print_job(job: dict | None, s) -> None:
+    if not job:
+        return
+    c = job.get("counts") or {}
+    print(f"\n● {job['name']}  —  {job['status_text']}")
+    if job.get("summary"):
+        print(f"  {job['summary']}")
+    if c:
+        print(f"  Findings: {c.get('critical', 0)} critical · {c.get('major', 0)} major · {c.get('minor', 0)} minor")
+    rep = s.outbox / job["id"] / "report.md"
+    if rep.exists():
+        print(f"  Report: {rep}")
+
+
+def cmd_ask(args) -> int:
+    from .ask import answer
+
+    s = load_settings(outbox=args.outbox)
+    res = answer(args.question, s)
+    print(res["answer"])
+    if res.get("sources"):
+        print("\nSources:")
+        for i, src in enumerate(res["sources"], 1):
+            print(f"  [{i}] {src}")
+    return 0
+
+
+def cmd_doctor(args) -> int:
+    from . import mcp_bridge
+    from .policy import load_policy, policy_path
+
+    s = load_settings(inbox=args.inbox, outbox=args.outbox)
+    ok = True
+    print(f"{PRODUCT_NAME} doctor\n")
+    print(f"  Inbox:   {s.inbox}  ({'exists' if s.inbox.exists() else 'will be created'})")
+    print(f"  Outbox:  {s.outbox}")
+    print(f"  Model:   {s.describe_model()}")
+    if s.provider == "openrouter" and not s.api_key:
+        print("  ! OpenRouter selected but no key. Set OPENROUTER_API_KEY or use the setup page.")
+        ok = False
+    pol = load_policy()
+    print(f"  Policy:  {policy_path()} ({'custom' if policy_path().exists() else 'defaults'}), mode={pol['mode']}")
+    for name in ("guardrail", "indexer", "graph"):
+        try:
+            mcp_bridge.call(name, {"guardrail": "get_guardrail_config", "indexer": "list_sessions",
+                                   "graph": "graph_stats"}[name], {}, s, timeout=30)
+            print(f"  MCP {name:<9} ok")
+        except Exception as exc:
+            ok = False
+            print(f"  MCP {name:<9} FAILED: {scrub(str(exc))[:120]}")
+    print("\nAll good." if ok else "\nSome checks failed (see above).")
+    return 0 if ok else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="m2lab", description=f"{PRODUCT_NAME}: drop files, get answers.")
+    p.add_argument("-v", "--verbose", action="store_true")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def common(sp):
+        sp.add_argument("--inbox", help="Watched folder (default ./inbox)")
+        sp.add_argument("--outbox", help="Results folder (default ./outbox)")
+
+    w = sub.add_parser("watch", help="Watch the inbox folder")
+    common(w)
+    w.add_argument("--reprocess", action="store_true", help="Process files again even if already seen")
+    w.set_defaults(fn=cmd_watch)
+    d = sub.add_parser("demo", help="Copy sample files into the inbox and watch")
+    common(d)
+    d.add_argument("--reprocess", action="store_true")
+    d.set_defaults(fn=cmd_demo)
+    r = sub.add_parser("run", help="Process files or folders once")
+    common(r)
+    r.add_argument("paths", nargs="+")
+    r.add_argument("--hitl", choices=["off", "auto", "always"])
+    r.add_argument("--no-input", action="store_true", help="Do not prompt for reviews")
+    r.set_defaults(fn=cmd_run)
+    a = sub.add_parser("ask", help="Ask the knowledge graph and knowledge base")
+    a.add_argument("question")
+    a.add_argument("--outbox")
+    a.set_defaults(fn=cmd_ask)
+    sm = sub.add_parser("samples", help="Write sample files")
+    sm.add_argument("target")
+    sm.set_defaults(fn=cmd_samples)
+    dr = sub.add_parser("doctor", help="Check the setup")
+    common(dr)
+    dr.set_defaults(fn=cmd_doctor)
+    args = p.parse_args(argv)
+    _setup_logging(args.verbose)
+    return args.fn(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

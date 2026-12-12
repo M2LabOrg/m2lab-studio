@@ -1,0 +1,143 @@
+"""Write a job's results: JSON, an Excel workbook, and a cited Markdown report."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+from .rules import DOC_TYPES
+
+SEV_ORDER = {"critical": 0, "major": 1, "minor": 2, "info": 3}
+SEV_ICON = {"critical": "🔴", "major": "🟠", "minor": "🟡", "info": "🔵"}
+
+
+def _safe_sheet(name: str) -> str:
+    return re.sub(r"[\[\]:*?/\\]", "_", name)[:31]
+
+
+def _cell(v):
+    """Neutralise spreadsheet formula injection from untrusted files."""
+    if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + v
+    return v
+
+
+def write_excel(job: dict, path: Path) -> None:
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    wb = Workbook()
+    head_font = Font(bold=True, color="FFFFFF")
+    head_fill = PatternFill("solid", fgColor="1A1A2E")
+
+    def sheet(title: str, columns: list[str], rows: list[list]):
+        ws = wb.create_sheet(_safe_sheet(title))
+        ws.append(columns)
+        for c in ws[1]:
+            c.font, c.fill = head_font, head_fill
+        for r in rows:
+            ws.append([_cell(v) for v in r])
+        for i, col in enumerate(columns, start=1):
+            width = max([len(str(col))] + [len(str(r[i - 1])) for r in rows[:200] if len(r) >= i] + [8])
+            ws.column_dimensions[ws.cell(1, i).column_letter].width = min(width + 2, 60)
+        ws.freeze_panes = "A2"
+        return ws
+
+    files = job["files"]
+    sheet("Files", ["File ID", "Name", "Type", "Confidence", "Kind", "Pages", "SHA-256"],
+          [[f["file_id"], f["name"], DOC_TYPES.get(f.get("doc_type"), f.get("doc_type")), f.get("doc_type_confidence"),
+            f["kind"], f["page_count"], f["sha256"][:16]] for f in files])
+    sheet("Title block", ["File", "Field", "Value", "Evidence", "Location", "Set by"],
+          [[f["name"], k, v["value"], v["evidence"], v.get("loc", ""), v.get("by", "rules")]
+           for f in files for k, v in f["title_block"].items()])
+    sheet("Dimensions", ["File", "ID", "Type", "Nominal", "Tolerance", "Fit", "Text", "Location"],
+          [[f["name"], d["id"], d.get("type"), d.get("nominal"), d.get("tolerance"), d.get("fit"), d.get("text"), d.get("loc")]
+           for f in files for d in f["dimensions"]])
+    sheet("BOM", ["File", "ID", "Item", "Part number", "Description", "Material", "Qty", "Location"],
+          [[f["name"], r["id"], r.get("item"), r.get("part_number"), r.get("description"), r.get("material"), r.get("qty"), r.get("loc")]
+           for f in files for r in f["bom"]])
+    sheet("Revisions", ["File", "ID", "Rev", "Description", "Date", "By", "Location"],
+          [[f["name"], r["id"], r.get("rev"), r.get("description"), r.get("date"), r.get("by"), r.get("loc")]
+           for f in files for r in f["revisions"]])
+    ws = sheet("Findings", ["Severity", "Category", "Title", "Detail", "Recommendation", "Evidence", "Source"],
+               [[x["severity"], x["category"], x["title"], x["detail"], x.get("recommendation", ""),
+                 ", ".join(x["evidence"]), x["origin"]] for x in sorted(job["findings"], key=lambda x: SEV_ORDER.get(x["severity"], 9))])
+    for row in ws.iter_rows(min_row=2):
+        for c in row:
+            c.alignment = Alignment(wrap_text=True, vertical="top")
+    del wb["Sheet"]
+    wb.save(path)
+
+
+def _cite(ids: list[str], evidence_index: dict) -> str:
+    parts = []
+    for i in ids[:6]:
+        loc = evidence_index.get(i)
+        parts.append(f"`{i}`" + (f" ({loc})" if loc else ""))
+    return ", ".join(parts)
+
+
+def write_report(job: dict, path: Path) -> str:
+    files = job["files"]
+    ev = {}
+    for f in files:
+        for e in f["evidence"]:
+            ev[e["id"]] = f"{f['name']}, {e.get('loc', '')}"
+        for sec in ("dimensions", "bom", "revisions", "notes"):
+            for r in f.get(sec, []):
+                ev.setdefault(r["id"], f"{f['name']}, {r.get('loc', '')}")
+    sev_counts = {s: sum(1 for x in job["findings"] if x["severity"] == s) for s in SEV_ORDER}
+    L = [f"# {job['name']}", ""]
+    L.append(f"*Processed {job.get('processed_at', '')} · {job.get('mode_label', '')} · status: {job.get('status', '')}*")
+    L.append("")
+    if job.get("summary"):
+        L += ["## Summary", "", job["summary"], ""]
+    L += ["## At a glance", "",
+          "| File | Type | Key facts |", "|---|---|---|"]
+    for f in files:
+        tb = f["title_block"]
+        facts = []
+        for k in ("drawing_number", "title", "revision", "material", "scale"):
+            if k in tb:
+                facts.append(f"{k.replace('_', ' ')}: **{tb[k]['value']}**")
+        facts.append(f"{len(f['dimensions'])} dims · {len(f['bom'])} BOM rows · {len(f['revisions'])} revisions")
+        L.append(f"| {f['name']} | {DOC_TYPES.get(f.get('doc_type'), '?')} ({int((f.get('doc_type_confidence') or 0) * 100)}%) | "
+                 f"{'<br>'.join(facts)} |")
+    L += ["", f"## Review findings ({sev_counts['critical']} critical, {sev_counts['major']} major, "
+               f"{sev_counts['minor']} minor, {sev_counts['info']} info)", ""]
+    if not job["findings"]:
+        L.append("No issues found.")
+    for x in sorted(job["findings"], key=lambda x: SEV_ORDER.get(x["severity"], 9)):
+        L.append(f"### {SEV_ICON.get(x['severity'], '')} {x['title']}")
+        L.append("")
+        L.append(f"**{x['severity'].title()}** · {x['category'].replace('_', ' ')} · found by {x['origin']}")
+        L.append("")
+        if x.get("detail"):
+            L += [x["detail"], ""]
+        if x.get("recommendation"):
+            L += [f"**Recommendation:** {x['recommendation']}", ""]
+        L += [f"Evidence: {_cite(x['evidence'], ev)}", ""]
+    if job.get("corrections"):
+        L += ["## Corrections made by the agent", ""]
+        for c in job["corrections"]:
+            L.append(f"- {c['field']}: `{c.get('old')}` → **{c['new']}** ({_cite(c['evidence'], ev)}, confidence {c['confidence']})")
+        L.append("")
+    if job.get("review"):
+        r = job["review"]
+        L += ["## Human review", "", f"- Decision: **{r.get('action')}**" + (f" — {r['note']}" if r.get("note") else ""), ""]
+    L += ["## Files", ""]
+    for f in files:
+        L.append(f"- `{f['file_id']}` {f['rel_path']} · {f['kind']} · sha256 `{f['sha256'][:12]}`")
+        for w in f["warnings"]:
+            L.append(f"  - ⚠ {w}")
+    L += ["", "---", "*Generated by M2Lab Studio. Findings are decision support, not certification: check before acting.*"]
+    text = "\n".join(L)
+    path.write_text(text)
+    return text
+
+
+def write_json(job: dict, path: Path) -> None:
+    slim = dict(job)
+    slim["files"] = [{k: v for k, v in f.items() if k not in {"previews_abs"}} for f in job["files"]]
+    path.write_text(json.dumps(slim, indent=2, default=str))
