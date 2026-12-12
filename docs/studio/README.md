@@ -18,6 +18,25 @@ an ordered list of steps. The default recipe, *Smart inbox*, is:
 
 Publishing steps always come after approval, so a rejection publishes nothing.
 
+## Projects, chats and history
+
+A **project** is a folder inside the inbox (`inbox/<project>/`) plus the chats about it.
+Create one from the project menu in Ask or the Inbox. Each file or folder you add to a
+project is processed on its own (a marker file, `.m2lab-project`, tells the watcher), and
+uploads and sample files go into the project you have selected (phone scans still go to the
+main inbox for now).
+
+- **Scoped answers.** A project's chats only use that project's files, and the project's
+  folder rules apply to them: if `private/**` is local-only, its chats are too. In *All files*,
+  sources from a folder whose rules keep them from the current model are left out, and the
+  answer says how many.
+- **History.** Chats are stored on this computer only (`outbox/.state/projects.db`). Turn
+  *Save new chats in this project* off to make every new chat temporary, tick *Temporary chat*
+  for one conversation, or delete chats one by one or all at once. Removing a project
+  deletes its chats; its folder and files stay where they are.
+- **Work beside the chat.** The right-hand panel lists the project's files as slim threads
+  with live progress. Open one to see its latest steps, or jump straight to its review.
+
 ## Recipes
 
 Recipes are readable step lists, not node graphs. In **Recipes**, describe what you

@@ -46,6 +46,7 @@ Or headless: `m2lab demo` watches `./inbox` and writes results to `./outbox`.
 | **Review agent** | Flags missing information, inconsistencies (drawing vs BOM, title block vs revision table, a new file vs history) and standards issues. Every finding cites its evidence; uncited claims are rejected. |
 | **You stay in control** | When something looks wrong, the job pauses (LangGraph interrupt). Approve, correct or reject; nothing is published before you decide. Paused jobs survive restarts. |
 | **Ask your files** | Questions answered from a lightweight knowledge graph (GraphRAG on SQLite) plus the indexed text, with sources. |
+| **Projects and chats** | A project is a folder in your inbox plus its chats. Its chats only look at its files and follow its folder rules. Chats are saved on your computer, or kept temporary; delete one or all at any time. The work running in a project shows beside the chat. |
 | **Recipes, not wiring** | Describe what you want ("check supplier datasheets, never send them to the cloud") and the agent drafts a readable step list you can reorder. Each step names the agent or MCP server doing it. |
 | **Watch it work** | Live steps, the agent's plan, every tool call and the knowledge graph, in a calm UI that also works on your phone. |
 

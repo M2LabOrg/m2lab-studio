@@ -1,0 +1,143 @@
+"""Projects: folders with their own chats, saved or temporary history, scoped questions."""
+
+from __future__ import annotations
+
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+flask = pytest.importorskip("flask")
+
+CLIENT = Path(__file__).resolve().parents[2] / "client"
+H = {"X-M2Lab": "1"}
+
+
+@pytest.fixture()
+def web(env, monkeypatch):
+    monkeypatch.setenv("M2LAB_EMBEDDED_WATCHER", "0")
+    sys.path.insert(0, str(CLIENT))
+    import studio_routes
+
+    app = flask.Flask(__name__, template_folder=str(CLIENT / "templates"), static_folder=str(CLIENT / "static"))
+    app.register_blueprint(studio_routes.bp)
+    app.testing = True
+    return app.test_client()
+
+
+def test_project_store(env):
+    from m2lab.projects import Projects
+    from m2lab.watcher import is_project_folder
+
+    pr = Projects(env / "outbox" / ".state" / "projects.db", env / "inbox")
+    assert [p["id"] for p in pr.list()] == ["all"]
+    p = pr.create("Pump redesign!")
+    assert p["id"] == p["folder"] == "pump-redesign" and is_project_folder(env / "inbox" / "pump-redesign")
+    assert pr.create("Pump redesign")["folder"] == "pump-redesign-2"
+    with pytest.raises(ValueError):
+        pr.create("   ")
+    assert pr.project_for_path(env / "inbox" / "pump-redesign" / "a.pdf") == "pump-redesign"
+    assert pr.project_for_path(env / "inbox" / "a.pdf") == "all"
+    assert pr.project_for_path("/etc/passwd") == "all"
+
+    saved = pr.new_chat(p["id"])
+    pr.add(saved["id"], "user", "What is the shaft material?")
+    pr.add(saved["id"], "bot", "42CrMo4 [1]", {"sources": [{"ref": "1"}]})
+    ch = pr.chat(saved["id"])
+    assert ch["title"] == "What is the shaft material?" and ch["messages"][1]["sources"] == [{"ref": "1"}]
+    assert pr.history(saved["id"])[0] == {"role": "user", "content": "What is the shaft material?"}
+
+    temp = pr.new_chat(p["id"], saved=False)
+    pr.add(temp["id"], "user", "secret question")
+    assert pr.chat(temp["id"])["messages"] == [] and temp["id"] not in [c["id"] for c in pr.chats(p["id"])]
+
+    pr.update_chat(saved["id"], saved=False)  # making a chat temporary forgets it
+    assert pr.chat(saved["id"])["messages"] == []
+
+    pr.update(p["id"], keep_history=False)
+    assert pr.new_chat(p["id"])["saved"] is False
+    assert pr.delete("all") is False
+    assert pr.delete(p["id"]) and (env / "inbox" / "pump-redesign").is_dir()  # files are left alone
+    with pytest.raises(ValueError):
+        pr.folder_path("../outside")
+
+
+def test_project_folder_drops_are_separate_jobs(env, samples):
+    from m2lab.ledger import Ledger
+    from m2lab.projects import Projects
+    from m2lab.settings import load_settings
+    from m2lab.watcher import Inbox
+
+    s = load_settings()
+    pr = Projects(s.state_dir / "projects.db", s.inbox)
+    folder = s.inbox / pr.create("Bracket work")["folder"]
+    shutil.copy(samples / "AC-1042_mounting-bracket.pdf", folder)
+    (folder / "notes.txt").write_text("Bracket notes: galvanise after machining.")
+    inbox = Inbox(s, lambda: None, ledger=Ledger(s.ledger_db))
+    assert inbox.top_entry(folder / "notes.txt") == folder / "notes.txt"
+    assert inbox.top_entry(folder) is None
+    assert inbox.top_entry(s.inbox / "plain" / "x.txt") == s.inbox / "plain"
+    inbox.scan_existing()
+    assert set(inbox.pending) == {folder / "AC-1042_mounting-bracket.pdf", folder / "notes.txt"}
+
+
+def test_projects_api_and_saved_chats(web, env):
+    r = web.post("/api/studio/projects", headers=H, json={"name": "Lisbon trip", "keep_history": True})
+    pid = r.get_json()["id"]
+    assert web.post("/api/studio/projects", json={"name": "x"}).status_code == 403  # CSRF header
+    assert [p["id"] for p in web.get("/api/studio/projects").get_json()] == ["all", pid]
+
+    chat = web.post(f"/api/studio/projects/{pid}/chats", headers=H, json={}).get_json()
+    assert chat["saved"] is True
+    ans = web.post("/api/studio/ask", headers=H, json={"question": "hotel total?", "project": pid, "chat_id": chat["id"]})
+    assert ans.status_code == 200
+    kept = web.get(f"/api/studio/chats/{chat['id']}").get_json()
+    assert [m["role"] for m in kept["messages"]] == ["user", "bot"] and kept["title"] == "hotel total?"
+    assert [c["id"] for c in web.get(f"/api/studio/projects/{pid}/chats").get_json()] == [chat["id"]]
+
+    temp = web.post(f"/api/studio/projects/{pid}/chats", headers=H, json={"saved": False}).get_json()
+    web.post("/api/studio/ask", headers=H, json={"question": "private?", "project": pid, "chat_id": temp["id"]})
+    assert web.get(f"/api/studio/chats/{temp['id']}").get_json()["messages"] == []
+
+    # a chat cannot be used from another project
+    web.post("/api/studio/ask", headers=H, json={"question": "leak?", "project": "all", "chat_id": chat["id"]})
+    assert len(web.get(f"/api/studio/chats/{chat['id']}").get_json()["messages"]) == 2
+
+    assert web.delete(f"/api/studio/projects/{pid}/chats", headers=H).get_json()["deleted"] == 2
+    assert web.get(f"/api/studio/chats/{chat['id']}").status_code == 404
+    assert web.post("/api/studio/projects/all", headers=H, json={"name": "Renamed"}).get_json()["name"] == "All files"
+    assert web.delete("/api/studio/projects/all", headers=H).get_json()["ok"] is False
+    assert web.get("/api/studio/projects/../chats").status_code == 404
+
+
+def test_upload_and_samples_go_to_the_project(web, env):
+    import io
+
+    pid = web.post("/api/studio/projects", headers=H, json={"name": "Shop drawings"}).get_json()["id"]
+    r = web.post("/api/studio/upload", headers=H, content_type="multipart/form-data",
+                 data={"project": pid, "files": [(io.BytesIO(b"hello"), "a.txt")]}).get_json()
+    assert r["saved"] == [f"{pid}/a.txt"]
+    r = web.post("/api/studio/upload", headers=H, content_type="multipart/form-data",
+                 data={"project": "../../etc", "files": [(io.BytesIO(b"hello"), "b.txt")]}).get_json()
+    assert r["saved"] == ["b.txt"]  # unknown project: plain inbox
+    jobs = web.get(f"/api/studio/jobs?project={pid}").get_json()
+    assert jobs == []
+
+
+def test_folder_rules_keep_sources_from_the_model(env, monkeypatch):
+    from m2lab import ask
+    from m2lab import policy as pol
+    from m2lab.settings import load_settings
+
+    s = load_settings()
+    (s.inbox / "private").mkdir()
+    (s.inbox / "private" / "salary.txt").write_text("x")
+    (s.inbox / "open.txt").write_text("y")
+    policy = {"folders": [{"match": "private/**", "block_llm": True}]}
+    monkeypatch.setattr(s, "provider", "openrouter", raising=False)
+    monkeypatch.setattr(s, "model", "some/model", raising=False)
+    assert ask._blocked_names(policy, s) == {"salary.txt"}
+    assert ask._file_allowed(policy, s, str(s.inbox / "open.txt"))
+    assert not ask._file_allowed(policy, s, str(s.inbox / "private" / "salary.txt"))
+    assert pol.decide(policy, "openrouter", "m", "private/chat").allowed is False  # a project's chats follow its folder rules

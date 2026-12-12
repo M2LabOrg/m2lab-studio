@@ -268,7 +268,76 @@ def _job_dir(job_id: str) -> Path:
 
 @bp.route("/api/studio/jobs")
 def jobs():
-    return jsonify(ledger().list_jobs(limit=int(request.args.get("limit", 100))))
+    rows = ledger().list_jobs(limit=min(500, int(request.args.get("limit", 100))))
+    pr = projects()
+    for r in rows:
+        r["project"] = pr.project_for_path(r.get("source", ""))
+    pid = request.args.get("project")
+    if pid and pid != "all":
+        rows = [r for r in rows if r["project"] == pid]
+    return jsonify(rows)
+
+
+# ── projects, chats and their history (kept on this computer only) ───────────
+def projects():
+    from m2lab.projects import Projects
+
+    s = S()
+    return Projects(s.state_dir / "projects.db", s.inbox)
+
+
+def _bool(v, default=None):
+    return default if v is None else bool(v) if isinstance(v, bool) else str(v).lower() in {"1", "true", "yes", "on"}
+
+
+@bp.route("/api/studio/projects")
+def projects_list():
+    return jsonify(projects().list())
+
+
+@bp.route("/api/studio/projects", methods=["POST"])
+def projects_create():
+    data = request.get_json(force=True, silent=True) or {}
+    try:
+        return jsonify(projects().create(str(data.get("name", "")), _bool(data.get("keep_history"), True)))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@bp.route("/api/studio/projects/<pid>", methods=["POST", "DELETE"])
+def projects_update(pid):
+    pr = projects()
+    if request.method == "DELETE":
+        return jsonify({"ok": pr.delete(pid)}) if pr.get(pid) else abort(404)
+    data = request.get_json(force=True, silent=True) or {}
+    p = pr.update(pid, data.get("name"), _bool(data.get("keep_history")))
+    return jsonify(p) if p else abort(404)
+
+
+@bp.route("/api/studio/projects/<pid>/chats", methods=["GET", "POST", "DELETE"])
+def project_chats(pid):
+    pr = projects()
+    if not pr.get(pid):
+        abort(404)
+    if request.method == "DELETE":  # forget every chat in the project
+        return jsonify({"ok": True, "deleted": pr.clear_history(pid)})
+    if request.method == "POST":
+        data = request.get_json(force=True, silent=True) or {}
+        return jsonify(pr.new_chat(pid, saved=_bool(data.get("saved"))))
+    return jsonify(pr.chats(pid))
+
+
+@bp.route("/api/studio/chats/<cid>", methods=["GET", "POST", "DELETE"])
+def chat_item(cid):
+    pr = projects()
+    if request.method == "DELETE":
+        return jsonify({"ok": pr.delete_chat(cid)})
+    if request.method == "POST":
+        data = request.get_json(force=True, silent=True) or {}
+        ch = pr.update_chat(cid, data.get("title"), _bool(data.get("saved")))
+    else:
+        ch = pr.chat(cid)
+    return jsonify(ch) if ch else abort(404)
 
 
 def _slim_file(f: dict) -> dict:
@@ -502,7 +571,11 @@ def upload():
     if not files:
         return jsonify({"error": "No files received."}), 400
     folder = secure_filename(request.form.get("folder", ""))[:60]
-    target = s.inbox / folder if folder and len(files) > 1 else s.inbox
+    base = s.inbox
+    p = projects().get(request.form.get("project", "")) if request.form.get("project") else None
+    if p and not p["builtin"]:
+        base = projects().folder_path(p["folder"])
+    target = base / folder if folder and len(files) > 1 else base
     staging = s.state_dir / "uploads"
     staging.mkdir(parents=True, exist_ok=True)
     saved, rejected = [], []
@@ -711,7 +784,9 @@ def samples():
 
         made = generate_receipts(s.inbox)
         return jsonify({"saved": [str(p.relative_to(s.inbox)) for p in made]})
-    made = generate(s.inbox)  # each sample becomes its own job (the pump folder is one package)
+    p = projects().get(str((request.get_json(force=True, silent=True) or {}).get("project") or "all"))
+    target = projects().folder_path(p["folder"]) if p and not p["builtin"] else s.inbox
+    made = generate(target)  # each sample becomes its own job (the pump folder is one package)
     return jsonify({"saved": [str(p.relative_to(s.inbox)) for p in made]})
 
 
@@ -726,8 +801,26 @@ def ask():
         from m2lab.ask import answer
     except ImportError as exc:
         return jsonify({"error": f"The agent runtime is not installed: {exc}"}), 500
-    history = [h for h in (data.get("history") or []) if isinstance(h, dict)][-6:]
-    return jsonify(answer(q, S(), history))
+    pr = projects()
+    p = pr.get(str(data.get("project") or "all")) or pr.get("all")
+    ch = pr.chat(str(data.get("chat_id") or ""))
+    if ch and ch["project_id"] != p["id"]:
+        ch = None
+    if ch and ch["saved"]:
+        history = pr.history(ch["id"])
+    else:  # a temporary chat: the page keeps the last few turns, nothing is stored
+        history = [{"role": "user" if h.get("role") == "user" else "assistant", "content": str(h.get("content", ""))[:4000]}
+                   for h in (data.get("history") or []) if isinstance(h, dict)][-6:]
+    s = S()
+    if p["builtin"]:
+        r = answer(q, s, history)
+    else:
+        r = answer(q, s, history, scope=pr.file_names(p["id"]), folder=pr.folder_path(p["folder"]),
+                   rel_root=f"{p['folder']}/chat")
+    if ch and ch["saved"]:
+        pr.add(ch["id"], "user", q)
+        pr.add(ch["id"], "bot", r.get("answer", ""), {k: r.get(k) for k in ("sources", "suggestions", "note", "mode")})
+    return jsonify(r)
 
 
 @bp.route("/api/studio/graph")

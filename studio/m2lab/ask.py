@@ -13,6 +13,7 @@ audit). File content in the context is marked untrusted.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from . import mcp_bridge
 from . import policy as pol
@@ -41,11 +42,66 @@ def _kb_passages(question: str, s: Settings, k: int = 6) -> list[dict]:
     return data.get("citations", [])
 
 
-def answer(question: str, s: Settings, history: list[dict] | None = None) -> dict:
+def _rel(path: str, inbox: Path) -> str | None:
+    try:
+        return Path(path).resolve().relative_to(inbox.resolve()).as_posix()
+    except (OSError, ValueError):
+        return None
+
+
+def _file_allowed(policy: dict, s: Settings, path: str) -> bool:
+    rel = _rel(path, s.inbox) if path else None
+    return rel is None or pol.decide(policy, s.provider, s.model, rel).allowed
+
+
+def _blocked_names(policy: dict, s: Settings, limit: int = 20000) -> set[str]:
+    """Names of inbox files whose folder rules keep them away from the current model."""
+    out: set[str] = set()
+    root = s.inbox
+    if not root.is_dir():
+        return out
+    for i, f in enumerate(root.rglob("*")):
+        if i >= limit:
+            break
+        if f.is_file() and not pol.decide(policy, s.provider, s.model, f.relative_to(root).as_posix()).allowed:
+            out.add(f.name)
+    return out
+
+
+def _in_scope(name: str, path: str, names: set[str] | None, folder: Path | None) -> bool:
+    if names is None:
+        return True
+    if path and folder is not None:
+        try:
+            return Path(path).resolve().is_relative_to(folder)
+        except (OSError, ValueError):
+            return False
+    return (name or "") in names
+
+
+def answer(question: str, s: Settings, history: list[dict] | None = None, scope: set[str] | None = None,
+           folder: Path | None = None, rel_root: str | None = None) -> dict:
+    """``scope``/``folder``: only use these files (a project). ``rel_root`` picks the folder's privacy rules."""
     question = (question or "").strip()[:2000]
     graph = GraphStore(s.graph_db)
     g = graph.search(question)
-    passages = _kb_passages(question, s)
+    passages = _kb_passages(question, s, k=12 if scope is not None else 6)
+    if scope is not None:
+        folder = folder.resolve() if folder is not None else None
+        g["facts"] = [f for f in g["facts"] if f["source"].split(" (")[0] in scope]
+        passages = [c for c in passages if _in_scope(c.get("file_name", ""), c.get("file_path", ""), scope, folder)][:6]
+
+    policy = pol.load_policy()
+    decision = pol.decide(policy, s.provider, s.model, rel_root) if s.agent_enabled else pol.Decision(False, "offline")
+    withheld = 0
+    if decision.allowed and policy.get("folders"):
+        # never send text from a folder whose rules keep it away from this model
+        blocked = _blocked_names(policy, s)
+        before = len(passages) + len(g["facts"])
+        passages = [c for c in passages if _file_allowed(policy, s, c.get("file_path", ""))
+                    and c.get("file_name") not in blocked]
+        g["facts"] = [f for f in g["facts"] if f["source"].split(" (")[0] not in blocked]
+        withheld = before - len(passages) - len(g["facts"])
 
     sources, ctx_lines = [], []
     for i, f in enumerate(g["facts"][:25], start=1):
@@ -58,15 +114,15 @@ def answer(question: str, s: Settings, history: list[dict] | None = None) -> dic
     graph_view = {"nodes": [{"id": n["id"], "label": n["label"], "type": n["type"]} for n in g["nodes"]],
                   "edges": [{"src": e["src"], "dst": e["dst"], "rel": e["rel"]} for e in g["edges"]]}
 
-    policy = pol.load_policy()
-    decision = pol.decide(policy, s.provider, s.model) if s.agent_enabled else pol.Decision(False, "offline")
     if not ctx_lines:
         return {"answer": "I could not find anything about that yet. Drop related files in the inbox, or try "
                           "a part number, drawing number or file name.", "sources": [], "graph": graph_view,
-                "mode": "empty", "suggestions": _suggest(graph)}
+                "mode": "empty", "suggestions": _suggest(graph),
+                **({"note": f"{withheld} matching source(s) were left out because folder rules keep them away from {s.model}."}
+                   if withheld else {})}
     if not decision.allowed:
         lines = ["Here is what the knowledge graph and files say (no model connected, so this is not summarised):", ""]
-        lines += [f"- {x}" for x in ctx_lines[:12]]
+        lines += [f"- {x if len(x) <= 400 else x[:400].rstrip() + '…'}" for x in ctx_lines[:12]]
         return {"answer": "\n".join(lines), "sources": sources, "graph": graph_view, "mode": "offline",
                 "note": decision.reason, "suggestions": _suggest(graph, g)}
 
@@ -93,7 +149,10 @@ def answer(question: str, s: Settings, history: list[dict] | None = None) -> dic
                "redactions": counts, "input_tokens": usage.get("input_tokens"),
                "output_tokens": usage.get("output_tokens"), "blocked": False}, policy)
     text = resp.content if isinstance(resp.content, str) else json.dumps(resp.content)
-    return {"answer": text, "sources": sources, "graph": graph_view, "mode": "model", "suggestions": _suggest(graph, g)}
+    out = {"answer": text, "sources": sources, "graph": graph_view, "mode": "model", "suggestions": _suggest(graph, g)}
+    if withheld:
+        out["note"] = f"{withheld} matching source(s) were left out because folder rules keep them away from {s.model}."
+    return out
 
 
 def _suggest(graph: GraphStore, g: dict | None = None) -> list[str]:
