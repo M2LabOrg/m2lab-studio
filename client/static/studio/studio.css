@@ -999,3 +999,7 @@ path.fcx-mbar.hover { filter: brightness(1.08) saturate(1.1); }
 .st-dialog::backdrop { background: rgb(0 0 0 / .25); }
 .st-dialog h2 { margin: 0 0 8px; font-size: 17px; }
 .st-dialog p { margin: 0 0 10px; font-size: 14px; line-height: 1.5; color: var(--ink-2); }
+
+/* Settings > Lessons from your edits */
+ul.lessons li { justify-content: space-between; align-items: flex-start; gap: 12px; }
+ul.lessons li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }

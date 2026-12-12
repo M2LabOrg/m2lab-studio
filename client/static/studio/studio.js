@@ -3098,7 +3098,8 @@
   // ── settings ──────────────────────────────────────────────────────────────
   async function viewSettings() {
     const s = app.state.settings;
-    const [pdata, conns, pairing] = await Promise.all([api("/policy"), api("/connections").catch(() => []), api("/pairing").catch(() => null)]);
+    const [pdata, conns, pairing, ldata] = await Promise.all([api("/policy"), api("/connections").catch(() => []), api("/pairing").catch(() => null),
+      api("/lessons").catch(() => ({ enabled: false, lessons: [] }))]);
     const p = pdata.policy;
     let provider = s.agent_enabled ? s.provider : "none";
     main.innerHTML = `
@@ -3128,6 +3129,9 @@
         <label class="small"><input type="checkbox" id="vision"${s.vision ? " checked" : ""}> Let the model look at page images (needs a vision model; images are not redacted)</label>
         <div class="row"><button class="btn primary" id="isave" type="button">Save</button></div>
       </div>
+
+      <h2>Lessons from your edits</h2>
+      <div class="card stack" id="lessons">${lessonsCard(ldata)}</div>
 
       <h2>Privacy and safety policy</h2>
       <div class="card stack">
@@ -3191,6 +3195,7 @@
       try { await api("/setup", { method: "POST", body: { provider: app.state.settings.provider, inbox: $("#inbox").value, hitl, vision: $("#vision").checked } }); await loadState(); toast("Saved."); }
       catch (e) { toast(e.message); }
     });
+    bindLessons(ldata);
     let mode = p.mode;
     $$("[data-mode]").forEach((b) => b.addEventListener("click", () => { mode = b.dataset.mode; $$("[data-mode]").forEach((x) => x.setAttribute("aria-pressed", x === b)); }));
     const list = (id) => $(id).value.split(",").map((x) => x.trim()).filter(Boolean);
@@ -3210,6 +3215,55 @@
     $("#audit").innerHTML = audit.length
       ? table(audit.map((a) => ({ time: a.ts, purpose: a.purpose || "", where: `${a.provider || ""} ${a.model || ""}`, sent: a.chars_sent != null ? `${a.chars_sent} chars` : "", hidden: a.redactions ? Object.values(a.redactions).reduce((x, y) => x + y, 0) : 0, result: a.blocked ? "blocked" : "sent" })), ["time", "purpose", "where", "sent", "hidden", "result"])
       : `<p class="muted">No AI calls yet.</p>`;
+  }
+
+  // ── lessons from your edits (kept on this computer only) ─────────────────
+  function lessonsCard(d) {
+    const items = d.lessons || [];
+    return `
+      <label class="small"><input type="checkbox" id="learn"${d.enabled ? " checked" : ""}> Learn from my edits</label>
+      <p class="small muted">When you dismiss or change an issue, Studio keeps a short lesson so the reviewer stops repeating it. Lessons stay on this computer, are only used by your own agent, and are never shared.</p>
+      <div id="learn-ask" class="row small" hidden></div>
+      ${items.length ? `<ul class="plain small lessons">${items.map((x) => `<li class="row"><span>${h(x.text)}</span>
+          <button class="btn sm ghost" type="button" data-lesson="${h(x.id)}" aria-label="Delete this lesson">Delete</button></li>`).join("")}</ul>
+        <div class="row"><button class="btn sm ghost" type="button" id="lessons-clear">Delete all lessons</button></div>`
+        : `<p class="small muted">${d.enabled ? "No lessons yet. They appear here after you dismiss or edit an issue." : "Learning is off."}</p>`}`;
+  }
+
+  function bindLessons(d) {
+    const box = $("#lessons");
+    const redraw = async () => { const nd = await api("/lessons"); box.innerHTML = lessonsCard(nd); bindLessons(nd); };
+    $("#learn").addEventListener("change", async (ev) => {
+      const cb = ev.currentTarget;
+      const on = cb.checked;
+      const n = (d.lessons || []).length;
+      if (on || !n) {
+        try { await api("/lessons", { method: "POST", body: { enabled: on } }); toast(on ? "Learning is on." : "Learning is off."); await redraw(); }
+        catch (e) { toast(e.message); cb.checked = !on; }
+        return;
+      }
+      const ask = $("#learn-ask");
+      ask.innerHTML = `<span>Also delete your ${n} saved lesson${n === 1 ? "" : "s"}?</span>
+        <button class="btn sm" type="button" data-learn-del="1">Delete them</button>
+        <button class="btn sm ghost" type="button" data-learn-del="0">Keep them</button>`;
+      ask.hidden = false;
+      ask.querySelectorAll("[data-learn-del]").forEach((b) => b.addEventListener("click", async () => {
+        const del = b.dataset.learnDel === "1";
+        try {
+          await api("/lessons", { method: "POST", body: { enabled: false, delete: del } });
+          toast(del ? "Learning is off and your lessons are deleted." : "Learning is off. Your lessons are kept but not used.");
+          await redraw();
+        } catch (e) { toast(e.message); }
+      }));
+    });
+    box.querySelectorAll("[data-lesson]").forEach((b) => b.addEventListener("click", async () => {
+      try { await api(`/lessons/${enc(b.dataset.lesson)}`, { method: "DELETE" }); toast("Lesson deleted."); await redraw(); }
+      catch (e) { toast(e.message); }
+    }));
+    $("#lessons-clear")?.addEventListener("click", async () => {
+      try { await api("/lessons", { method: "DELETE" }); toast("All lessons deleted."); await redraw(); }
+      catch (e) { toast(e.message); }
+    });
   }
 
   // ── boot ──────────────────────────────────────────────────────────────────

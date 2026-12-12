@@ -10,7 +10,7 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 MAX_BYTES=${MAX_BYTES:-2000000}
-PATTERN='(\.(db|sqlite|sqlite3|db-wal|db-shm)$)|(^|/)sessions\.json$|^client/(kb_data|logs|projects)/|^(inbox|outbox)/|(^|/)uploads/|(^|/)\.state/|(^|/)\.env$|(^|/)config\.json$|\.(pem|key|p12)$|pairing-code$'
+PATTERN='(\.(db|sqlite|sqlite3|db-wal|db-shm)$)|(^|/)sessions\.json$|^client/(kb_data|logs|projects)/|^(inbox|outbox)/|(^|/)uploads/|(^|/)\.state/|(^|/)\.env$|(^|/)config\.json$|\.(pem|key|p12)$|pairing-code$|(^|/)lessons\.json$'
 
 if [[ "${1:-}" == "--staged" ]]; then
   files=$(git diff --cached --name-only --diff-filter=ACMR)

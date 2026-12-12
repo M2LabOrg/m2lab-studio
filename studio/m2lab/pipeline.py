@@ -38,7 +38,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
 from . import expenses as exp
-from . import mcp_bridge, outputs, recipes, rules
+from . import lessons, mcp_bridge, outputs, recipes, rules
 from . import policy as pol
 from .extract import extract_file
 from .graph_store import GraphStore
@@ -279,6 +279,11 @@ class Pipeline:
 
         files, findings = state["files"], list(state["findings"])
         ctx = JobContext(job_id, files, findings, self.graph, self.ev(job_id))
+        if self.s.learn:  # lessons from the user's own dismissals and edits, kept on this computer
+            try:
+                ctx.lessons = lessons.for_prompt(lessons.load(self.s.state_dir), files, policy)
+            except Exception as exc:  # never let a broken lessons file stop a job
+                log.warning("Could not read lessons: %s", exc)
         extra_tools = []
         params = self._params(state, "agent")
         ctx.instructions = params.get("instructions", "")
@@ -323,6 +328,11 @@ class Pipeline:
         verdicts = {v["finding_id"]: v for v in decision.get("verdicts", []) or [] if isinstance(v, dict) and v.get("finding_id")}
         findings = [dict(x, review=verdicts[x["id"]]) if x.get("id") in verdicts else x for x in state["findings"]]
         markups = [m for m in decision.get("markups", []) or [] if isinstance(m, dict)][:200]
+        if verdicts and self.s.learn:
+            try:
+                lessons.observe_all(self.s.state_dir, state["job_id"], findings, files)
+            except Exception as exc:
+                log.warning("Could not save lessons: %s", exc)
         self.ledger.event(state["job_id"], "review", f"You chose: {decision.get('action', 'approve')}",
                           {"note": decision.get("note", "")[:500], "verdicts": len(verdicts), "markups": len(markups)})
         return {"files": files, "findings": findings,

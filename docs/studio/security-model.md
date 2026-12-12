@@ -35,6 +35,10 @@ does not do. Report problems as described in [SECURITY.md](../../SECURITY.md).
   tables, CSV, text and JSON files, checks that ordinary manual wording is not flagged, and
   plays a model that obeys the attack to check that the agent still cannot leave its folder,
   read system files or change its playbooks.
+- Lessons from your edits (Settings) can quote issue titles written from file text, so they
+  are untrusted too: they reach the reviewer only inside `<user_lessons untrusted="true">`,
+  after redaction, a lesson with instruction-like text is never sent, and there are at most
+  12 lessons per file. They stay in `outbox/.state/lessons.json` on your computer.
 - The agent's tools are least-privilege: it can read the job's extracted content and
   record results. It has no shell (`execute` and `delete` are removed), cannot write its
   own playbooks, and works in a per-job virtual folder. Findings must cite evidence ids
