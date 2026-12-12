@@ -261,3 +261,15 @@ def test_graph_never_draws_from_a_bad_position():
     src = (Path(__file__).resolve().parents[2] / "client" / "static" / "studio" / "studio.js").read_text()
     assert "if (!Number.isFinite(n.x) || !Number.isFinite(n.y)) return;" in src
     assert 'fg.d3Force("finite", finite)' in src and ".dagNodeFilter((n) => !inLoop.has(n.id))" in src
+
+
+def test_graph_search_suggests_and_asks():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2] / "client" / "static" / "studio"
+    src = (root / "studio.js").read_text()
+    for bit in ('id="gsugg" role="listbox"', "function suggest()", "function pick(r)", "const isQuestion",
+                'location.hash = `#/ask?q=${enc(r.q)}`', 'e.key === "/"', "g.select(r.n.id)"):
+        assert bit in src, bit
+    css = (root / "studio.css").read_text()
+    assert ".g-search:focus-within" in css and ".g-sugg-r[aria-selected=\"true\"]" in css
