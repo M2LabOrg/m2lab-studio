@@ -173,7 +173,7 @@
 
   async function render() {
     stopTimers();
-    main.classList.remove("is-studio", "is-ws");
+    main.classList.remove("is-studio", "is-ws", "is-wide");
     studioJob = null;
     const r = route();
     $$(".nav, .gear").forEach((a) => a.toggleAttribute("aria-current", false));
@@ -3659,6 +3659,7 @@
 
   async function viewGraph(r) {
     await loadProjects();
+    main.classList.add("is-wide");  // the map uses the whole window
     const scope = { project: proj.id, hidden: new Set(JSON.parse(localStorage.getItem("m2lab.graph.hidden") || "[]")),
                     layout: localStorage.getItem("m2lab.graph.layout") || "cloud", until: null };
     if (!(scope.layout in LAYOUTS)) scope.layout = "cloud";
@@ -3668,16 +3669,16 @@
     const LAYOUT_NAMES = [["cloud", "Cloud"], ["tree", "Tree"], ["radial", "Radial"]];
     main.innerHTML = `
       <div class="row g-head"><h1>Knowledge graph</h1>
-        <div class="seg g-looks" role="group" aria-label="Look">${LOOKS.map(([k, l]) => `<button type="button" data-look="${k}" aria-pressed="${k === look}">${l}</button>`).join("")}</div>
-        <label class="g-scope"><span class="sr-only">Show</span><select id="gproj" aria-label="Which project">${proj.list.map((p) => `<option value="${h(p.id)}"${p.id === scope.project ? " selected" : ""}>${p.builtin ? "All projects" : h(p.name)}</option>`).join("")}</select></label></div>
       <form class="g-search" id="gform" role="search">
         <svg class="g-search-i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>
         <label class="sr-only" for="gq">Search your graph, or ask a question</label>
         <input type="search" id="gq" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="gsugg" aria-expanded="false"
-          placeholder="Search people, figures, claims, numbers… or ask a question">
+          placeholder="Search people, claims, figures… or ask">
         <kbd class="g-kbd" title="Press / to search">/</kbd>
         <div class="g-sugg card" id="gsugg" role="listbox" aria-label="Suggestions" hidden></div>
       </form>
+        <div class="seg g-looks" role="group" aria-label="Look">${LOOKS.map(([k, l]) => `<button type="button" data-look="${k}" aria-pressed="${k === look}">${l}</button>`).join("")}</div>
+        <label class="g-scope"><span class="sr-only">Show</span><select id="gproj" aria-label="Which project">${proj.list.map((p) => `<option value="${h(p.id)}"${p.id === scope.project ? " selected" : ""}>${p.builtin ? "All projects" : h(p.name)}</option>`).join("")}</select></label></div>
       <p class="small muted g-sub">Everything Studio found in your files and how it connects. Click anything to see where it comes from. <span id="gstat"></span></p>
       <div class="graph-box" id="gbox"><canvas id="gc" role="img" aria-label="Knowledge graph"></canvas>
         <div class="g-ctl" role="toolbar" aria-label="Map tools"><button type="button" class="btn sm ghost" id="gfit" title="Fit everything in view">Fit</button><button type="button" class="btn sm ghost" id="gplus" aria-label="Zoom in">+</button><button type="button" class="btn sm ghost" id="gminus" aria-label="Zoom out">−</button>
@@ -3776,15 +3777,28 @@
       const count = {};
       data.nodes.forEach((n) => { count[n.type] = (count[n.type] || 0) + 1; });
       const kinds = Object.keys(count).sort((a, b) => count[b] - count[a]);
-      $("#gchips").innerHTML = kinds.map((k) => `<button type="button" class="g-chip" data-kind="${h(k)}" aria-pressed="${!scope.hidden.has(k)}"><i data-c="${h(k)}"></i>${h(kindName(k))} <span>${count[k]}</span></button>`).join("");
+      const allOn = kinds.every((k) => !scope.hidden.has(k)), noneOn = kinds.every((k) => scope.hidden.has(k));
+      $("#gchips").innerHTML = `<div class="g-chips-all"><button type="button" data-kinds="all" aria-pressed="${allOn}">All</button><button type="button" data-kinds="none" aria-pressed="${noneOn}">None</button></div>` + kinds.map((k) => `<button type="button" class="g-chip" data-kind="${h(k)}" aria-pressed="${!scope.hidden.has(k)}"><i data-c="${h(k)}"></i>${h(kindName(k))} <span>${count[k]}</span></button>`).join("");
       $$("#gchips i").forEach((i) => { i.style.background = colorOf(i.dataset.c); });  // the page's CSP refuses style="" attributes
       $$("[data-kind]").forEach((b) => b.addEventListener("click", () => {
         const k = b.dataset.kind;
         if (scope.hidden.has(k)) scope.hidden.delete(k); else scope.hidden.add(k);
         localStorage.setItem("m2lab.graph.hidden", JSON.stringify([...scope.hidden]));
         b.setAttribute("aria-pressed", String(!scope.hidden.has(k)));
+        syncAll(kinds);
         g && g.refilter();
       }));
+      $$("[data-kinds]").forEach((b) => b.addEventListener("click", () => {
+        if (b.dataset.kinds === "all") kinds.forEach((k) => scope.hidden.delete(k)); else kinds.forEach((k) => scope.hidden.add(k));
+        localStorage.setItem("m2lab.graph.hidden", JSON.stringify([...scope.hidden]));
+        $$("#gchips [data-kind]").forEach((c) => c.setAttribute("aria-pressed", String(!scope.hidden.has(c.dataset.kind))));
+        syncAll(kinds);
+        g && g.refilter();
+      }));
+    }
+    function syncAll(kinds) {
+      $("[data-kinds=all]").setAttribute("aria-pressed", String(kinds.every((k) => !scope.hidden.has(k))));
+      $("[data-kinds=none]").setAttribute("aria-pressed", String(kinds.every((k) => scope.hidden.has(k))));
     }
     $("#gproj").addEventListener("change", (e) => { scope.project = e.target.value; setProject(scope.project); load($("#gq").value.trim()); });
     /* The search: live suggestions grouped by kind as you type; pick one to fly to it. A question goes to Ask. */
