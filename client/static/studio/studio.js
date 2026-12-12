@@ -1059,6 +1059,12 @@
         <div class="row"><button class="btn primary" id="msave" type="button">Save</button><button class="btn" id="mtest" type="button">Test connection</button><span class="small muted" id="mres"></span></div>
       </div>
 
+      <h2>Appearance</h2>
+      <div class="card stack">
+        <div class="seg" role="group" aria-label="Theme">${[["light", "Light"], ["dark", "Dark"]].map(([v, l]) => `<button type="button" data-theme-set="${v}" aria-pressed="${(window.m2labTheme?.get() || "light") === v}">${l}</button>`).join("")}</div>
+        <p class="small muted">Light is the default. Your choice is kept in this browser.</p>
+      </div>
+
       <h2>Inbox</h2>
       <div class="card stack">
         ${s.inbox_label ? `<p class="small">Watched folder: <strong>${h(s.inbox_label)}</strong></p><input type="hidden" id="inbox" value="">`
