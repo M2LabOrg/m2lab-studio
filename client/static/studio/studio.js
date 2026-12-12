@@ -1269,7 +1269,7 @@
               ${x0.recommendation ? `<p>Suggested fix: ${richText(js, x0.recommendation, true)}</p>` : ""}</details>` : ""}
             ${(x.evidence || []).length ? `<div class="rd-cites">${citeChips(js, x.evidence)}</div>` : ""}
             ${js.looking && js.looking.fid === x.id ? lookPanel(js.looking) : x0.look ? lookResult(js, x0) : ""}
-            ${js.fixing === x.id ? textEditor(js, x) : ""}
+            ${js.fixing === x.id ? textEditor(js, x) : js.rechecking && js.rechecking.fid === x.id ? recheckPanel(js.rechecking) : recheckBlock(js, x0)}
             ${js.saved && js.saved.fid === x.id ? `<p class="rd-saved" role="status">${h(js.saved.msg)}</p>` : ""}
             ${x.id && js.fixing !== x.id ? verdictButtons(x, textLines(js, x).length > 0) : ""}
           </li>`; }).join("")}</ol>` : `<p class="st-none">No issues found.</p>`}
@@ -1362,9 +1362,44 @@
         const r = await api(`/jobs/${enc(js.data.job.id)}/evidence/${enc(b.dataset.lookUse)}/text`, { method: "POST", body: { text } });
         const line = textLine(js, b.dataset.lookUse);
         if (line && r.user_text) { line.read_text = line.read_text || line.text; line.text = r.user_text; line.corrected = true; }
-        js.saved = { fid: b.dataset.fid, msg: "Saved. The report, the Excel file and answers about this file now use the text from the page." };
+        js.saved = { fid: b.dataset.fid, msg: "Saved. The report, the Excel file and answers about this file now use the text from the page. The Reviewer can re-check this issue with it." };
         drawOverview(js);
       } catch (e) { toast(e.message); }
+    }));
+    $$("[data-recheck]", box).forEach((b) => b.addEventListener("click", async () => {
+      const fid = b.dataset.recheck;
+      js.rechecking = { fid, state: "plan" }; js.looking = null; js.saved = null;
+      drawOverview(js);
+      try { js.rechecking.plan = await api(`${jobUrl}${enc(fid)}/recheck`); }
+      catch (e) { js.rechecking.plan = { can: false, reason: e.message }; }
+      if (js.rechecking && js.rechecking.fid === fid) { drawOverview(js); $("#rdp-overview [data-rc-go]")?.focus(); }
+    }));
+    $("[data-rc-cancel]", box)?.addEventListener("click", () => { js.rechecking = null; drawOverview(js); });
+    $("[data-rc-go]", box)?.addEventListener("click", async () => {
+      const fid = js.rechecking.fid;
+      js.rechecking.state = "busy";
+      drawOverview(js);
+      try {
+        const r = await api(`${jobUrl}${enc(fid)}/recheck`, { method: "POST" });
+        const x = (js.data.result.findings || []).find((y) => y.id === fid);
+        if (x) x.recheck = r.recheck;
+      } catch (e) { toast(e.message); }
+      js.rechecking = null;
+      drawOverview(js);
+    });
+    $$("[data-rc-dismiss]", box).forEach((b) => b.addEventListener("click", async () => {
+      const x = (js.data.result.findings || []).find((y) => y.id === b.dataset.rcDismiss);
+      const why = `Re-checked after a correction: ${(x && x.recheck && x.recheck.note) || "resolved"}`.slice(0, 300);
+      if (await saveVerdict(b.dataset.rcDismiss, "dismiss", why)) {
+        js.saved = { fid: b.dataset.rcDismiss, msg: "Dismissed, with the Reviewer's reason. The report and Excel file show it." };
+        drawOverview(js);
+      }
+    }));
+    $$("[data-rc-use]", box).forEach((b) => b.addEventListener("click", () => {
+      const x = (js.data.result.findings || []).find((y) => y.id === b.dataset.rcUse);
+      if (!x || !x.recheck) return;
+      const cur = shownIssue(x);
+      saveEdit(x.id, { title: x.recheck.title || cur.title, severity: x.recheck.severity || cur.severity, detail: cur.detail || "", recommendation: cur.recommendation || "" });
     }));
     $$("[data-fix]", box).forEach((b) => b.addEventListener("click", () => {
       js.fixing = b.dataset.fix; js.editing = null; js.saved = null;
@@ -1386,7 +1421,7 @@
             changed++;
           }
           js.fixing = null;
-          js.saved = { fid: f.dataset.fid, msg: changed ? "Saved. The report, the Excel file and answers about this file now use your text." : "Nothing changed." };
+          js.saved = { fid: f.dataset.fid, msg: changed ? "Saved. The report, the Excel file and answers about this file now use your text. The Reviewer can re-check this issue with it." : "Nothing changed." };
           drawOverview(js);
         } catch (err) { toast(err.message); }
       });
@@ -1426,6 +1461,41 @@
             </form>`;
   }
   const lookCost = (v) => (v == null ? "an unknown amount" : v < 0.01 ? "less than a cent" : `about $${v.toFixed(2)}`);
+  // Targeted re-check: after a correction, the Reviewer decides again on this one issue only
+  function recheckStale(js, x) {
+    const rc = x.recheck;
+    if (!rc) return true;
+    return textLines(js, x).some((l) => ((rc.basis || {})[l.id] || "") !== (l.text || ""));
+  }
+  function recheckBlock(js, x) {
+    const corrected = textLines(js, x).some((l) => l.corrected);
+    const rc = x.recheck, stale = recheckStale(js, x);
+    if (!rc && !corrected) return "";
+    if (!rc || stale) return `<div class="rd-recheck"><p class="rd-help">${rc ? "The text changed since the Reviewer's last re-check." : "You corrected the text this issue is about."} The Reviewer can decide again on this one issue, without running the whole file.</p>
+        <button class="btn sm" type="button" data-recheck="${h(x.id)}">Re-check this issue</button></div>`;
+    const v = (x.review || {}).verdict;
+    const words = { resolved: "this issue is resolved", still_holds: "this issue still holds", changed: "this issue has changed" }[rc.status];
+    let act = "";
+    if (rc.status === "resolved" && v !== "dismiss") act = `<button class="btn sm" type="button" data-rc-dismiss="${h(x.id)}">Dismiss it</button>`;
+    if (rc.status === "changed" && (rc.title || rc.severity)) {
+      const cur = shownIssue(x);
+      if ((rc.title && rc.title !== cur.title) || (rc.severity && rc.severity !== cur.severity))
+        act = `<p class="rd-help">Suggested: ${rc.severity ? `<span class="sev ${h(rc.severity)}">${h(rc.severity)}</span> ` : ""}${h(rc.title || cur.title)}</p>
+          <button class="btn sm" type="button" data-rc-use="${h(x.id)}">Use the Reviewer's update</button>`;
+    }
+    return `<div class="rd-recheck is-${h(rc.status)}"><p><strong>Reviewer re-checked: ${h(words)}.</strong> ${h(rc.note || "")}</p>${act}
+        <p class="rd-help">Only this issue was sent, to ${h(rc.model)}.</p></div>`;
+  }
+  function recheckPanel(rk) {
+    const p = rk.plan;
+    if (!p) return `<div class="rd-recheck" role="status"><p class="rd-help">Getting ready…</p></div>`;
+    if (rk.state === "busy") return `<div class="rd-recheck" role="status"><p><span class="spin" aria-hidden="true"></span> Reviewer (${h(p.model)}) is re-checking this issue…</p></div>`;
+    if (!p.can) return `<div class="rd-recheck"><p class="rd-help">${h(p.reason)}</p><div class="rd-edit-actions"><button class="btn sm ghost" type="button" data-rc-cancel>Close</button></div></div>`;
+    return `<div class="rd-recheck"><p><strong>Re-check this issue?</strong></p>
+        <p class="rd-help">Studio sends this issue and the ${p.passages === 1 ? "passage" : `${h(p.passages)} passages`} it cites, as text, to ${h(p.model)}. It costs ${lookCost(p.est_usd)}. The rest of the file is not run again.</p>
+        <div class="rd-edit-actions"><button class="btn sm primary" type="button" data-rc-go>Re-check</button>
+          <button class="btn sm ghost" type="button" data-rc-cancel>Cancel</button></div></div>`;
+  }
   function lookPanel(lk) {
     const p = lk.plan;
     if (!p) return `<div class="rd-look" role="status"><p class="rd-help">Checking which page to look at…</p></div>`;
