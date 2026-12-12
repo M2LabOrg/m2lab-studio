@@ -30,7 +30,20 @@ STATUS_TEXT = {
     "rejected": "Rejected by you, nothing was published",
     "skipped": "Skipped",
     "failed": "Something went wrong",
+    "stopping": "Stopping…",
+    "cancelled": "Stopped by you, nothing was published",
 }
+
+# A job can be stopped while it runs: the worker checks at every status change and event.
+STOPPABLE = {"queued", "extracting", "checking", "planning", "thinking", "forecasting", "publishing"}
+FINAL = {"done", "rejected", "skipped", "failed", "cancelled"}
+
+
+class JobCancelled(BaseException):
+    """Raised inside the worker when the person pressed Stop.
+
+    A BaseException, so the pipeline's "keep going on errors" handlers don't swallow it.
+    """
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -73,8 +86,34 @@ class Ledger:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
+        self._watched: set[str] = set()
         with self._conn() as c:
             c.executescript(_SCHEMA)
+
+    # ── stopping a run ──────────────────────────────────────────────────────
+    def watch(self, job_id: str, on: bool = True) -> None:
+        """The worker marks the job it runs, so Stop can interrupt it at the next step."""
+        (self._watched.add if on else self._watched.discard)(job_id)
+
+    def _check_stop(self, job_id: str) -> None:
+        if job_id not in self._watched:
+            return
+        with self._conn() as c:
+            row = c.execute("SELECT status FROM jobs WHERE id=?", (job_id,)).fetchone()
+        if row and row["status"] in {"stopping", "cancelled"}:
+            raise JobCancelled(job_id)
+
+    def request_stop(self, job_id: str) -> str | None:
+        """Stop a queued or running job. Returns the new status, or None if it can't be stopped."""
+        with self._lock, self._conn() as c:
+            row = c.execute("SELECT status FROM jobs WHERE id=?", (job_id,)).fetchone()
+            if not row or row["status"] not in STOPPABLE:
+                return None
+            new = "cancelled" if row["status"] == "queued" else "stopping"
+            c.execute("UPDATE jobs SET status=?, status_detail=?, updated_at=? WHERE id=?",
+                      (new, "", time.time(), job_id))
+        self.event(job_id, "status", STATUS_TEXT[new], {"status": new})
+        return new
 
     @contextmanager
     def _conn(self) -> Iterator[sqlite3.Connection]:
@@ -101,12 +140,14 @@ class Ledger:
     def seen_fingerprint(self, fingerprint: str) -> str | None:
         with self._conn() as c:
             row = c.execute(
-                "SELECT id FROM jobs WHERE fingerprint=? AND status NOT IN ('failed') ORDER BY created_at DESC LIMIT 1",
+                "SELECT id FROM jobs WHERE fingerprint=? AND status NOT IN ('failed', 'cancelled') ORDER BY created_at DESC LIMIT 1",
                 (fingerprint,),
             ).fetchone()
         return row["id"] if row else None
 
     def set_status(self, job_id: str, status: str, detail: str = "") -> None:
+        if status not in FINAL:
+            self._check_stop(job_id)
         with self._lock, self._conn() as c:
             c.execute(
                 "UPDATE jobs SET status=?, status_detail=?, updated_at=? WHERE id=?",
@@ -145,6 +186,8 @@ class Ledger:
 
     # ── events (live trace) ─────────────────────────────────────────────────
     def event(self, job_id: str, kind: str, title: str, detail: dict | None = None) -> None:
+        if kind != "status":
+            self._check_stop(job_id)
         with self._lock, self._conn() as c:
             c.execute(
                 "INSERT INTO events(job_id, ts, kind, title, detail) VALUES (?,?,?,?,?)",

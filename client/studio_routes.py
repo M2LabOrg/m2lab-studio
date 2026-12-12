@@ -539,6 +539,15 @@ def _review_marks(data: dict) -> tuple[list[dict], list[dict]]:
     return verdicts, markups
 
 
+@bp.route("/api/studio/jobs/<job_id>/stop", methods=["POST"])
+def stop_job(job_id):
+    """Stop a queued or running job. Nothing it made so far is published."""
+    new = ledger().request_stop(job_id)
+    if not new:
+        return jsonify({"error": "This file is not being processed, so there is nothing to stop."}), 409
+    return jsonify({"ok": True, "status": new})
+
+
 @bp.route("/api/studio/jobs/<job_id>/decision", methods=["POST"])
 def decision(job_id):
     lg = ledger()

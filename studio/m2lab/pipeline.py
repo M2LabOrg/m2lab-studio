@@ -42,7 +42,7 @@ from . import mcp_bridge, outputs, recipes, rules
 from . import policy as pol
 from .extract import extract_file
 from .graph_store import GraphStore
-from .ledger import Ledger
+from .ledger import Ledger, JobCancelled
 from .settings import REPO_ROOT, Settings
 
 log = logging.getLogger("m2lab.pipeline")
@@ -628,12 +628,19 @@ class Pipeline:
 
     def _invoke(self, job_id: str, recipe: dict, payload) -> dict:
         config = {"configurable": {"thread_id": job_id}}
+        self.ledger.watch(job_id)
         try:
             result = self.graph_for(recipe).invoke(payload, config=config)
+        except JobCancelled:
+            self.ledger.watch(job_id, False)
+            self.ledger.set_status(job_id, "cancelled")
+            return {"status": "cancelled"}
         except Exception as exc:
+            self.ledger.watch(job_id, False)
             self.ledger.set_status(job_id, "failed", f"{type(exc).__name__}: {exc}"[:300])
             self.ledger.event(job_id, "error", "Processing failed", {"trace": traceback.format_exc()[-1500:]})
             return {"status": "failed", "error": str(exc)}
+        self.ledger.watch(job_id, False)
         if "__interrupt__" in result:
             return {"status": "needs_review", "interrupt": result["__interrupt__"][0].value}
         return result
