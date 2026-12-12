@@ -34,7 +34,7 @@ RUN for dir in servers/document servers/prompt-engineering servers/guardrail ser
 
 # M2Lab Studio agent runtime (inbox agent, policy gateway, knowledge graph)
 COPY studio/ studio/
-RUN pip install --no-cache-dir -e "./studio[demo,preview]"
+RUN pip install --no-cache-dir -e "./studio[demo,preview,scan]"
 
 # Copy the rest of the project (code changes land here — no reinstall needed)
 COPY . .

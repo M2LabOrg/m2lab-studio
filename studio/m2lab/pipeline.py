@@ -37,6 +37,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
+from . import expenses as exp
 from . import mcp_bridge, outputs, recipes, rules
 from . import policy as pol
 from .extract import extract_file
@@ -83,6 +84,7 @@ class Pipeline:
         self.checkpointer = SqliteSaver(self._conn)
         self._graphs: dict[str, Any] = {}
         self.book = recipes.RecipeBook(settings.state_dir)
+        self.expenses = exp.Expenses(settings.expenses_db)
 
     # ── helpers ─────────────────────────────────────────────────────────────
     def ev(self, job_id: str):
@@ -142,6 +144,7 @@ class Pipeline:
             t, conf, why = rules.guess_type(fx)
             fx.update({"doc_type": t, "doc_type_confidence": round(conf, 2), "doc_type_rationale": why,
                        "skill": rules.SKILL_FOR_TYPE[t]})
+            _receipt_fields(fx)
             files.append(fx)
             self.ledger.event(job_id, "extract", f"Read {fx['name']}", {
                 "file_id": fid, "kind": fx["kind"], "pages": fx["page_count"],
@@ -199,6 +202,8 @@ class Pipeline:
             if t in {"engineering_drawing", "cad_model"}:
                 findings += rules.drawing_findings(fx)
                 findings += rules.history_findings(fx, self.graph, start=100)
+            elif t == "receipt":
+                findings += rules.receipt_findings(fx, start=300, duplicate_of=self.expenses.find_duplicate(fx))
             elif fx["bom"]:
                 findings += rules.bom_findings(fx)
             if fx["tables"]:
@@ -272,6 +277,7 @@ class Pipeline:
                 if fx["file_id"] == fid:
                     fx.update({"doc_type": c["doc_type"], "doc_type_confidence": round(c["confidence"], 2),
                                "doc_type_rationale": c["rationale"], "skill": c["skill"], "classified_by": "agent"})
+                    _receipt_fields(fx)
         return {"files": files, "findings": ctx.findings, "corrections": result["corrections"],
                 "agent_facts": result["facts"], "summary": result["summary"], "mode": "agent",
                 "mode_label": self.s.describe_model(),
@@ -291,7 +297,10 @@ class Pipeline:
             reasons.append("Approve the forecast plan")
         when = self._params(state, "approval").get("when", "auto")
         if self.s.hitl == "always" or when == "always":
-            reasons.append("This recipe asks you to approve every drop")
+            if any(f.get("doc_type") == "receipt" for f in state["files"]):
+                reasons.append("Check what was read before it goes into the expense report")
+            else:
+                reasons.append("This recipe asks you to approve every drop")
         if self.s.hitl == "off" or not reasons:
             return {"review": {"action": "auto", "note": ""}, "review_reasons": reasons}
         payload = {
@@ -331,6 +340,7 @@ class Pipeline:
                 if f["file_id"] == edit.get("file_id"):
                     if edit.get("doc_type") in rules.DOC_TYPES:
                         f["doc_type"], f["doc_type_confidence"], f["classified_by"] = edit["doc_type"], 1.0, "human"
+                        _receipt_fields(f)
                     for k, v in (edit.get("title_block") or {}).items():
                         k = str(k)[:40]
                         if v in (None, ""):
@@ -489,7 +499,35 @@ class Pipeline:
         out.update({"report": "report.md", "excel": "extraction.xlsx", "json": "result.json"})
         if state.get("forecasts"):
             out["forecasts"] = {fid: f["outputs"] for fid, f in state["forecasts"].items()}
+        trips = self._expenses(state)
+        if trips:
+            out["expenses"] = trips
         return {"outputs": out}
+
+    def _expenses(self, state: JobState) -> list[str]:
+        """Add the receipts of this drop to their trip's expense report (never when the drop was rejected)."""
+        if self._rejected(state):
+            return []
+        review = state.get("review") or {}
+        reviewed = review.get("action") in {"approve", "edit"}
+        trips = []
+        for fx in state["files"]:
+            if fx.get("doc_type") != "receipt":
+                continue
+            try:
+                row = self.expenses.record(fx, state["job_id"], reviewed, preview=(fx.get("previews") or [""])[0])
+                self.expenses.write_reports(row["trip"], self.s.outbox)
+            except Exception as exc:  # the job's own report is already written
+                self.ledger.event(state["job_id"], "warning", "Could not add the receipt to the expense report",
+                                  {"error": str(exc)[:300]})
+                continue
+            name = self.expenses.trip(row["trip"])["name"]
+            amount = f"{row['total']:.2f} {row['currency']}".strip() if row["total"] is not None else "no total"
+            self.ledger.event(state["job_id"], "expense", f"Added {row['merchant'] or fx['name']} ({amount}) to “{name}”",
+                              {"trip": row["trip"], "file_id": fx["file_id"]})
+            if row["trip"] not in trips:
+                trips.append(row["trip"])
+        return trips
 
     def knowledge(self, state: JobState) -> dict:
         out = dict(state.get("outputs") or {})
@@ -614,9 +652,28 @@ def _forecast_summary(state) -> str:
     return " ".join(f"{f['file']}: {f['summary']}" for f in fcs.values())
 
 
+def _receipt_fields(fx: dict) -> None:
+    """A receipt shows the receipt fields (and its trip) for review, not drawing title block fields."""
+    if fx.get("doc_type") != "receipt":
+        return
+    if fx.get("receipt") and not any(f.get("by") in {"agent", "human"} for f in fx["title_block"].values()):
+        fx["title_block"] = dict(fx["receipt"])
+    if "trip" not in fx["title_block"]:
+        _, name = exp.trip_for(fx)
+        first = fx["evidence"][0] if fx.get("evidence") else {}
+        fx["title_block"]["trip"] = {"value": name, "evidence": first.get("id", ""), "loc": "where it was scanned"}
+
+
 def _fallback_summary(files: list[dict], findings: list[dict]) -> str:
     parts = []
     for f in files:
+        if f.get("doc_type") == "receipt":
+            tb = {k: v.get("value") for k, v in f["title_block"].items()}
+            who = f" from {tb['merchant']}" if tb.get("merchant") else ""
+            amount = f", {tb['total']} {tb.get('currency') or ''}".rstrip() if tb.get("total") else ", total not found"
+            when = f" on {tb['date']}" if tb.get("date") else ""
+            parts.append(f"Receipt{who}{amount}{when}" + (f", for {tb['trip']}" if tb.get("trip") else ""))
+            continue
         label = rules.DOC_TYPES.get(f.get("doc_type"), "file").lower()
         tb = f["title_block"]
         ident = tb.get("drawing_number", tb.get("title", {})).get("value") if tb else None
