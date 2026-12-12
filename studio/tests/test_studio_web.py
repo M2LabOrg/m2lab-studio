@@ -418,3 +418,40 @@ def test_light_favicon_everywhere(web):
     assert web.get("/favicon.ico").status_code == 200
     icons = web.get("/studio/manifest.webmanifest").get_json()["icons"]
     assert all(f"?v={ICON_V}" in i["src"] for i in icons) and any(i["purpose"] == "maskable" for i in icons)
+
+
+def test_verdicts_on_a_finished_file(web, env):
+    """Issue cards on a finished file had no Agree/Dismiss: the verdict could only be given during review."""
+    import json
+
+    from m2lab.ledger import Ledger
+    from m2lab.settings import load_settings
+
+    s = load_settings()
+    Ledger(s.ledger_db).create_job("job-done", str(s.inbox / "paper.pdf"), "paper.pdf", "fp")
+    d = env / "outbox" / "job-done"
+    d.mkdir(parents=True)
+    (d / "result.json").write_text(json.dumps({"findings": [{"id": "A1", "title": "Equation misread", "severity": "major"}]}))
+    url = "/api/studio/jobs/job-done/findings/A1/verdict"
+
+    r = web.post(url, headers=H, json={"verdict": "dismiss", "reason": "It is one-half in the original"})
+    assert r.status_code == 200 and r.get_json()["review"]["verdict"] == "dismiss"
+    saved = json.loads((d / "result.json").read_text())["findings"][0]["review"]
+    assert saved == {"finding_id": "A1", "verdict": "dismiss", "reason": "It is one-half in the original"}
+    assert web.post(url, headers=H, json={"verdict": "agree"}).get_json()["review"]["reason"] == ""
+    assert web.post(url, headers=H, json={"verdict": ""}).get_json()["review"] is None
+    assert "review" not in json.loads((d / "result.json").read_text())["findings"][0]
+
+    assert web.post(url, json={"verdict": "agree"}).status_code == 403  # CSRF header required
+    assert web.post(url, headers=H, json={"verdict": "maybe"}).status_code == 400
+    assert web.post("/api/studio/jobs/job-done/findings/ZZ/verdict", headers=H, json={"verdict": "agree"}).status_code == 404
+    assert web.post("/api/studio/jobs/../findings/A1/verdict", headers=H, json={"verdict": "agree"}).status_code == 404
+    Ledger(s.ledger_db).create_job("job-pending", str(s.inbox / "x.pdf"), "x.pdf", "fp2")
+    assert web.post("/api/studio/jobs/job-pending/findings/A1/verdict", headers=H, json={"verdict": "agree"}).status_code == 409
+
+
+def test_page_code_is_versioned_so_updates_load(web):
+    page = web.get("/studio").get_data(as_text=True)
+    import re
+
+    assert re.search(r'studio\.js\?v=\d+', page) and re.search(r'studio\.css\?v=\d+', page)

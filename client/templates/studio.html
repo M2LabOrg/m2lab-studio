@@ -7,13 +7,13 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'">
   <title>{{ product }}</title>
-  <script src="/static/studio/theme.js"></script>
+  <script src="/static/studio/theme.js?v={{ asset_v }}"></script>
   <link rel="manifest" href="/studio/manifest.webmanifest?v=20261212">
   <link rel="icon" href="/static/studio/icon.svg?v=20261212" type="image/svg+xml">
   <link rel="icon" href="/static/studio/favicon.ico?v=20261212" sizes="32x32">
   <link rel="apple-touch-icon" href="/static/studio/icon-180.png?v=20261212">
   <link rel="preload" href="/static/studio/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/static/studio/studio.css">
+  <link rel="stylesheet" href="/static/studio/studio.css?v={{ asset_v }}">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -39,7 +39,7 @@
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <div id="sr" class="sr-only" aria-live="polite"></div>
-  <script src="/static/studio/fcchart.js"></script>
-  <script src="/static/studio/studio.js"></script>
+  <script src="/static/studio/fcchart.js?v={{ asset_v }}"></script>
+  <script src="/static/studio/studio.js?v={{ asset_v }}"></script>
 </body>
 </html>

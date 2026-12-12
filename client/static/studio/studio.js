@@ -1145,12 +1145,12 @@
       <section class="st-sec">
         <h2 class="st-h">Issues <span class="st-count">${items.length || ""}</span></h2>
         ${items.length ? `<ol class="st-issues">${items.map((x, i) => `
-          <li class="st-icard rd-icard${js.issueIdx === i ? " on" : ""}" data-icard="${i}">
+          <li class="st-icard rd-icard${js.issueIdx === i ? " on" : ""}${x.review && x.review.verdict ? ` is-${h(x.review.verdict)}` : ""}" data-icard="${i}">
             <button type="button" class="rd-ihead" data-issue="${i}"><span class="sev ${h(x.severity)}">${h(x.severity)}</span><strong>${h(x.title)}</strong></button>
             ${x.detail ? `<p class="st-idetail">${richText(js, x.detail)}</p>` : ""}
             ${x.recommendation ? `<p class="st-ifix">Suggested fix: ${richText(js, x.recommendation)}</p>` : ""}
-            ${x.review ? `<p class="st-ifix">You ${x.review.verdict === "agree" ? "agreed" : "dismissed it"}${x.review.reason ? `: ${h(x.review.reason)}` : ""}</p>` : ""}
             ${(x.evidence || []).length ? `<div class="rd-cites">${citeChips(js, x.evidence)}</div>` : ""}
+            ${x.id ? verdictButtons(x) : ""}
           </li>`).join("")}</ol>` : `<p class="st-none">No issues found.</p>`}
       </section>
       <section class="st-sec rd-askcta">
@@ -1159,6 +1159,32 @@
       </section>`;
     $$("[data-issue]", box).forEach((b) => b.addEventListener("click", () => selectIssue(js, +b.dataset.issue)));
     $("[data-goask]", box)?.addEventListener("click", () => setReaderTab(js, "ask", true));
+    // a finished file's issues can still be agreed with or dismissed: saved with its results
+    const saveVerdict = async (fid, verdict, reason) => {
+      try {
+        const r = await api(`/jobs/${enc(js.data.job.id)}/findings/${enc(fid)}/verdict`, { method: "POST", body: { verdict, reason } });
+        const x = (js.data.result.findings || []).find((y) => y.id === fid);
+        if (x) x.review = r.review || null;
+        return true;
+      } catch (e) { toast(e.message); return false; }
+    };
+    $$("[data-verdict]", box).forEach((b) => b.addEventListener("click", async () => {
+      const x = (js.data.result.findings || []).find((y) => y.id === b.dataset.fid) || {};
+      const next = (x.review || {}).verdict === b.dataset.verdict ? "" : b.dataset.verdict;
+      if (await saveVerdict(b.dataset.fid, next, next === "dismiss" ? (x.review || {}).reason || "" : "")) {
+        drawOverview(js);
+        if (next === "dismiss") $(`#rdp-overview [data-reason="${CSS.escape(b.dataset.fid)}"]`)?.focus();
+      }
+    }));
+    $$("[data-reason]", box).forEach((inp) => inp.addEventListener("change", () => saveVerdict(inp.dataset.reason, "dismiss", inp.value)));
+  }
+  function verdictButtons(x) {
+    const v = (x.review || {}).verdict;
+    return `<div class="st-verdict" role="group" aria-label="Your verdict on this issue">
+        <button type="button" data-verdict="agree" data-fid="${h(x.id)}" aria-pressed="${v === "agree"}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Agree</button>
+        <button type="button" data-verdict="dismiss" data-fid="${h(x.id)}" aria-pressed="${v === "dismiss"}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>Dismiss</button>
+      </div>
+      ${v === "dismiss" ? `<input class="st-reason" type="text" data-reason="${h(x.id)}" maxlength="300" placeholder="Why is it not an issue? (optional)" value="${h(x.review.reason || "")}" aria-label="Why you dismissed it">` : ""}`;
   }
   function setReaderTab(js, k, focus) {
     js.rtab = k;
@@ -1893,7 +1919,7 @@
   function citeChip(js, id, inert) {
     const i = evInfo(js, id);
     return inert ? `<span class="cite inert">${h(i.label)}</span>`
-      : `<button class="cite" type="button" data-ev="${h(id)}" title="Show it in the document">${h(i.label)}</button>`;
+      : `<button class="cite" type="button" data-ev="${h(id)}" title="${h(i.label)} · show it in the document">${h(i.label)}</button>`;
   }
   // one chip per place: two passages on the same page read as one "Page 4"
   function citeChips(js, ids, inert) {
