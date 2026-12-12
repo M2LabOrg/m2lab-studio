@@ -44,6 +44,19 @@ cp config.example.json config.json
 - **New MCP servers or significant features** — open an issue first to discuss the design.
 - **Breaking changes** — please flag these clearly in the PR description.
 
+## Never commit your data
+
+Running the app writes your own data into the repository folder: the search index and chat sessions in
+`client/kb_data/`, logs in `client/logs/`, and processed files in `inbox/` and `outbox/`. These hold text
+from the files you indexed, so they must never be committed. They are git-ignored, and two checks back that up:
+
+- `make hooks` (run by `make setup` and `make demo`) turns on a pre-commit hook that refuses databases,
+  `sessions.json`, uploads, inbox/outbox, logs, `.env`, keys and files over 2 MB.
+- The **No personal data** workflow runs the same check (`make check-data`) on every pull request.
+
+Never use `git add -f` on these paths, and review `git status` before committing. If a file really must be
+committed, add its path to `.data-allowlist` and say why in the pull request.
+
 ## Code Style
 
 - Python: follow PEP 8; use `uv` for dependency management.

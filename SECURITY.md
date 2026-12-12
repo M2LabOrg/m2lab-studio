@@ -18,6 +18,12 @@ least-privilege tools and no shell, checks every AI call against a local policy
 on localhost by default. The full threat model, and its limits, are in
 [docs/studio/security-model.md](docs/studio/security-model.md).
 
+## Your data stays out of the repository
+
+The search index, chats, uploads and logs the app writes are git-ignored, and a pre-commit hook and a CI
+check refuse them (see [CONTRIBUTING.md](CONTRIBUTING.md#never-commit-your-data)). If you find personal
+data in this repository or its history, report it like a vulnerability above.
+
 ## Use at your own risk
 
 This software is free and provided "as is", without warranty of any kind (see

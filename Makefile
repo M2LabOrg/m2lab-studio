@@ -1,8 +1,16 @@
-.PHONY: setup start stop restart logs shell build studio demo
+.PHONY: setup start stop restart logs shell build studio demo hooks check-data
 
 ## First-time setup: choose model, build image, pull model
-setup:
+setup: hooks
 	@bash setup.sh
+
+## Block commits that would add app data, secrets or large files
+hooks:
+	@git config core.hooksPath .githooks 2>/dev/null && echo "Git hooks on: commits are checked for personal data." || true
+
+## Check the repository for tracked app data (also runs in CI)
+check-data:
+	@scripts/check-no-personal-data.sh
 
 ## Start the application (and Ollama) in the background
 start:
@@ -40,7 +48,7 @@ studio:
 	@echo "Drop files in ./inbox or drag them onto the page."
 
 ## Studio with sample files already in the inbox
-demo: studio
+demo: hooks studio
 	@sleep 3
 	docker compose exec app m2lab samples /data/inbox
 	@echo "Sample files added. Watch them at http://localhost:$${PORT:-5001}/studio"

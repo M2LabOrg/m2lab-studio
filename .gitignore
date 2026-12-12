@@ -224,3 +224,16 @@ client/kb_data/graph.db
 client/kb_data/indexer.db
 client/kb_data/sessions.json
 **/.state/
+
+# ── Never commit data from running the app ─────────────────────────────────
+# Indexes, chats, uploads and logs hold text from the files you processed.
+# scripts/check-no-personal-data.sh enforces this in the pre-commit hook and in CI.
+client/kb_data/
+client/logs/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+**/uploads/
+**/.state/
