@@ -392,8 +392,11 @@ def _slim_file(f: dict) -> dict:
     keep["evidence"] = {e["id"]: e.get("loc", "") for e in f.get("evidence", [])}
     # where each value sits on its page (fractions of the page), for the boxes in the review studio
     keep["boxes"] = {e["id"]: e["box"] for e in f.get("evidence", []) if e.get("box")}
+    # readable places for citation chips ("Page 3 · Box 1") and the page each one is on
+    keep["labels"] = {e["id"]: e["label"] for e in f.get("evidence", []) if e.get("label")}
+    keep["pages"] = {e["id"]: e["page"] for e in f.get("evidence", []) if e.get("page")}
     # the readable text of the file, line by line, so the viewer can highlight what a field came from
-    keep["evidence_lines"] = [{"id": e["id"], "kind": e.get("kind"), "loc": e.get("loc", ""),
+    keep["evidence_lines"] = [{"id": e["id"], "kind": e.get("kind"), "loc": e.get("loc", ""), "label": e.get("label", ""),
                                "text": str(e.get("text", ""))[:1200]} for e in f.get("evidence", [])[:600]]
     keep["viewable"] = f.get("kind") in VIEW_KIND or Path(f.get("name", "")).suffix.lower() in INLINE_TYPES
     return keep

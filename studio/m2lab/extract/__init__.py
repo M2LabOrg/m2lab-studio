@@ -112,7 +112,7 @@ def extract_file(path: Path, file_id: str, out_dir: Path, rel_path: str | None =
 
     try:
         if kind == "pdf":
-            page_count, lines, metadata = _read_pdf(path, b, warnings)
+            page_count, lines, metadata = _read_pdf(path, b, warnings, tables)
             if render_previews:
                 previews = _render_pdf_previews(path, file_id, out_dir, warnings)
             if not lines:  # a scan: read the page images
@@ -189,8 +189,11 @@ def extract_file(path: Path, file_id: str, out_dir: Path, rel_path: str | None =
         t["id"] = b.new_id("X")
         t["profile"], t["duplicate_rows"] = _profile(t)
         cols = ", ".join(f"{c} ({p['type']}, {int(p['filled'] * 100)}% filled)" for c, p in list(t["profile"].items())[:30])
-        b.evidence.append({"id": t["id"], "kind": "table", "loc": t["loc"],
-                           "text": f"Table {t['name']}: {t['row_count']} rows. Columns: {cols}"})
+        ev = {"id": t["id"], "kind": "table", "loc": t["loc"],
+              "text": f"Table {t['name']}: {t['row_count']} rows. Columns: {cols}"}
+        if t.get("label"):
+            ev.update(label=t["label"], box=t["box"], page=t["box"]["page"])
+        b.evidence.append(ev)
 
     receipt_fields = {}
     for field, v in receipt["fields"].items():
@@ -206,6 +209,8 @@ def extract_file(path: Path, file_id: str, out_dir: Path, rel_path: str | None =
 
     if kind == "pdf" and not ocr_lines:
         _locate_boxes(path, b.evidence, title_block, warnings)
+
+    label_evidence(b.evidence)
 
     entities = parsers.find_entities(full_text)
     for row in bom:
@@ -247,8 +252,60 @@ def extract_file(path: Path, file_id: str, out_dir: Path, rel_path: str | None =
     }
 
 
+# ── readable places ────────────────────────────────────────────────────────
+_KIND_NAMES = {"title_block": "Title block", "dimension": "Dimension", "bom_row": "Parts list", "revision": "Revision",
+               "note": "Note", "table": "Table", "receipt_field": "Receipt", "image": "Image"}
+
+
+def _place(loc: str) -> tuple[int | None, str]:
+    """'page 3' → (3, 'Page 3'); 'sheet Costs, row 4' → (None, 'Sheet Costs · Row 4')."""
+    loc = (loc or "").strip()
+    m = re.match(r"page (\d+)", loc, re.I)
+    if m:
+        return int(m.group(1)), f"Page {m.group(1)}"
+    parts = [p.strip() for p in re.split(r",\s*|\s*\(", loc.rstrip(")")) if p.strip()]
+    return None, " · ".join(p[:1].upper() + p[1:] for p in parts) or "Source"
+
+
+def evidence_label(e: dict) -> str:
+    """A short place people can read: "Page 3 · Box 1", "Sheet Costs · Row 4", "Page 1 · Title block: material"."""
+    if e.get("label"):
+        return e["label"]
+    _, where = _place(e.get("loc", ""))
+    kind = e.get("kind", "")
+    text = str(e.get("text", ""))
+    if kind in ("title_block", "receipt_field"):
+        field = text.split(":", 1)[0].replace("_", " ")
+        return f"{where} · {_KIND_NAMES[kind]}: {field}"
+    if kind == "note":
+        m = re.match(r"(\w+)\.", text)
+        return f"{where} · Note {m.group(1)}" if m else f"{where} · Note"
+    if kind == "revision":
+        m = re.match(r"rev (\S+)", text)
+        return f"{where} · Revision {m.group(1)}" if m else f"{where} · Revision"
+    if kind == "bom_row":
+        m = re.match(r"item (\S+)", text)
+        return f"{where} · Parts list item {m.group(1)}" if m and m.group(1) != "None" else f"{where} · Parts list"
+    if kind == "dimension":
+        return f"{where} · Dimension {text.split(' ', 1)[-1][:24]}"
+    if kind in _KIND_NAMES:
+        return f"{where} · {_KIND_NAMES[kind]}" if _KIND_NAMES[kind] not in where else where
+    return where
+
+
+def label_evidence(evidence: list[dict]) -> None:
+    for e in evidence:
+        e["label"] = evidence_label(e)
+        if "page" not in e:
+            page, _ = _place(e.get("loc", ""))
+            if page:
+                e["page"] = page
+            elif e.get("box"):
+                e["page"] = e["box"].get("page")
+
+
 # ── readers ─────────────────────────────────────────────────────────────────
-def _read_pdf(path: Path, b: _Builder, warnings: list[str]):
+def _read_pdf(path: Path, b: _Builder, warnings: list[str], tables: list[dict] | None = None):
     from pypdf import PdfReader
 
     reader = PdfReader(str(path))
@@ -258,7 +315,10 @@ def _read_pdf(path: Path, b: _Builder, warnings: list[str]):
         except Exception:
             warnings.append("PDF is encrypted; only metadata could be read.")
             return len(reader.pages), [], {}
+    # Lines for the rule-based parsers (title blocks, dimensions, notes) keep pypdf's layout mode: on a drawing,
+    # one printed row ("MATERIAL: AISI 304   SCALE 1:2") stays one line.
     lines: list[tuple[str, str]] = []
+    page_texts: list[str] = []
     total = 0
     for i, page in enumerate(reader.pages, start=1):
         try:
@@ -269,8 +329,8 @@ def _read_pdf(path: Path, b: _Builder, warnings: list[str]):
         if total > MAX_TEXT_CHARS:
             warnings.append("Text truncated: file is very large.")
             break
+        page_texts.append(text)
         loc = f"page {i}"
-        b.add_text(re.sub(r"[ \t]{2,}", "  ", text), loc)
         for ln in text.splitlines():
             if ln.strip():
                 lines.append((ln.rstrip(), loc))
@@ -280,9 +340,146 @@ def _read_pdf(path: Path, b: _Builder, warnings: list[str]):
         meta = {k.strip("/"): str(v)[:200] for k, v in info.items()}
     except Exception:
         pass
+    # The text people and the agent read comes from the layout reader: columns in order, headings, boxes,
+    # captions, tables and equations, each with a page, a box and a readable label.
+    layout = None
+    if lines:
+        try:
+            from .pdf_layout import read_layout
+
+            layout = read_layout(path)
+        except Exception as exc:  # never lose the file over the layout reader: fall back to plain text
+            warnings.append(f"Layout reading failed ({type(exc).__name__}); plain text was used.")
+    if layout and layout["blocks"]:
+        _layout_evidence(layout, b, tables if tables is not None else [])
+        for i, text in enumerate(page_texts[layout["read_pages"]:], start=layout["read_pages"] + 1):
+            b.add_text(re.sub(r"[ \t]{2,}", "  ", text), f"page {i}")  # past the layout reader's page limit
+        if layout["unreadable_pages"]:
+            read = _ocr_pdf_pages(path, layout["unreadable_pages"], b, lines)
+            missing = [p for p in layout["unreadable_pages"] if p not in read]
+            if read:
+                warnings.append(f"Page{'s' if len(read) > 1 else ''} {_page_list(read)} had no usable text layer and "
+                                "{} read with OCR; check important values against the page.".format("were" if len(read) > 1 else "was"))
+            if missing:
+                warnings.append(f"Page{'s' if len(missing) > 1 else ''} {_page_list(missing)} had no usable text layer. "
+                                "The vision model can read the page images.")
+        warnings.extend(layout["notes"])
+        if layout["outline"]:
+            meta["outline"] = [f"page {h['page']}: {h['title'][:80]}" for h in layout["outline"][:80]]
+    else:
+        for i, text in enumerate(page_texts, start=1):
+            b.add_text(re.sub(r"[ \t]{2,}", "  ", text), f"page {i}")
     if not lines:
         warnings.append("No text layer found (scanned drawing?). The vision model will read the page images.")
     return len(reader.pages), lines, meta
+
+
+EVIDENCE_CHARS = 1200
+
+
+def _page_list(pages: list[int]) -> str:
+    return ", ".join(map(str, pages[:8])) + ("…" if len(pages) > 8 else "")
+
+
+def _ocr_pdf_pages(path: Path, pages: list[int], b: _Builder, lines: list, max_pages: int = 30) -> list[int]:
+    """Read pages whose fonts have no character map with local OCR (when the scan extra is installed)."""
+    from .. import scan
+
+    if not scan.ocr_available():
+        return []
+    try:
+        import pypdfium2 as pdfium
+    except ImportError:
+        return []
+    done = []
+    pdf = pdfium.PdfDocument(str(path))
+    try:
+        for pno in pages[:max_pages]:
+            page = pdf[pno - 1]
+            w, h = page.get_size()
+            img = page.render(scale=min(3.0, 2200 / max(w, h))).to_pil()
+            found = scan.ocr_image(img)
+            if not found:
+                continue
+            # drop this page's unusable layout-mode lines, keep the OCR lines for the parsers
+            lines[:] = [ln for ln in lines if ln[1] != f"page {pno}"] + [(x["text"], f"page {pno}") for x in found]
+            block, top = [], None
+            for x in found:
+                block.append(x["text"])
+                top = x["box"] if top is None else top
+            text = re.sub(r"([a-z])-\n([a-z])", r"\1\2", "\n".join(block))
+            for i in range(0, len(text), EVIDENCE_CHARS):
+                b.evidence.append({"id": b.new_id("T"), "kind": "text", "role": "ocr", "text": text[i:i + EVIDENCE_CHARS],
+                                   "loc": f"page {pno}", "page": pno, "label": f"Page {pno} · Text (read with OCR)"})
+            done.append(pno)
+    finally:
+        pdf.close()
+    return done
+
+
+def _frac_box(bbox: tuple, page: int, size: tuple) -> dict:
+    w, h = size
+    x0, top, x1, bottom = bbox
+    return {"page": page, "x": round(max(0.0, x0 / w), 4), "y": round(max(0.0, top / h), 4),
+            "w": round(min(1.0, (x1 - x0) / w), 4), "h": round(min(1.0, (bottom - top) / h), 4)}
+
+
+def _layout_evidence(layout: dict, b: _Builder, tables: list[dict]) -> None:
+    """One evidence entry per block (short paragraphs of the same place merged), each with page, box and label."""
+    sizes = layout["sizes"]
+    pending: dict | None = None
+
+    def flush():
+        nonlocal pending
+        if pending:
+            b.evidence.append(pending)
+            pending = None
+
+    for blk in layout["blocks"]:
+        box = _frac_box(blk.bbox, blk.page, sizes[blk.page])
+        if blk.role == "table" and blk.rows:
+            flush()
+            cols = blk.rows[0]
+            name = blk.label.split(" · ", 1)[-1]
+            tables.append({"name": name, "columns": cols, "rows": blk.rows[1:200], "row_count": len(blk.rows) - 1,
+                           "loc": f"page {blk.page}", "label": blk.label, "box": box})
+        text = blk.text
+        if blk.role == "equation":
+            text = f"[equation{' (' + blk.number + ')' if blk.number else ''}] {text}"
+        elif blk.role in ("heading", "title"):
+            text = f"[{blk.role}] {text}"
+        elif blk.role == "caption":
+            text = f"[caption] {text}"
+        elif blk.role == "table":
+            text = f"[table] {text}"
+        if pending and blk.role == "paragraph" and pending["role"] == "paragraph" and pending["label"] == blk.label \
+                and pending["page"] == blk.page and len(pending["text"]) + len(text) < EVIDENCE_CHARS:
+            pending["text"] += "\n\n" + text
+            pb = pending["box"]
+            x0, y0 = min(pb["x"], box["x"]), min(pb["y"], box["y"])
+            x1, y1 = max(pb["x"] + pb["w"], box["x"] + box["w"]), max(pb["y"] + pb["h"], box["y"] + box["h"])
+            pending["box"] = {"page": blk.page, "x": x0, "y": y0, "w": round(x1 - x0, 4), "h": round(y1 - y0, 4)}
+            continue
+        flush()
+        parts = [text]
+        if len(text) > EVIDENCE_CHARS * 1.5:  # long paragraphs: split at sentence ends
+            parts, cur = [], ""
+            for sent in re.split(r"(?<=[.!?])\s+", text):
+                if cur and len(cur) + len(sent) > EVIDENCE_CHARS:
+                    parts.append(cur)
+                    cur = sent
+                else:
+                    cur = (cur + " " + sent).strip()
+            if cur:
+                parts.append(cur)
+        for i, part in enumerate(parts):
+            ev = {"id": b.new_id("T"), "kind": "text", "role": blk.role, "text": part, "loc": f"page {blk.page}",
+                  "page": blk.page, "label": blk.label, "box": box}
+            if blk.role == "paragraph" and i == len(parts) - 1:
+                pending = ev
+            else:
+                b.evidence.append(ev)
+    flush()
 
 
 _PAGE_RE = re.compile(r"page\s+(\d+)", re.I)

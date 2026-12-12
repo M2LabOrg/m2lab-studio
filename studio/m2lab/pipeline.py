@@ -597,7 +597,7 @@ class Pipeline:
                     f"[{x['severity']}] {x['title']}. {x['detail']}" for x in mine), "source_ref": "review report"})
             for e in f["evidence"]:
                 if e["kind"] == "text":
-                    chunks.append({"content": e["text"], "source_ref": e.get("loc", "")})
+                    chunks.append({"content": e["text"], "source_ref": e.get("label") or e.get("loc", "")})
             fc = (job.get("forecasts") or {}).get(f["file_id"])
             if fc:
                 chunks.append({"content": f"Forecast of {fc['target']} in {f['name']} for {fc['first_period']} to "

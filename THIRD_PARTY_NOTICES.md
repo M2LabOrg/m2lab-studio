@@ -6,7 +6,7 @@ packages below. All of them are under permissive licences (MIT, BSD,
 Apache-2.0, PSF, MIT-CMU) or, for `certifi`, MPL-2.0, which only asks that
 changes to its own files are shared and does not affect this project.
 **No GPL, AGPL or non-commercial dependencies are used.** PyMuPDF (AGPL) is
-deliberately avoided; PDF reading uses `pypdf` and `pypdfium2`.
+deliberately avoided; PDF reading uses `pypdf`, `pypdfium2` and `pdfplumber`.
 
 Versions are the ones tested in December 2026. Licences were read from each
 package's own metadata (`importlib.metadata`). Re-check before each release:
@@ -37,6 +37,8 @@ EOF
 | watchdog | 7.1.1 | Apache-2.0 | Watching the inbox folder |
 | pypdf | 7.3.1 | BSD-3-Clause | PDF text |
 | pypdfium2 (PDFium) | 5.15.2 | BSD-3-Clause / Apache-2.0 | PDF page previews |
+| pdfplumber | 0.11.10 | MIT | PDF layout: columns, headings, tables, equations |
+| pdfminer.six | 20260107 | MIT | PDF glyphs and positions (used by pdfplumber) |
 | ezdxf | 1.4.5 | MIT | DXF drawings |
 | openpyxl | 3.1.5 | MIT | Excel files |
 | python-docx | 1.2.0 | MIT | Word files |

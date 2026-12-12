@@ -63,8 +63,19 @@ If there are several files or the graph knows related items, also use `cross-che
 5. Link entities with `link_entities` (drawing → part, document → standard, part → supplier …).
 6. Call `finish` with a 2–4 sentence plain-language summary for a busy engineer.
 
-Evidence IDs look like F1:TB2, F1:D7, F2:B3, F1:T4. Rule-based findings already recorded are listed in \
-the brief; do not duplicate them, but you may add context or new ones. Keep tool calls purposeful."""
+Evidence IDs look like F1:TB2, F1:D7, F2:B3, F1:T4. Pass them in `evidence_ids`. Each one also has a readable \
+place, such as "Page 3 · Box 1" or "Page 5 · Figure 5 caption", shown next to it when you read the file.
+
+## Writing for people
+People read your titles, details, fixes and summary; they never see IDs. Name a file by its title or as \
+"this paper" / "this drawing", never as "F1". Name places the way the readable place does ("the equation in \
+Box 1 on page 3", "the Figure 5 caption"), not as "T27". If you point at a passage inline, put its evidence ID in \
+brackets, like "(F1:T27)": the app turns it into a clickable "Page 3 · Box 1" chip. Equations are given as \
+linear LaTeX-like text rebuilt from the page (`\\frac{a}{b}`, `x_{i,t}`, `σ^2`); read them that way rather than \
+reporting them as garbled. Report a real extraction problem only if the text is still unreadable.
+
+Rule-based findings already recorded are listed in the brief; do not duplicate them, but you may add context \
+or new ones. Keep tool calls purposeful."""
 
 REVIEWER_PROMPT = """You review one or more files from an inbox drop. Read the playbook for the file's \
 type with read_file("/skills/<skill>/SKILL.md") and apply its review checklist. Look for missing \
@@ -106,7 +117,43 @@ class JobContext:
 
     def loc(self, eid: str) -> str:
         fid, e = self.index[eid]
-        return f"{self.files[fid]['name']}, {e.get('loc', '')}"
+        return f"{self.files[fid]['name']}, {e.get('label') or e.get('loc', '')}"
+
+    def humanize(self, text: str) -> str:
+        """Prose for people: a bare file ID ("F1 is a 6-page article") becomes the file's name."""
+        return humanize_ids(text, self.files)
+
+
+_BARE_FILE_ID = re.compile(r"\b(F\d+)\b(?!:)")
+
+
+def file_title(f: dict) -> str:
+    """A short, readable name for a file: its PDF title, else its name without extension and underscores."""
+    title = str((f.get("metadata") or {}).get("Title") or "").strip()
+    if 4 <= len(title) <= 120 and not title.lower().endswith((".pdf", ".docx", ".tex", ".dvi")):
+        return f"“{title}”"
+    stem = Path(str(f.get("name", "the file"))).stem
+    stem = re.sub(r"[_]+", " ", stem)
+    stem = re.sub(r"\s+-\s+|\s{2,}", " – ", stem).strip()
+    return stem[:80] or "the file"
+
+
+def humanize_ids(text: str, files: dict) -> str:
+    """Replace bare file IDs in prose; IDs like F1:T27 stay, the app shows them as readable chips."""
+    if not text:
+        return text
+    one = len(files) == 1
+
+    def sub(m: re.Match) -> str:
+        f = files.get(m.group(1))
+        if not f:
+            return m.group(0)
+        if one:
+            start = m.start() == 0 or text[:m.start()].rstrip().endswith((".", "!", "?", ":", "\n"))
+            return "This file" if start else "this file"
+        return file_title(f)
+
+    return _BARE_FILE_ID.sub(sub, text)
 
 
 def _wrap(text: str) -> str:
@@ -143,11 +190,13 @@ def build_tools(ctx: JobContext) -> list[StructuredTool]:
             return f"Unknown file_id {file_id}. Use list_files."
         if section == "overview":
             data = {k: f[k] for k in ("name", "kind", "page_count", "signals", "warnings")}
+            if (f.get("metadata") or {}).get("outline"):
+                data["sections"] = f["metadata"]["outline"][:60]
             data["title_block"] = {k: v["value"] for k, v in f["title_block"].items()}
             return _wrap(json.dumps(data, indent=1))
         if section == "text":
             chunk = [e for e in f["evidence"] if e["kind"] == "text"][offset:offset + limit]
-            return _wrap("\n\n".join(f"[{e['id']} · {e['loc']}]\n{_ev_text(e)}" for e in chunk) or "(no text)")
+            return _wrap("\n\n".join(f"[{e['id']} · {e.get('label') or e['loc']}]\n{_ev_text(e)}" for e in chunk) or "(no text)")
         if section == "title_block":
             return _wrap(json.dumps({k: {"value": v["value"], "evidence": v["evidence"], "loc": v["loc"]}
                                      for k, v in f["title_block"].items()}, indent=1))
@@ -167,7 +216,7 @@ def build_tools(ctx: JobContext) -> list[StructuredTool]:
             t = _ev_text(e)
             i = t.lower().find(q)
             if i >= 0:
-                hits.append(f"[{eid} · {ctx.files[fid]['name']} · {e.get('loc', '')}] …{t[max(0, i - 80):i + 160]}…")
+                hits.append(f"[{eid} · {ctx.files[fid]['name']} · {e.get('label') or e.get('loc', '')}] …{t[max(0, i - 80):i + 160]}…")
             if len(hits) >= 25:
                 break
         return _wrap("\n".join(hits) or "No matches.")
@@ -260,8 +309,9 @@ def build_tools(ctx: JobContext) -> list[StructuredTool]:
         if missing:
             return f"Rejected: unknown evidence IDs {missing}. Every finding must cite real evidence."
         fid = f"A{len([x for x in ctx.findings if x['origin'] == 'agent']) + 1}"
-        ctx.findings.append({"id": fid, "severity": severity, "category": category, "title": title.strip(),
-                             "detail": detail.strip(), "evidence": evidence_ids, "recommendation": recommendation.strip(),
+        h = ctx.humanize
+        ctx.findings.append({"id": fid, "severity": severity, "category": category, "title": h(title.strip()),
+                             "detail": h(detail.strip()), "evidence": evidence_ids, "recommendation": h(recommendation.strip()),
                              "origin": "agent"})
         ctx.on_event("finding", f"[{severity}] {title}", {"category": category, "evidence": evidence_ids})
         return f"Recorded finding {fid}."
@@ -285,7 +335,7 @@ def build_tools(ctx: JobContext) -> list[StructuredTool]:
         relation = re.sub(r"[^a-z0-9_]", "_", relation.lower())[:40]
         fid, e = ctx.index[evidence_ids[0]]
         ctx.facts.append({"src_type": subject_type, "src": subject[:120], "rel": relation, "dst_type": object_type,
-                          "dst": object[:120], "file": ctx.files[fid]["name"], "loc": e.get("loc", ""),
+                          "dst": object[:120], "file": ctx.files[fid]["name"], "loc": e.get("label") or e.get("loc", ""),
                           "snippet": _ev_text(e)[:200], "origin": "agent"})
         ctx.on_event("link", f"{subject} —{relation}→ {object}", {})
         return "Linked."
@@ -302,7 +352,7 @@ def build_tools(ctx: JobContext) -> list[StructuredTool]:
 
     def finish(summary: str) -> str:
         """Finish the job with a 2-4 sentence plain-language summary."""
-        ctx.summary = summary.strip()[:1500]
+        ctx.summary = ctx.humanize(summary.strip()[:1500])
         return "Done. Stop now."
 
     S = StructuredTool.from_function

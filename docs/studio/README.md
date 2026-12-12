@@ -7,7 +7,7 @@ an ordered list of steps. The default recipe, *Smart inbox*, is:
 
 | Step | Who does it | What happens |
 |---|---|---|
-| Read the files | Extractor | Deterministic reading of PDF, DXF, images, Excel/CSV, Word and text. Every value gets an evidence id such as `F1:TB3` (file 1, title block line 3). |
+| Read the files | Extractor | Deterministic reading of PDF, DXF, images, Excel/CSV, Word and text. PDFs are read layout-aware (see [PDF reading](pdf-reading.md)). Every value gets an evidence id such as `F1:TB3` for the agent and a readable place such as "Page 3 · Box 1" for people. |
 | Hide personal data | Guardrail MCP server | PII and secrets are replaced before any model sees the text. Text that looks like instructions to an AI is flagged. |
 | Quick checks | Rule checker | Missing title block fields, untoleranced dimensions, revision mismatches, BOM vs drawing, duplicates, history against earlier drops. No AI needed. |
 | Agent review | Inbox agent, with *reviewer* and *cross-checker* subagents | A Deep Agent decides what each file is, reads the matching playbook in `studio/m2lab/skills/`, corrects the extraction, records cited findings and links entities in the graph. |
