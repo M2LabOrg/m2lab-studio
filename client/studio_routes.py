@@ -591,6 +591,35 @@ def decision(job_id):
     return jsonify({"ok": True})
 
 
+@bp.route("/api/studio/jobs/<job_id>/ask", methods=["POST"])
+def job_ask(job_id):
+    """Questions about one job's own files; answers cite evidence ids the page turns into page links."""
+    if not ledger().get_job(job_id):
+        abort(404)
+    data = request.get_json(force=True, silent=True) or {}
+    q = str(data.get("question", "")).strip()
+    if not q:
+        return jsonify({"error": "Type a question."}), 400
+    files, full = _job_files(_job_dir(job_id))
+    fid = str(data.get("file_id") or "")
+    if re.fullmatch(r"F\d{1,4}", fid):
+        files = [f for f in files if f.get("file_id") == fid] or files
+    history = [{"role": "user" if h.get("role") == "user" else "assistant", "content": str(h.get("content", ""))[:4000]}
+               for h in (data.get("history") or []) if isinstance(h, dict)][-6:]
+    try:
+        from m2lab.doc_ask import answer_document
+    except ImportError as exc:
+        return jsonify({"error": f"The agent runtime is not installed: {exc}"}), 500
+    r = answer_document(q, S(), files, history, findings=(full or {}).get("findings"))
+    pr = projects()
+    ch = pr.chat(str(data.get("chat_id") or ""))
+    if ch and ch["saved"]:  # keep it with the chat it was asked in, marked with the file it was about
+        pr.add(ch["id"], "user", q, {"job_id": job_id})
+        pr.add(ch["id"], "bot", r.get("answer", ""), {"sources": r.get("sources"), "mode": r.get("mode"), "note": r.get("note"),
+                                                       "job_id": job_id})
+    return jsonify(r)
+
+
 @bp.route("/api/studio/jobs/<job_id>/rerun", methods=["POST"])
 def rerun(job_id):
     row = ledger().get_job(job_id)

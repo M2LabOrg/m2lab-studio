@@ -765,6 +765,73 @@ path.fcx-mbar.hover { filter: brightness(1.08) saturate(1.1); }
   .rj-why { white-space: normal; }
 }
 
+/* citations: places a person understands ("Page 3"), not internal ids */
+.cite { font-family: var(--sans); font-size: 12px; font-weight: 550; line-height: 1.5; padding: 1px 8px; border-radius: 99px; white-space: nowrap; vertical-align: baseline; }
+.cite:hover { background: color-mix(in srgb, var(--accent-soft) 60%, var(--accent) 25%); }
+.cite:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: 1px; }
+.cite.inert { cursor: inherit; display: inline-block; }
+.rd-cites { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+
+/* reader: a finished job, to read and ask */
+.studio.reader .st-bar { gap: 8px; }
+.rd-side { display: flex; flex-direction: column; }
+.rd-tabs { margin: 12px 18px 0; align-self: flex-start; flex-wrap: nowrap; }
+.rd-tabs button { border: 0; background: none; padding: 6px 14px; border-radius: 99px; font: inherit; font-size: 14px; color: var(--ink-2); cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+.rd-tabs button[aria-selected="true"] { background: var(--panel); color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, .12); font-weight: 550; }
+.rd-tabs .st-count { font-size: 11px; background: var(--accent); color: var(--accent-ink); border-radius: 99px; padding: 0 6px; }
+.rd-panel { min-height: 0; }
+.rd-panel > .card { margin: 14px 18px; box-shadow: none; }
+.rd-summary { font-size: 14px; line-height: 1.6; }
+.rd-summary p { margin: 0 0 8px; }
+.rd-icard { padding: 10px 12px; display: grid; gap: 4px; }
+.rd-ihead { display: grid; gap: 3px; text-align: left; border: 0; background: none; padding: 0; font: inherit; font-size: 14px; color: inherit; cursor: pointer; }
+.rd-icard p { margin: 0; }
+.rd-askcta { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
+.rd-askcta .st-hint { margin: 0; }
+.rd-askp { display: flex; flex-direction: column; flex: 1; padding: 14px 18px 16px; gap: 10px; }
+.rd-log { display: grid; gap: 12px; align-content: start; flex: 1; overflow-y: auto; min-height: 120px; }
+.rd-log .msg.user { max-width: 90%; font-size: 14px; }
+.rd-ans { font-size: 14px; }
+.rd-hello p { margin: 0 0 4px; }
+.rd-sugg { display: flex; flex-wrap: wrap; gap: 6px; }
+.rd-sugg .chip { cursor: pointer; text-align: left; }
+.rd-form { display: flex; gap: 8px; align-items: flex-end; border: 1px solid var(--line); border-radius: 16px; padding: 6px 6px 6px 12px; background: var(--bg); }
+.rd-form:focus-within { border-color: var(--accent-mark); }
+.rd-form textarea { flex: 1; border: 0; background: transparent; resize: none; min-height: 40px; font-size: 14px; padding: 6px 0; }
+.rd-form textarea:focus { outline: none; }
+.linkish { border: 0; background: none; padding: 0; color: var(--muted); text-decoration: underline; cursor: pointer; align-self: flex-start; }
+@media (max-width: 760px) {
+  .rd-tabs { margin: 12px 12px 0; }
+  .rd-askp { padding: 12px; }
+  .rd-log { max-height: none; }
+  .studio.reader .st-bar .btn { flex: 0 1 auto; }
+  .studio.reader .st-keys { display: none; }
+}
+
+/* ask: which file the chat is about, and picking one */
+.composer { flex-wrap: wrap; }
+.composer textarea { flex: 1 1 200px; }
+.ws-scope { flex: 1 1 100%; order: -1; display: flex; align-items: center; gap: 6px; font-size: 13px; padding: 2px 0 4px; }
+.ws-scope[hidden] { display: none; }
+.ws-scope-l { color: var(--muted); }
+.ws-scope-n { display: inline-block; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--accent-soft); color: var(--accent-text); border-radius: 99px; padding: 2px 10px; font-weight: 550; text-decoration: none; }
+.ws-scope-x { border: 0; background: var(--sunk); color: var(--ink-2); width: 22px; height: 22px; border-radius: 99px; cursor: pointer; line-height: 1; font-size: 15px; }
+.ws-scope-x:hover { background: var(--line); color: var(--ink); }
+.ws-mention { position: absolute; left: 12px; right: 12px; bottom: calc(100% + 6px); list-style: none; margin: 0; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); z-index: 20; max-height: 280px; overflow: auto; }
+.ws-mention[hidden] { display: none; }
+.ws-mention li { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; cursor: pointer; font-size: 14px; }
+.ws-mention li small { margin-left: auto; color: var(--muted); font-size: 12px; }
+.ws-mention li[aria-selected="true"], .ws-mention li:hover { background: var(--sunk); }
+.ws-job { position: relative; }
+.ws-job.askable { cursor: grab; }
+.ws-job.askable .ws-jstat { padding-right: 56px; }
+.ws-ask { position: absolute; right: 8px; top: 30px; display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); background: var(--panel); color: var(--ink-2); border-radius: 99px; padding: 2px 9px; font: inherit; font-size: 12px; cursor: pointer; }
+.ws-ask svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+.ws-ask:hover { color: var(--ink); border-color: var(--accent-mark); }
+.rj-ask { margin-right: 4px; border: 1px solid var(--line); }
+.rd-panel table { font-size: 13px; }
+.rd-panel .tabs { overflow-x: auto; flex-wrap: nowrap; }
+
 /* Stop and dismiss */
 .dot.cancelled, .dot.stopping { background: var(--muted); }
 .ws-stop { margin: -2px 10px 8px 26px; border: 1px solid var(--line); background: var(--panel); color: var(--ink-2); font: inherit; font-size: 12px; padding: 2px 10px; border-radius: 99px; cursor: pointer; }

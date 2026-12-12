@@ -52,8 +52,8 @@
   const bytes = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
   /* Safe, tiny markdown: escape first, then add a few tags. */
-  function md(text) {
-    const lines = h(text).split(/\r?\n/);
+  function md(text, cite) {
+    const lines = (cite ? cite(h(text)) : h(text)).split(/\r?\n/);
     let out = "", inList = false;
     const inline = (s) => s
       .replace(/`([^`]+)`/g, "<code>$1</code>")
@@ -415,6 +415,7 @@
     return `${SCAN_LABEL[m[1]]}${group ? (m[1] === "receipt" ? `, ${group}` : `: ${group}`) : ""}${when}`;
   }
 
+  const askable = (j) => j.status === "done";
   function jobRow(g) {
     const j = g.job || g;
     const older = g.older || [];
@@ -431,7 +432,7 @@
           <span class="rj-name">${h(niceName(j.name))}</span>
           <span class="rj-why">${h(reason)}${sev ? " " + sev : ""}</span>
           <span class="rj-time">${h(ago(j.updated_at))}</span>
-        </a>${again}${review ? `<button class="btn sm ghost rj-x" type="button" data-dismiss="${h(j.id)}" title="Reject without publishing anything">Dismiss</button><a class="btn sm primary rj-go" href="#/job/${enc(j.id)}">Review now</a>` : ""}
+        </a>${again}${review ? `<button class="btn sm ghost rj-x" type="button" data-dismiss="${h(j.id)}" title="Reject without publishing anything">Dismiss</button><a class="btn sm primary rj-go" href="#/job/${enc(j.id)}">Review now</a>` : ""}${askable(j) ? `<a class="btn sm ghost rj-ask" href="#/ask?job=${enc(j.id)}" aria-label="Ask about ${h(niceName(j.name))}">Ask</a>` : ""}
       </li>`;
   }
 
@@ -718,6 +719,8 @@
     js.events = data.events;
     js.lastEvent = data.events.length ? data.events[data.events.length - 1].id : 0;
     drawJob(js);
+    const ev = r.q.get("ev");
+    if (ev && EV_ID.test(ev) && $("#viewer")) setTimeout(() => jumpTo(js, ev), 50);
     if (!TERMINAL.has(data.job.status)) {
       every(1200, async () => {
         let evs;
@@ -738,16 +741,21 @@
     }
   }
 
+  let pageJs = null; // the job on screen, for citation labels in shared helpers
   function drawJob(js) {
+    pageJs = js;
     const { job, result } = js.data;
     const dotCls = RUNNING.has(job.status) ? "running" : job.status;
     const summary = (result && result.summary) || job.summary || "";
     const showReview = job.status === "needs_review" && job.review;
     const done = TERMINAL.has(job.status);
-    main.classList.toggle("is-studio", !!showReview);
-    studioJob = showReview ? js : null;
-    if (showReview) {
-      main.innerHTML = reviewStudio(js);
+    // a finished job with files to read opens as a reader (forecasts keep their chart page)
+    const reader = !showReview && done && job.status !== "skipped" && result && (result.files || []).length
+      && !(result.forecasts && Object.keys(result.forecasts).length);
+    main.classList.toggle("is-studio", !!(showReview || reader));
+    studioJob = showReview || reader ? js : null;
+    if (showReview || reader) {
+      main.innerHTML = showReview ? reviewStudio(js) : readerStudio(js);
       drawLive(js);
       bindJob(js);
       return;
@@ -761,7 +769,7 @@
       ${done && job.status !== "skipped" ? nextPrompts(job, result) : ""}
       <div class="grid-2">
         <div class="stack">
-          ${result ? findingsCard(result) : `<div class="card"><h3>Working on it</h3><p class="muted">Findings appear here as soon as the checks run.</p></div>`}
+          ${result ? findingsCard(result, js) : `<div class="card"><h3>Working on it</h3><p class="muted">Findings appear here as soon as the checks run.</p></div>`}
           ${result && result.files && result.files.length ? extractionCard(js) : ""}
         </div>
         <div class="stack">
@@ -942,6 +950,178 @@
       </section>`;
   }
 
+  /* ── reader: a finished job opens like the review studio, to read and ask ──
+     Pages on the left, the page in the middle, and on the right an Overview
+     (summary and issues), Ask (a chat about this file whose answers link to
+     the page) and Details (what was read, results, how it was processed). */
+  const docChats = new Map();
+  const RD_TABS = [["overview", "Overview"], ["ask", "Ask"], ["details", "Details"]];
+  function readerStudio(js) {
+    const { job, result } = js.data;
+    const files = result.files || [];
+    const nFind = (result.findings || []).length;
+    const picker = files.length > 1
+      ? `<div class="seg st-files" role="group" aria-label="File">${files.map((x, i) => `<button type="button" data-rfi="${i}" aria-pressed="${i === (js.vfi || 0)}">${h(niceName(x.name))}</button>`).join("")}</div>` : "";
+    js.rtab = js.rtab || localStorage.getItem("m2lab.readerTab") || "overview";
+    const base = `/api/studio/jobs/${enc(job.id)}/files/`;
+    return `
+      <section class="studio reader" aria-labelledby="st-h">
+        <header class="st-top">
+          <a class="st-back" href="#/inbox" aria-label="Back to the inbox">←</a>
+          <div class="st-name">
+            <h1 id="st-h">${h(niceName(job.name))}</h1>
+            <span class="st-state"><span class="dot ${h(job.status)}" aria-hidden="true"></span>${h(job.status_text || job.status)}</span>
+          </div>
+          ${picker}
+          <span class="spacer"></span>
+          <div class="seg st-views" role="tablist" aria-label="How to view the file" id="st-views"></div>
+          <div class="st-zoom" role="group" aria-label="Zoom" id="st-zoom">
+            <button class="st-ic" type="button" data-zoom="-1" aria-label="Zoom out" title="Zoom out (−)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
+            <button class="st-zval" type="button" data-zoom="fit" title="Fit to width (0)" id="st-zval">Fit</button>
+            <button class="st-ic" type="button" data-zoom="1" aria-label="Zoom in" title="Zoom in (+)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12"/></svg></button>
+          </div>
+          <div class="st-file-actions" id="st-fa"></div>
+        </header>
+
+        <nav class="st-strip" id="st-strip" aria-label="Pages"></nav>
+
+        <div class="st-stage" id="viewer" aria-label="The file"></div>
+
+        <aside class="st-inspector rd-side" aria-label="About this file">
+          <div class="seg rd-tabs" role="tablist" aria-label="Panel">${RD_TABS.map(([k, l]) => `<button type="button" role="tab" id="rdt-${k}" data-rtab="${k}" aria-controls="rdp-${k}" aria-selected="${k === js.rtab}">${l}${k === "overview" && nFind ? ` <span class="st-count">${nFind}</span>` : ""}</button>`).join("")}</div>
+          <div class="rd-panel" role="tabpanel" id="rdp-overview" aria-labelledby="rdt-overview"${js.rtab === "overview" ? "" : " hidden"}></div>
+          <div class="rd-panel rd-askp" role="tabpanel" id="rdp-ask" aria-labelledby="rdt-ask"${js.rtab === "ask" ? "" : " hidden"}></div>
+          <div class="rd-panel" role="tabpanel" id="rdp-details" aria-labelledby="rdt-details"${js.rtab === "details" ? "" : " hidden"}>
+            ${expensesCard(result)}
+            ${extractionCard(js)}
+            <details class="st-sec st-more"><summary>How it was processed</summary><div id="live"></div></details>
+          </div>
+        </aside>
+
+        <footer class="st-bar">
+          <span class="st-keys" aria-hidden="true"><kbd>←</kbd><kbd>→</kbd> pages · <kbd>J</kbd><kbd>K</kbd> issues · <kbd>+</kbd><kbd>−</kbd> zoom</span>
+          <span class="spacer"></span>
+          <a class="btn sm ghost" href="${base}report.md?download=1">Report</a>
+          <a class="btn sm ghost" href="${base}extraction.xlsx?download=1">Excel</a>
+          <a class="btn sm ghost st-long" href="${base}result.json?download=1">JSON</a>
+          <button class="btn sm" id="rerun" type="button">Run again</button>
+        </footer>
+      </section>`;
+  }
+  function selectReaderFile(js, idx) {
+    js.vfi = idx;
+    js.hl = null; js.sel = null; js.vtab = null; js.page = 1; js.zoom = 1;
+    $$("[data-rfi]").forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.rfi === idx)));
+    drawViewer(js);
+    drawOverview(js);
+  }
+  function drawOverview(js) {
+    const box = $("#rdp-overview");
+    if (!box) return;
+    const { job, result } = js.data;
+    const summary = result.summary || job.summary || "";
+    const f = viewerFile(js);
+    const items = f ? fileFindings(js, f.file_id) : [];
+    js.issues = items;
+    box.innerHTML = `
+      ${summary ? `<section class="st-sec"><h2 class="st-h">Summary</h2><div class="rd-summary">${md(summary, citeText(js))}</div></section>` : ""}
+      <section class="st-sec">
+        <h2 class="st-h">Issues <span class="st-count">${items.length || ""}</span></h2>
+        ${items.length ? `<ol class="st-issues">${items.map((x, i) => `
+          <li class="st-icard rd-icard${js.issueIdx === i ? " on" : ""}" data-icard="${i}">
+            <button type="button" class="rd-ihead" data-issue="${i}"><span class="sev ${h(x.severity)}">${h(x.severity)}</span><strong>${h(x.title)}</strong></button>
+            ${x.detail ? `<p class="st-idetail">${richText(js, x.detail)}</p>` : ""}
+            ${x.recommendation ? `<p class="st-ifix">Suggested fix: ${richText(js, x.recommendation)}</p>` : ""}
+            ${x.review ? `<p class="st-ifix">You ${x.review.verdict === "agree" ? "agreed" : "dismissed it"}${x.review.reason ? `: ${h(x.review.reason)}` : ""}</p>` : ""}
+            ${(x.evidence || []).length ? `<div class="rd-cites">${citeChips(js, x.evidence)}</div>` : ""}
+          </li>`).join("")}</ol>` : `<p class="st-none">No issues found.</p>`}
+      </section>
+      <section class="st-sec rd-askcta">
+        <p class="st-hint">Have a question about this file?</p>
+        <button class="btn sm" type="button" data-goask>Ask about it</button>
+      </section>`;
+    $$("[data-issue]", box).forEach((b) => b.addEventListener("click", () => selectIssue(js, +b.dataset.issue)));
+    $("[data-goask]", box)?.addEventListener("click", () => setReaderTab(js, "ask", true));
+  }
+  function setReaderTab(js, k, focus) {
+    js.rtab = k;
+    localStorage.setItem("m2lab.readerTab", k);
+    $$("[data-rtab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.rtab === k)));
+    RD_TABS.forEach(([t]) => { const p = $(`#rdp-${t}`); if (p) p.hidden = t !== k; });
+    if (k === "ask") { drawAsk(js); if (focus) $("#rd-q")?.focus(); }
+  }
+
+  function askSuggestions(js) {
+    const f = viewerFile(js) || {};
+    const out = [];
+    if (f.doc_type === "engineering_drawing") out.push("Which revision is this drawing, and what changed?", "Which material and tolerances are specified?");
+    else if (f.doc_type === "receipt") out.push("What was bought, and how much tax was paid?");
+    else out.push("Summarise this document in five points", "What are the main conclusions?", "Which methods and data does it use?");
+    if ((js.issues || []).length) out.push("Explain the issues found, in plain words");
+    return out.slice(0, 4);
+  }
+  function drawAsk(js) {
+    const box = $("#rdp-ask");
+    if (!box) return;
+    const chat = docChats.get(js.id) || { turns: [] };
+    docChats.set(js.id, chat);
+    const f = viewerFile(js);
+    const keep = $("#rd-q")?.value || "";
+    box.innerHTML = `
+      <div class="rd-log" id="rd-log" aria-live="polite">
+        ${chat.turns.length ? chat.turns.map((t) => t.role === "user" ? `<div class="msg user">${h(t.text)}</div>`
+          : `<div class="msg bot md rd-ans">${t.pending ? '<p class="muted">Reading the document…</p>' : md(t.text, citeText(js))}
+              ${t.note ? `<p class="tiny muted">${h(t.note)}</p>` : ""}
+              ${(t.sources || []).length ? `<div class="rd-cites"><span class="tiny muted">Sources</span> ${citeChips(js, t.sources.map((x) => x.id))}</div>` : ""}</div>`).join("")
+          : `<div class="rd-hello"><p><strong>Ask about ${h(niceName(f ? f.name : js.data.job.name))}</strong></p>
+             <p class="st-hint">Answers use only this file and point to the page they came from.</p></div>`}
+      </div>
+      ${chat.turns.length ? "" : `<div class="rd-sugg">${askSuggestions(js).map((q) => `<button class="chip" type="button" data-q="${h(q)}">${h(q)}</button>`).join("")}</div>`}
+      <form class="rd-form" id="rd-form">
+        <label class="sr-only" for="rd-q">Your question</label>
+        <textarea id="rd-q" rows="2" maxlength="2000" placeholder="Ask a question about this file">${h(keep)}</textarea>
+        <button class="btn primary sm" type="submit" aria-label="Send">Ask</button>
+      </form>
+      ${chat.turns.length ? `<button class="linkish tiny" type="button" id="rd-clear">Clear the chat</button>` : ""}`;
+    const log = $("#rd-log");
+    log.scrollTop = log.scrollHeight;
+    const q = $("#rd-q");
+    $$("[data-q]", box).forEach((b) => b.addEventListener("click", () => sendAsk(js, b.dataset.q)));
+    $("#rd-form").addEventListener("submit", (e) => { e.preventDefault(); sendAsk(js, q.value); });
+    q.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendAsk(js, q.value); } });
+    $("#rd-clear")?.addEventListener("click", () => { docChats.delete(js.id); drawAsk(js); $("#rd-q")?.focus(); });
+  }
+  async function sendAsk(js, text) {
+    text = (text || "").trim();
+    const chat = docChats.get(js.id) || { turns: [] };
+    if (!text || chat.busy) return;
+    docChats.set(js.id, chat);
+    const history = chat.turns.filter((t) => !t.pending).slice(-6).map((t) => ({ role: t.role, content: t.text }));
+    chat.turns.push({ role: "user", text }, { role: "bot", text: "", pending: true });
+    chat.busy = true;
+    if ($("#rd-q")) $("#rd-q").value = "";
+    drawAsk(js);
+    const bot = chat.turns[chat.turns.length - 1];
+    try {
+      const r = await api(`/jobs/${enc(js.id)}/ask`, { method: "POST", body: { question: text, history, file_id: viewerFile(js)?.file_id || "" } });
+      Object.assign(bot, { text: r.answer || "", sources: r.sources || [], note: r.mode === "offline" ? "No model is connected, so these are the matching passages, not a written answer." : r.note || "", pending: false });
+    } catch (e) {
+      Object.assign(bot, { text: e.message, pending: false });
+    }
+    chat.busy = false;
+    if (pageJs === js) { drawAsk(js); $("#rd-q")?.focus({ preventScroll: true }); }
+  }
+  function bindReader(js) {
+    if (!$(".studio.reader")) return;
+    js.vfi = js.vfi || 0;
+    drawViewer(js);
+    drawOverview(js);
+    if (js.rtab === "ask") drawAsk(js);
+    $$("[data-rfi]").forEach((b) => b.addEventListener("click", () => selectReaderFile(js, +b.dataset.rfi)));
+    $$("[data-zoom]").forEach((b) => b.addEventListener("click", () => zoomBy(js, b.dataset.zoom === "fit" ? "fit" : +b.dataset.zoom)));
+    $$("[data-rtab]").forEach((b) => b.addEventListener("click", () => setReaderTab(js, b.dataset.rtab, b.dataset.rtab === "ask")));
+  }
+
   // ── forecasting: the agent's plan as an editable step list, and the result card ──
   function forecastPlanForms(plans) {
     if (!plans) return "";
@@ -1051,8 +1231,8 @@
     fa.innerHTML = `${f.viewable ? `<a class="st-ic" href="${src}" target="_blank" rel="noopener" aria-label="Open the original in a new tab" title="Open in new tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5"/></svg></a>` : ""}
       <a class="st-ic" href="${src}?download=1" aria-label="Download the original" title="Download"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></a>`;
     $$("[data-vtab]", views).forEach((b) => b.addEventListener("click", () => { js.vtab = b.dataset.vtab; drawViewer(js); }));
-    $("#st-zoom").hidden = js.vtab !== "pages";
-    $("#st-tools").hidden = js.vtab !== "pages";
+    if ($("#st-zoom")) $("#st-zoom").hidden = js.vtab !== "pages";
+    if ($("#st-tools")) $("#st-tools").hidden = js.vtab !== "pages";
     $(".studio")?.classList.toggle("no-strip", js.vtab !== "pages" || !(f.previews || []).length);
     const pages = f.previews || [];
     js.page = Math.min(Math.max(1, js.page || 1), Math.max(1, pages.length));
@@ -1112,7 +1292,7 @@
         const text = lines.filter((e) => e.kind === "text");
         const other = lines.filter((e) => e.kind !== "text");
         return `${text.length ? `<div class="doc-text">${text.map((e) => `<div class="doc-chunk" data-evl="${h(e.id)}"><span class="tiny muted">${h(e.loc)}</span><pre>${h(e.text)}</pre></div>`).join("")}</div>` : ""}
-          ${other.length ? `<details${text.length ? "" : " open"} class="ev-list"><summary class="small">Everything that was picked out (${other.length})</summary><ul class="plain">${other.map((e) => `<li data-evl="${h(e.id)}"><span class="chip">${h(e.id)}</span> ${h(e.text)} <span class="tiny muted">${h(e.loc)}</span></li>`).join("")}</ul></details>` : ""}`;
+          ${other.length ? `<details${text.length ? "" : " open"} class="ev-list"><summary class="small">Everything that was picked out (${other.length})</summary><ul class="plain">${other.map((e) => `<li data-evl="${h(e.id)}"><span class="chip">${h(evInfo(js, e.id).label)}</span> ${h(e.text)} <span class="tiny muted">${h(e.loc)}</span></li>`).join("")}</ul></details>` : ""}`;
       }
     }
   }
@@ -1128,8 +1308,8 @@
     layer.innerHTML = Object.entries(boxes).filter(([, b]) => b.page === js.page).map(([id, b]) => {
       const pad = 0.004;
       const cls = ["st-box", id === js.sel ? "on" : "", issueEv.has(id) ? "issue" : ""].join(" ");
-      return `<button type="button" class="${cls}" data-box="${h(id)}" title="${h(labelOf[id] || id)}" aria-label="${h(labelOf[id] || id)} on the page"
-        data-x="${b.x - pad}" data-y="${b.y - pad}" data-w="${b.w + 2 * pad}" data-h="${b.h + 2 * pad}">${id === js.sel ? `<span>${h(labelOf[id] || id.split(":").pop())}</span>` : ""}</button>`;
+      return `<button type="button" class="${cls}" data-box="${h(id)}" title="${h(labelOf[id] || evInfo(js, id).label)}" aria-label="${h(labelOf[id] || evInfo(js, id).label)} on the page"
+        data-x="${b.x - pad}" data-y="${b.y - pad}" data-w="${b.w + 2 * pad}" data-h="${b.h + 2 * pad}">${id === js.sel ? `<span>${h(labelOf[id] || evInfo(js, id).label)}</span>` : ""}</button>`;
     }).join("");
     // positions are set through the CSSOM (the CSP blocks inline style attributes)
     $$(".st-box", layer).forEach((el) => {
@@ -1211,8 +1391,9 @@
       if ((js.zoom || 1) === 1 && !opts.fromPage) { js.zoom = 2; if (!redraw) applyZoom(js); }
       if (redraw) drawViewer(js); else drawBoxes(js, f);
       const st = $("#viewer-status");
-      const loc = (f.evidence || {})[id];
-      if (st) st.textContent = `${labelFor(f, id)} · page ${box.page}${loc && !/^page \d+$/i.test(loc) ? ` · ${loc}` : ""}`;
+      const tbName = Object.entries(f.title_block || {}).find(([, v]) => v.evidence === id);
+      const lab = evInfo(js, id).label;
+      if (st) st.textContent = `${tbName ? `${tbName[0].replace(/_/g, " ")} · ` : ""}${/page/i.test(lab) ? lab : `${lab} · page ${box.page}`}`;
       if (opts.fromPage) {
         const fld = $(`.st-field.on`);
         if (fld) fld.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -1223,9 +1404,30 @@
     const tb = Object.entries(f.title_block || {}).find(([, v]) => v.evidence === id);
     return showInViewer(js, f.file_id, { ev: id, value: tb ? tb[1].value : "", loc: (f.evidence || {})[id], label: tb ? tb[0].replace(/_/g, " ") : id });
   }
+  /* Go to where a piece of evidence sits: its box, else its page, else its line in the text. */
+  function jumpTo(js, id) {
+    const i = evInfo(js, id);
+    if (!i.f) return false;
+    const files = (js.data.result && js.data.result.files) || [];
+    const ids = ((js.data.job.review || {}).files || files).map((x) => x.file_id);
+    const idx = ids.indexOf(i.f.file_id);
+    if (idx >= 0 && idx !== (js.vfi || 0)) { if (js.data.job.review) selectReviewFile(js, idx); else selectReaderFile(js, idx); }
+    const f = viewerFile(js);
+    if (!f) return false;
+    if (window.innerWidth <= 760) $("#viewer")?.scrollIntoView({ block: "start", behavior: "smooth" });
+    if ((f.boxes || {})[id] && (f.previews || []).length) return selectEvidence(js, id);
+    if (i.page && i.page <= (f.previews || []).length) {
+      js.sel = id; js.hl = null; js.vtab = "pages"; js.page = i.page;
+      drawViewer(js);
+      const st = $("#viewer-status");
+      if (st) st.textContent = `${i.label}${i.text ? `: “${i.text.replace(/\s+/g, " ").slice(0, 140)}${i.text.length > 140 ? "…" : ""}”` : ""}`;
+      return true;
+    }
+    return showInViewer(js, f.file_id, { ev: id, loc: i.loc, label: i.label });
+  }
   function labelFor(f, id) {
     const tb = Object.entries(f.title_block || {}).find(([, v]) => v.evidence === id);
-    return tb ? tb[0].replace(/_/g, " ") : id.split(":").pop();
+    return tb ? tb[0].replace(/_/g, " ") : evInfo(pageJs, id).label;
   }
 
   /* Highlight a value (or one evidence line) in the shown text, without innerHTML. */
@@ -1447,8 +1649,8 @@
         <button type="button" class="st-issue" data-issue="${i}" data-evs="${h((x.evidence || []).join(" "))}">
           <span class="sev ${h(x.severity)}">${h(x.severity)}</span>
           <strong>${h(x.title)}</strong>
-          ${x.detail ? `<span class="st-idetail">${h(x.detail)}</span>` : ""}
-          ${x.recommendation ? `<span class="st-ifix">Suggested fix: ${h(x.recommendation)}</span>` : ""}
+          ${x.detail ? `<span class="st-idetail">${richText(js, x.detail, true)}</span>` : ""}
+          ${x.recommendation ? `<span class="st-ifix">Suggested fix: ${richText(js, x.recommendation, true)}</span>` : ""}
           ${nMarks ? `<span class="st-inotes">${nMarks} note${nMarks > 1 ? "s" : ""} on the page</span>` : ""}
         </button>
         ${x.id ? `<div class="st-verdict" role="group" aria-label="Your verdict on this issue">
@@ -1481,7 +1683,7 @@
     $(`.st-icard[data-icard="${js.issueIdx}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     const f = viewerFile(js);
     const ev = (x.evidence || []).find((e) => (f.boxes || {})[e]) || (x.evidence || [])[0];
-    if (ev) selectEvidence(js, ev);
+    if (ev) jumpTo(js, ev);
     $$(".st-icard").forEach((b) => b.classList.toggle("on", +b.dataset.icard === js.issueIdx));
     updateProgress(js);
   }
@@ -1503,7 +1705,7 @@
   }
 
   function bindReview(js) {
-    if (!$(".studio")) return;
+    if (!$(".studio") || $(".studio.reader")) return;
     js.vfi = js.vfi || 0;
     drawViewer(js);
     drawIssues(js);
@@ -1551,19 +1753,63 @@
     else if (k === "n" || k === "N") setTool(js, "pin");
     else if (k === "b" || k === "B") setTool(js, "box");
     else if (k === "Escape") { closePop(js); setTool(js, "select"); }
-    else if (k === "a" || k === "A") { $("#approve")?.focus(); toast(studioJob && studioJob.data.job.review && studioJob.data.job.review.forecast_plans ? "Press Enter to approve and run the forecast." : "Press Enter to approve and publish."); }
+    else if ((k === "a" || k === "A") && $("#approve")) { $("#approve").focus(); toast(studioJob && studioJob.data.job.review && studioJob.data.job.review.forecast_plans ? "Press Enter to approve and run the forecast." : "Press Enter to approve and publish."); }
   });
 
-  function findingsCard(result) {
+  /* ── citations: evidence ids (F1:T27) shown as places a person understands ── */
+  const EV_ID = /F\d{1,4}:[A-Z]{1,3}\d{1,5}/;
+  const KIND_NAMES = { table: "Table", title_block: "Title block", note: "Note", dimension: "Dimension", bom_row: "Parts list",
+    revision: "Revision table", image: "Image", receipt_field: "Receipt" };
+  function evInfo(js, id) {
+    const files = (js && js.data.result && js.data.result.files) || [];
+    const f = files.find((x) => id.startsWith(`${x.file_id}:`));
+    if (!f) return { label: "Source", id };
+    const box = (f.boxes || {})[id];
+    const loc = (f.evidence || {})[id] || "";
+    const line = (f.evidence_lines || []).find((e) => e.id === id);
+    const m = loc.match(/\bpage\s+(\d+)/i);
+    const page = (f.pages || {})[id] || (box && box.page) || (m ? +m[1] : null);
+    let label = (f.labels || {})[id];
+    if (!label) {
+      const kind = line && KIND_NAMES[line.kind];
+      if (page) label = `Page ${page}${kind ? ` · ${kind}` : ""}`;
+      else if (loc && !/^table$/i.test(loc)) label = loc.charAt(0).toUpperCase() + loc.slice(1);
+      else label = kind || "Source";
+    }
+    if (files.length > 1) label = `${niceName(f.name).slice(0, 24)} · ${label}`;
+    return { id, f, page, box, loc, label, text: line ? line.text : "" };
+  }
+  function citeChip(js, id, inert) {
+    const i = evInfo(js, id);
+    return inert ? `<span class="cite inert">${h(i.label)}</span>`
+      : `<button class="cite" type="button" data-ev="${h(id)}" title="Show it in the document">${h(i.label)}</button>`;
+  }
+  // one chip per place: two passages on the same page read as one "Page 4"
+  function citeChips(js, ids, inert) {
+    const seen = new Set();
+    return (ids || []).filter((id) => { const l = evInfo(js, id).label; if (seen.has(l)) return false; seen.add(l); return true; })
+      .map((id) => citeChip(js, id, inert)).join(" ");
+  }
+  // swap ids written inside escaped text, e.g. "(F1:T27)" or "[F1:T3, F1:T4]", for chips
+  function citeText(js, inert) {
+    const list = new RegExp(`[(\\[]\\s*(${EV_ID.source}(?:\\s*[,;]\\s*${EV_ID.source})*)\\s*[)\\]]`, "g");
+    const bare = new RegExp(`\\b(${EV_ID.source})\\b`, "g");
+    return (escaped) => escaped
+      .replace(list, (_, ids) => citeChips(js, ids.split(/\s*[,;]\s*/), inert))
+      .replace(bare, (m0, id, off, str) => (str.slice(Math.max(0, off - 9), off).includes("data-ev=") ? m0 : citeChip(js, id, inert)));
+  }
+  const richText = (js, text, inert) => citeText(js, inert)(h(text));
+
+  function findingsCard(result, js) {
     const order = { critical: 0, major: 1, minor: 2, info: 3 };
     const fs = [...(result.findings || [])].sort((a, b) => order[a.severity] - order[b.severity]);
     if (!fs.length) return `<div class="card"><h3>Findings</h3><p class="muted">No issues found.</p></div>`;
     return `<div class="card"><h3>Findings (${fs.length})</h3>${result.pending ? '<p class="small muted">Found so far. Nothing is saved until you decide.</p>' : ""}${fs.map((f) => `
       <div class="finding">
         <div class="row"><span class="sev ${h(f.severity)}">${h(f.severity)}</span><strong>${h(f.title)}</strong>${f.origin === "agent" ? '<span class="chip">agent</span>' : ""}</div>
-        ${f.detail ? `<p>${h(f.detail)}</p>` : ""}
-        ${f.recommendation ? `<p class="small"><strong>Suggested fix:</strong> ${h(f.recommendation)}</p>` : ""}
-        <div class="row">${(f.evidence || []).map((e) => `<button class="cite" type="button" data-ev="${h(e)}">${h(e)}</button>`).join("")}</div>
+        ${f.detail ? `<p>${richText(js, f.detail)}</p>` : ""}
+        ${f.recommendation ? `<p class="small"><strong>Suggested fix:</strong> ${richText(js, f.recommendation)}</p>` : ""}
+        <div class="row">${citeChips(js, f.evidence)}</div>
       </div>`).join("")}</div>`;
   }
 
@@ -1588,8 +1834,8 @@
 
   function table(rows, cols) {
     if (!rows.length) return `<p class="muted">Nothing found.</p>`;
-    return `<div class="table-wrap"><table><thead><tr>${cols.map((c) => `<th>${h(c.replace(/_/g, " "))}</th>`).join("")}</tr></thead>
-      <tbody>${rows.map((r) => `<tr>${cols.map((c) => `<td>${c === "evidence" ? `<button class="cite" type="button" data-ev="${h(r[c])}">${h(r[c])}</button>` : h(typeof r[c] === "object" && r[c] !== null ? JSON.stringify(r[c]) : r[c])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+    return `<div class="table-wrap"><table><thead><tr>${cols.map((c) => `<th>${h(c === "evidence" ? "source" : c.replace(/_/g, " "))}</th>`).join("")}</tr></thead>
+      <tbody>${rows.map((r) => `<tr>${cols.map((c) => `<td>${c === "evidence" ? (r[c] ? citeChip(pageJs, r[c]) : "") : h(typeof r[c] === "object" && r[c] !== null ? JSON.stringify(r[c]) : r[c])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
   }
 
   function tabBody(js, f) {
@@ -1644,6 +1890,7 @@
     $$("[data-fi]").forEach((b) => b.addEventListener("click", () => { js.fileIdx = +b.dataset.fi; refreshExtract(js); }));
     main.addEventListener("click", evidenceClick(js));
     bindReview(js);
+    bindReader(js);
     $("#approve")?.addEventListener("click", () => decide(js, "approve"));
     $("#reject")?.addEventListener("click", () => decide(js, "reject"));
     $("#rerun")?.addEventListener("click", async () => {
@@ -1666,12 +1913,9 @@
       const b = ev.target.closest("[data-ev]");
       if (!b) return;
       const id = b.dataset.ev;
-      const done = (js.data.result && js.data.result.files) || [];
-      const files = done.length ? done : ((js.data.job.review && js.data.job.review.files) || []).map((x) => ({ ...x, evidence: x.evidence || {} }));
-      const f = files.find((x) => id.startsWith(x.file_id + ":"));
-      const loc = f && f.evidence[id];
-      if (f && $("#viewer") && showInViewer(js, f.file_id, { ev: id, loc, label: id })) return;
-      toast(loc ? `${id}: ${f.name}, ${loc}` : `${id}: source location not available`);
+      if ($("#viewer") && jumpTo(js, id)) return;
+      const i = evInfo(js, id);
+      toast(i.f ? `${i.label} in ${niceName(i.f.name)}` : "Where this came from is not known.");
     };
     return evidenceHandler;
   }
@@ -1744,8 +1988,31 @@
   }
 
   // ── ask: projects, saved chats, and the work running beside them ──────────
-  const chat = { id: null, saved: true, history: [], turns: [] };
-  const newChatState = () => Object.assign(chat, { id: null, saved: curProject().keep_history, history: [], turns: [] });
+  const chat = { id: null, saved: true, history: [], turns: [], focus: null };
+  const newChatState = () => Object.assign(chat, { id: null, saved: curProject().keep_history, history: [], turns: [], focus: null });
+  let wsJobs = [];
+  /* Point the chat at one finished file: answers then come from that file only and cite its pages. */
+  async function setFocus(id) {
+    if (!id) { chat.focus = null; drawScope(); return; }
+    let data;
+    try { data = await api(`/jobs/${enc(id)}`); } catch (e) { toast(e.message); return; }
+    if (!data.result || !(data.result.files || []).length) { toast("That file has nothing to ask about yet. Wait until it is done."); return; }
+    chat.focus = { id, name: niceName(data.job.name), js: { id, data } };
+    drawScope();
+    $("#q")?.focus();
+    announce(`Asking about ${chat.focus.name}`);
+  }
+  function drawScope() {
+    const box = $("#ws-scope");
+    if (!box) return;
+    const f = chat.focus;
+    box.hidden = !f;
+    box.innerHTML = f ? `<span class="ws-scope-l">Asking about</span> <a href="#/job/${enc(f.id)}" class="ws-scope-n" title="Open the file">${h(f.name)}</a>
+      <button type="button" class="ws-scope-x" id="ws-unscope" aria-label="Stop asking about ${h(f.name)}, ask all files">×</button>` : "";
+    $("#ws-unscope")?.addEventListener("click", () => { chat.focus = null; drawScope(); $("#q").focus(); });
+    const q = $("#q");
+    if (q) q.placeholder = f ? "Ask about this file…" : `Ask about ${curProject().builtin ? "your files" : curProject().name}… Type @ to pick one file`;
+  }
   async function viewAsk(r) {
     await loadProjects();
     if (chat.project !== proj.id) { newChatState(); chat.project = proj.id; }
@@ -1766,11 +2033,13 @@
         <section class="ws-main ask-wrap" id="ws-main">
           <div id="thread" class="thread" aria-live="polite"></div>
           <form class="composer" id="ask-form">
+            <div class="ws-scope" id="ws-scope" hidden></div>
+            <ul class="ws-mention" id="ws-mention" role="listbox" aria-label="Files you can ask about" hidden></ul>
             <label class="ws-attach" title="Add files to this project"><span class="sr-only">Add files to this project</span>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/></svg>
               <input type="file" id="ws-files" multiple accept="${h(exts)}" class="sr-only"></label>
             <label for="q" class="sr-only">Ask a question</label>
-            <textarea id="q" rows="1" placeholder="Ask about ${h(curProject().builtin ? "your files" : curProject().name)}…" title="Ask a question, or drop files here to add them"></textarea>
+            <textarea id="q" rows="1" placeholder="Ask about ${h(curProject().builtin ? "your files" : curProject().name)}… Type @ to pick one file" title="Ask a question. Drop a file from the list on the right to ask about it, or drop new files to add them" aria-autocomplete="list" aria-controls="ws-mention"></textarea>
             <button class="btn primary" type="submit" aria-label="Send">Ask</button>
           </form>
         </section>
@@ -1796,15 +2065,39 @@
     drawWork();
     every(2500, drawWork);
     const q = $("#q");
-    q.addEventListener("input", () => { q.style.height = "auto"; q.style.height = Math.min(200, q.scrollHeight) + "px"; });
-    q.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#ask-form").requestSubmit(); } });
+    q.addEventListener("input", () => { q.style.height = "auto"; q.style.height = Math.min(200, q.scrollHeight) + "px"; drawMention(); });
+    q.addEventListener("keydown", (e) => {
+      const menu = $("#ws-mention");
+      if (!menu.hidden) {
+        const opts = $$("[data-mj]", menu);
+        let i = opts.findIndex((o) => o.getAttribute("aria-selected") === "true");
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); i = (i + (e.key === "ArrowDown" ? 1 : -1) + opts.length) % opts.length; opts.forEach((o, k) => o.setAttribute("aria-selected", String(k === i))); return; }
+        if ((e.key === "Enter" || e.key === "Tab") && opts[i]) { e.preventDefault(); pickMention(opts[i].dataset.mj); return; }
+        if (e.key === "Escape") { e.preventDefault(); menu.hidden = true; return; }
+      }
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#ask-form").requestSubmit(); }
+    });
+    q.addEventListener("blur", () => setTimeout(() => { const m = $("#ws-mention"); if (m) m.hidden = true; }, 150));
+    drawScope();
+    if (r.q.get("job")) { const jid = r.q.get("job"); history.replaceState(null, "", "#/ask"); newChatState(); setFocus(jid).then(() => drawThread()); }
     $("#ask-form").addEventListener("submit", (e) => { e.preventDefault(); send(q.value); });
     $("#ws-files").addEventListener("change", (e) => { upload(Array.from(e.target.files)).then(drawWork); });
     const wsMain = $("#ws-main");
     ["dragenter", "dragover"].forEach((t) => wsMain.addEventListener(t, (e) => { e.preventDefault(); wsMain.classList.add("over"); }));
     ["dragleave", "drop"].forEach((t) => wsMain.addEventListener(t, () => wsMain.classList.remove("over")));
-    wsMain.addEventListener("drop", (e) => { e.preventDefault(); upload(Array.from(e.dataTransfer.files)).then(drawWork); });
+    wsMain.addEventListener("drop", (e) => {
+      e.preventDefault();
+      const jid = e.dataTransfer.getData("application/x-m2lab-job");
+      if (jid) { setFocus(jid); return; }
+      upload(Array.from(e.dataTransfer.files)).then(drawWork);
+    });
     $("#thread").addEventListener("click", (e) => {
+      const ev = e.target.closest("[data-ev]");
+      if (ev) {
+        const turn = chat.turns[+ev.closest("[data-turn]").dataset.turn];
+        if (turn && turn.job) location.hash = `#/job/${enc(turn.job.id)}?ev=${enc(ev.dataset.ev)}`;
+        return;
+      }
       const c = e.target.closest("[data-cite]");
       if (!c) return;
       const turn = chat.turns[+c.closest("[data-turn]").dataset.turn];
@@ -1813,6 +2106,29 @@
     });
     const pre = r.q.get("q");
     if (pre) { history.replaceState(null, "", "#/ask"); send(pre); } else q.focus();
+  }
+
+  function mentionQuery() {
+    const q = $("#q");
+    const upto = q.value.slice(0, q.selectionStart);
+    const m = /(^|\s)@([^@\n]{0,40})$/.exec(upto);
+    return m ? { text: m[2].toLowerCase(), start: upto.length - m[2].length - 1 } : null;
+  }
+  function drawMention() {
+    const menu = $("#ws-mention");
+    if (!menu) return;
+    const mq = mentionQuery();
+    const list = mq ? wsJobs.filter((j) => askable(j) && niceName(j.name).toLowerCase().includes(mq.text)).slice(0, 8) : [];
+    menu.hidden = !list.length;
+    menu.innerHTML = list.map((j, i) => `<li role="option" data-mj="${h(j.id)}" aria-selected="${i === 0}"><span class="dot done" aria-hidden="true"></span>${h(niceName(j.name))}<small>${h(ago(j.updated_at))}</small></li>`).join("");
+    $$("[data-mj]", menu).forEach((li) => li.addEventListener("mousedown", (e) => { e.preventDefault(); pickMention(li.dataset.mj); }));
+  }
+  function pickMention(id) {
+    const q = $("#q");
+    const mq = mentionQuery();
+    if (mq) q.value = (q.value.slice(0, mq.start) + q.value.slice(q.selectionStart)).replace(/\s{2,}/g, " ");
+    $("#ws-mention").hidden = true;
+    setFocus(id);
   }
 
   async function drawChats() {
@@ -1830,7 +2146,12 @@
       e.preventDefault();
       try {
         const c = await api(`/chats/${enc(a.dataset.chat)}`);
-        Object.assign(chat, { id: c.id, saved: c.saved, history: [], turns: c.messages.map((m) => (m.role === "user" ? { role: "user", text: m.text } : { role: "bot", text: m.text || "No answer came back from the model. Ask again to get one.", sources: m.sources, suggestions: m.suggestions, note: m.mode === "offline" ? "No model connected: these are the matching facts, not a summary." : m.note })) });
+        const jobs = {};
+        for (const jid of new Set(c.messages.map((m) => m.job_id).filter(Boolean))) {
+          try { jobs[jid] = { id: jid, data: await api(`/jobs/${enc(jid)}`) }; } catch { /* the job was deleted */ }
+        }
+        Object.assign(chat, { id: c.id, saved: c.saved, history: [], focus: null, turns: c.messages.map((m) => (m.role === "user" ? { role: "user", text: m.text } : { role: "bot", text: m.text || "No answer came back from the model. Ask again to get one.", sources: m.sources, suggestions: m.suggestions, job: jobs[m.job_id] || null, note: m.mode === "offline" ? "No model connected: these are the matching facts, not a summary." : m.note })) });
+        drawScope();
         $("#ws-temp").checked = !chat.saved;
         drawThread(); drawChats();
       } catch (err) { toast(err.message); }
@@ -1889,6 +2210,7 @@
     try { jobs = await api(`/jobs?limit=60&project=${enc(proj.id)}`); } catch { return; }
     if (!box.isConnected) return;
     jobs = collapseRepeats(jobs).map((g) => g.job);
+    if (!opts.activeOnly) wsJobs = jobs;
     const running = jobs.filter((j) => RUNNING.has(j.status) || j.status === "needs_review");
     if (opts.activeOnly) jobs = jobs.filter((j) => RUNNING.has(j.status));  // reviews are already listed on the left
     $("#ws-count").textContent = opts.activeOnly ? (jobs.length || "") : running.length ? `${running.length} active` : jobs.length ? `${jobs.length}` : "";
@@ -1911,17 +2233,26 @@
         detail = `<ol class="ws-evs">${evs.filter((e) => !["step", "recipe"].includes(e.kind)).slice(-5).map((e) => `<li><time>${h(clock(e.ts))}</time> ${h(e.title)}</li>`).join("")}</ol>
           <a class="btn sm${j.status === "needs_review" ? " primary" : ""}" href="#/job/${enc(j.id)}">${j.status === "needs_review" ? "Review now" : "Open"}</a>`;
       }
-      return `<li class="ws-job${j.status === "needs_review" ? " attention" : ""}${wsOpen.has(j.id) ? " open" : ""}">
+      const ask = askable(j) && !opts.activeOnly;
+      return `<li class="ws-job${j.status === "needs_review" ? " attention" : ""}${wsOpen.has(j.id) ? " open" : ""}${ask ? " askable" : ""}"${ask ? ` draggable="true" data-dragjob="${h(j.id)}" title="Drag onto the chat to ask about it"` : ""}>
         <button type="button" class="ws-jhead" data-wsj="${h(j.id)}" aria-expanded="${wsOpen.has(j.id)}">
           <span class="dot ${h(dot)}" aria-hidden="true"></span>
           <span class="ws-jname">${h(niceName(j.name))}</span>
           <span class="ws-jtime">${h(ago(j.updated_at))}</span>
           <span class="ws-jstat">${h(j.status_text)}${sev ? " " + sev : ""}</span>
           <span class="ws-bar" aria-hidden="true"><i class="w${Math.round(pct / 5) * 5}"></i></span>
-        </button>${RUNNING.has(j.status) && j.status !== "stopping" ? `<button class="ws-stop" type="button" data-stop="${h(j.id)}" title="Stop processing this file">Stop</button>` : ""}${detail}</li>`;
+        </button>${RUNNING.has(j.status) && j.status !== "stopping" ? `<button class="ws-stop" type="button" data-stop="${h(j.id)}" title="Stop processing this file">Stop</button>` : ""}${ask ? `<button type="button" class="ws-ask" data-wsask="${h(j.id)}" aria-label="Ask about ${h(niceName(j.name))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v10H9l-4 4z"/></svg>Ask</button>` : ""}${detail}</li>`;
     }));
     if (!box.isConnected) return;
     box.innerHTML = html.join("");
+    $$("[data-wsask]", box).forEach((b) => b.addEventListener("click", () => {
+      if (route().name === "ask") setFocus(b.dataset.wsask); else location.hash = `#/ask?job=${enc(b.dataset.wsask)}`;
+    }));
+    $$("[data-dragjob]", box).forEach((li) => li.addEventListener("dragstart", (e) => {
+      e.dataTransfer.setData("application/x-m2lab-job", li.dataset.dragjob);
+      e.dataTransfer.setData("text/plain", $(".ws-jname", li).textContent);
+      e.dataTransfer.effectAllowed = "link";
+    }));
     $$("[data-wsj]", box).forEach((b) => b.addEventListener("click", () => {
       const id = b.dataset.wsj;
       wsOpen.has(id) ? wsOpen.delete(id) : wsOpen.add(id);
@@ -1933,6 +2264,13 @@
   function drawThread() {
     const t = $("#thread");
     if (!t) return;
+    if (!chat.turns.length && chat.focus) {
+      const f = chat.focus;
+      t.innerHTML = `<div class="hello"><h1>${h(f.name)}</h1>
+        <p class="muted">Answers use only this file and point to the page they came from. Remove it above the box to ask all your files.</p>
+        <div class="suggest">${["Summarise this document in five points", "What are the main conclusions?", "Which methods and data does it use?"].map((s2) => `<button class="chip" type="button" data-ask="${h(s2)}">${h(s2)}</button>`).join("")}</div></div>`;
+      return;
+    }
     if (!chat.turns.length) {
       const g = app.state.graph.nodes || {};
       const n = Object.values(g).reduce((a, b) => a + b, 0);
@@ -1946,6 +2284,9 @@
     }
     t.innerHTML = chat.turns.map((x, i) => x.role === "user"
       ? `<div class="msg user">${h(x.text)}</div>`
+      : x.job ? `<div class="msg bot md" data-turn="${i}"><p class="tiny muted">About ${h(niceName(x.job.data.job.name))}</p>${x.pending ? '<p class="muted">Reading the document…</p>' : md(x.text, citeText(x.job))}
+          ${x.note ? `<p class="small muted">${h(x.note)}</p>` : ""}
+          ${(x.sources || []).length ? `<div class="rd-cites"><span class="tiny muted">Sources</span> ${citeChips(x.job, x.sources.map((s2) => s2.id))}</div>` : ""}</div>`
       : `<div class="msg bot md" data-turn="${i}">${x.pending ? '<p class="muted">Looking through your files…</p>' : md(x.text)}
           ${x.note ? `<p class="small muted">${h(x.note)}</p>` : ""}
           ${(x.sources || []).length ? `<details><summary>${x.sources.length} source(s)</summary><ul class="small">${x.sources.map((s) => `<li><span class="cite">${h(s.ref)}</span> ${h(s.label)}${s.where ? ` · <span class="muted">${h(s.where)}</span>` : ""}</li>`).join("")}</ul></details>` : ""}
@@ -1961,9 +2302,19 @@
       try { const c = await api(`/projects/${enc(proj.id)}/chats`, { method: "POST", body: { saved: chat.saved } }); chat.id = c.id; } catch { /* ask anyway */ }
     }
     chat.turns.push({ role: "user", text });
-    const bot = { role: "bot", pending: true };
+    const focus = chat.focus;
+    const bot = { role: "bot", pending: true, job: focus ? focus.js : null };
     chat.turns.push(bot);
     drawThread();
+    if (focus) {
+      try {
+        const r = await api(`/jobs/${enc(focus.id)}/ask`, { method: "POST", body: { question: text, history: chat.history.slice(-6), chat_id: chat.id } });
+        Object.assign(bot, { pending: false, text: r.answer, sources: r.sources, note: r.mode === "offline" ? "No model is connected, so these are the matching passages, not a written answer." : r.note || "" });
+        chat.history.push({ role: "user", content: text }, { role: "assistant", content: r.answer });
+      } catch (e) { Object.assign(bot, { pending: false, text: e.message }); }
+      drawThread(); drawChats(); announce("Answer ready");
+      return;
+    }
     try {
       const r = await api("/ask", { method: "POST", body: { question: text, project: proj.id, chat_id: chat.id, history: chat.saved ? [] : chat.history } });
       Object.assign(bot, { pending: false, text: r.answer || "No answer came back from the model. Try again, or pick another model in Settings.", sources: r.sources, suggestions: r.suggestions, note: r.mode === "offline" ? "No model connected: these are the matching facts, not a summary." : r.note || "" });
