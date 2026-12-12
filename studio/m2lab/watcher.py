@@ -42,6 +42,17 @@ class InboxError(ValueError):
     pass
 
 
+PROJECT_MARKER = ".m2lab-project"
+
+
+def is_project_folder(path: Path) -> bool:
+    """A project folder (it has a marker file): each file or folder inside it is a separate drop."""
+    try:
+        return path.is_dir() and not path.is_symlink() and (path / PROJECT_MARKER).is_file()
+    except OSError:
+        return False
+
+
 def safe_entries(settings: Settings, entry: Path) -> tuple[list[tuple[str, str]], list[str]]:
     """Files to process for an inbox entry, plus reasons for anything skipped.
 
@@ -148,7 +159,10 @@ class Inbox:
             return None
         if not rel.parts:
             return None
-        return self.s.inbox / rel.parts[0]
+        top = self.s.inbox / rel.parts[0]
+        if is_project_folder(top):  # a project folder holds many drops: each child is its own job
+            return top / rel.parts[1] if len(rel.parts) > 1 else None
+        return top
 
     def touch(self, path: Path) -> None:
         entry = self.top_entry(path)
@@ -159,7 +173,13 @@ class Inbox:
 
     def scan_existing(self) -> None:
         for entry in sorted(self.s.inbox.iterdir()):
-            if not IGNORED.search(entry.name):
+            if IGNORED.search(entry.name):
+                continue
+            if is_project_folder(entry):
+                for child in sorted(entry.iterdir()):
+                    if not IGNORED.search(child.name):
+                        self.touch(child)
+            else:
                 self.touch(entry)
 
     def settle(self) -> None:

@@ -97,7 +97,7 @@
 
   async function render() {
     stopTimers();
-    main.classList.remove("is-studio");
+    main.classList.remove("is-studio", "is-ws");
     studioJob = null;
     const r = route();
     $$(".nav").forEach((a) => a.toggleAttribute("aria-current", false));
@@ -212,10 +212,11 @@
   const TERMINAL = new Set(["done", "rejected", "skipped", "failed"]);
   const RUNNING = new Set(["queued", "extracting", "checking", "thinking", "publishing"]);
 
-  function viewInbox() {
+  async function viewInbox() {
     const exts = app.state.allowed_extensions.join(",");
+    await loadProjects();
     main.innerHTML = `
-      <h1>Inbox</h1>
+      <div class="row inbox-head"><h1>Inbox</h1><span class="spacer"></span>${projectSelect("inbox-proj")}</div>
       <p class="lede">Drop anything here. The agent works out what each file is, checks it, and tells you what it found.</p>
       <div class="drop" id="drop">
         <div class="big">Drop files or a folder</div>
@@ -231,6 +232,7 @@
     ["dragleave", "drop"].forEach((t) => drop.addEventListener(t, () => drop.classList.remove("over")));
     drop.addEventListener("drop", (e) => { e.preventDefault(); upload(Array.from(e.dataTransfer.files)); });
     $("#pick").addEventListener("change", (e) => upload(Array.from(e.target.files)));
+    bindProjectSelect($("#inbox-proj"), () => render());
     drawJobs();
     every(2500, drawJobs);
   }
@@ -239,6 +241,7 @@
     if (!files.length) return;
     const fd = new FormData();
     files.forEach((f) => fd.append("files", f, f.name));
+    if (proj.id !== "all") fd.append("project", proj.id);
     if (files.length > 1) {
       const d = new Date();
       fd.append("folder", `drop-${d.toISOString().slice(0, 16).replace(/[-:T]/g, "")}`);
@@ -256,21 +259,23 @@
     const box = $("#jobs");
     if (!box) return;
     let jobs;
-    try { jobs = await api("/jobs"); } catch { return; }
+    let all;
+    try { all = await api("/jobs"); } catch { return; }
     if (!box.isConnected) return; // the user moved to another page meanwhile
-    const nReview = jobs.filter((j) => j.status === "needs_review").length;
+    jobs = proj.id === "all" ? all : all.filter((j) => j.project === proj.id);
+    const nReview = all.filter((j) => j.status === "needs_review").length;
     const b = $("#badge-review");
     b.hidden = !nReview; b.textContent = nReview;
     if (!jobs.length) {
       box.innerHTML = `
         <div class="empty card">
           <h2>Nothing here yet</h2>
-          <p>Drop a file above, or put files in <span class="mono">${h(app.state.settings.inbox_label || app.state.settings.inbox)}</span>.</p>
+          <p>Drop a file above, or put files in <span class="mono">${h((app.state.settings.inbox_label || app.state.settings.inbox) + (curProject().builtin ? "" : "/" + curProject().folder))}</span>.</p>
           <p><button class="btn" id="try" type="button">Try with sample files</button></p>
         </div>`;
       $("#try", box).addEventListener("click", async (ev) => {
         ev.target.disabled = true;
-        try { await api("/samples", { method: "POST" }); toast("Sample files added. Watch them being processed."); drawJobs(); }
+        try { await api("/samples", { method: "POST", body: { project: proj.id } }); toast("Sample files added. Watch them being processed."); drawJobs(); }
         catch (e) { toast(e.message); ev.target.disabled = false; }
       });
       return;
@@ -1550,23 +1555,117 @@
     } catch (e) { toast(e.message); }
   }
 
-  // ── ask ───────────────────────────────────────────────────────────────────
-  const chat = { history: [], turns: [] };
-  function viewAsk(r) {
+  // ── projects ──────────────────────────────────────────────────────────────
+  /* A project is a folder in the inbox plus its chats. "All files" is the whole inbox. */
+  const proj = { list: [], id: localStorage.getItem("m2lab.project") || "all" };
+  async function loadProjects() {
+    try { proj.list = await api("/projects"); } catch { proj.list = [{ id: "all", name: "All files", builtin: true, keep_history: true }]; }
+    if (!proj.list.find((p) => p.id === proj.id)) proj.id = "all";
+    return proj.list;
+  }
+  const curProject = () => proj.list.find((p) => p.id === proj.id) || proj.list[0] || { id: "all", name: "All files", builtin: true, keep_history: true };
+  function setProject(id) { proj.id = id; localStorage.setItem("m2lab.project", id); }
+  function projectSelect(id = "proj-sel") {
+    return `<label class="proj-pick"><span class="sr-only">Project</span>
+      <select id="${id}" aria-label="Project">${proj.list.map((p) => `<option value="${h(p.id)}"${p.id === proj.id ? " selected" : ""}>${h(p.name)}</option>`).join("")}
+        <option value="__new">+ New project…</option></select></label>`;
+  }
+  function bindProjectSelect(sel, onChange) {
+    sel.addEventListener("change", async () => {
+      if (sel.value === "__new") {
+        sel.value = proj.id;
+        const name = await askText("New project", "Name it after the work, for example “Pump redesign” or “Lisbon trip”. Its files go in a folder of the same name in your inbox.", "Create project");
+        if (!name) return;
+        try {
+          const p = await api("/projects", { method: "POST", body: { name } });
+          await loadProjects(); setProject(p.id);
+          toast(`Project “${p.name}” created. Files you add now go to its folder.`);
+        } catch (e) { toast(e.message); return; }
+      } else setProject(sel.value);
+      onChange();
+    });
+  }
+  /* A small in-page prompt (no browser dialogs). Resolves to the text, or "" when cancelled. */
+  function askText(title, help, okLabel, value = "") {
+    return new Promise((resolve) => {
+      const d = document.createElement("div");
+      d.className = "sheet";
+      d.innerHTML = `<form class="card sheet-card stack" role="dialog" aria-modal="true" aria-labelledby="sheet-h">
+          <h2 id="sheet-h">${h(title)}</h2>${help ? `<p class="small muted">${h(help)}</p>` : ""}
+          <input type="text" maxlength="80" value="${h(value)}" aria-labelledby="sheet-h">
+          <div class="row"><button class="btn primary" type="submit">${h(okLabel)}</button><button class="btn ghost" type="button" data-x>Cancel</button></div>
+        </form>`;
+      document.body.appendChild(d);
+      const inp = $("input", d);
+      const done = (v) => { d.remove(); resolve(v); };
+      $("form", d).addEventListener("submit", (e) => { e.preventDefault(); done(inp.value.trim()); });
+      $("[data-x]", d).addEventListener("click", () => done(""));
+      d.addEventListener("keydown", (e) => { if (e.key === "Escape") done(""); });
+      inp.focus(); inp.select();
+    });
+  }
+
+  // ── ask: projects, saved chats, and the work running beside them ──────────
+  const chat = { id: null, saved: true, history: [], turns: [] };
+  const newChatState = () => Object.assign(chat, { id: null, saved: curProject().keep_history, history: [], turns: [] });
+  async function viewAsk(r) {
+    await loadProjects();
+    if (chat.project !== proj.id) { newChatState(); chat.project = proj.id; }
+    const exts = app.state.allowed_extensions.join(",");
+    main.classList.add("is-ws");
     main.innerHTML = `
-      <div class="ask-wrap">
-        <div id="thread" class="thread" aria-live="polite"></div>
-        <form class="composer" id="ask-form">
-          <label for="q" class="sr-only">Ask a question</label>
-          <textarea id="q" rows="1" placeholder="Ask about your files…"></textarea>
-          <button class="btn primary" type="submit" aria-label="Send">Ask</button>
-        </form>
+      <div class="ws">
+        <aside class="ws-left" aria-label="Project and chats">
+          ${projectSelect("ws-proj")}
+          <button class="btn primary ws-newchat" id="ws-new" type="button">New chat</button>
+          <details class="ws-hist" id="ws-hist" open>
+            <summary class="ws-h">Chats</summary>
+            <label class="ws-temp small"><input type="checkbox" id="ws-temp"${chat.saved ? "" : " checked"}> Temporary chat <span class="muted">(not saved)</span></label>
+            <ol class="ws-chats" id="ws-chats"></ol>
+            <details class="ws-pset small"><summary>Project settings</summary><div class="stack" id="ws-pset"></div></details>
+          </details>
+        </aside>
+        <section class="ws-main ask-wrap" id="ws-main">
+          <div id="thread" class="thread" aria-live="polite"></div>
+          <form class="composer" id="ask-form">
+            <label class="ws-attach" title="Add files to this project"><span class="sr-only">Add files to this project</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/></svg>
+              <input type="file" id="ws-files" multiple accept="${h(exts)}" class="sr-only"></label>
+            <label for="q" class="sr-only">Ask a question</label>
+            <textarea id="q" rows="1" placeholder="Ask about ${h(curProject().builtin ? "your files" : curProject().name)}…" title="Ask a question, or drop files here to add them"></textarea>
+            <button class="btn primary" type="submit" aria-label="Send">Ask</button>
+          </form>
+        </section>
+        <details class="ws-right" id="ws-right" open>
+          <summary><span>Work in this project</span> <span class="ws-count" id="ws-count"></span></summary>
+          <ol class="ws-jobs" id="ws-jobs" aria-live="polite"></ol>
+        </details>
       </div>`;
+    if (matchMedia("(max-width: 1100px)").matches) { $("#ws-right").open = false; if (!chat.turns.length) $("#ws-hist").open = false; }
+    bindProjectSelect($("#ws-proj"), () => { newChatState(); chat.project = proj.id; viewAsk(r); });
+    $("#ws-new").addEventListener("click", () => { newChatState(); $("#ws-temp").checked = !chat.saved; drawThread(); drawChats(); $("#q").focus(); });
+    $("#ws-temp").addEventListener("change", async (e) => {
+      chat.saved = !e.target.checked;
+      if (chat.id) {
+        try { await api(`/chats/${enc(chat.id)}`, { method: "POST", body: { saved: chat.saved } }); } catch (err) { toast(err.message); }
+        if (!chat.saved) toast("This chat is now temporary. What was saved of it has been deleted.");
+      }
+      drawChats();
+    });
+    drawProjectSettings();
     drawThread();
+    drawChats();
+    drawWork();
+    every(2500, drawWork);
     const q = $("#q");
     q.addEventListener("input", () => { q.style.height = "auto"; q.style.height = Math.min(200, q.scrollHeight) + "px"; });
     q.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#ask-form").requestSubmit(); } });
     $("#ask-form").addEventListener("submit", (e) => { e.preventDefault(); send(q.value); });
+    $("#ws-files").addEventListener("change", (e) => { upload(Array.from(e.target.files)).then(drawWork); });
+    const wsMain = $("#ws-main");
+    ["dragenter", "dragover"].forEach((t) => wsMain.addEventListener(t, (e) => { e.preventDefault(); wsMain.classList.add("over"); }));
+    ["dragleave", "drop"].forEach((t) => wsMain.addEventListener(t, () => wsMain.classList.remove("over")));
+    wsMain.addEventListener("drop", (e) => { e.preventDefault(); upload(Array.from(e.dataTransfer.files)).then(drawWork); });
     $("#thread").addEventListener("click", (e) => {
       const c = e.target.closest("[data-cite]");
       if (!c) return;
@@ -1577,13 +1676,128 @@
     const pre = r.q.get("q");
     if (pre) { history.replaceState(null, "", "#/ask"); send(pre); } else q.focus();
   }
+
+  async function drawChats() {
+    const box = $("#ws-chats");
+    if (!box) return;
+    let list = [];
+    try { list = await api(`/projects/${enc(proj.id)}/chats`); } catch { /* offline */ }
+    if (!box.isConnected) return;
+    const cur = chat.id && !chat.saved ? `<li><span class="ws-chat on temp">Temporary chat</span></li>` : "";
+    box.innerHTML = cur + (list.length ? list.map((c) => `
+      <li><a class="ws-chat${c.id === chat.id ? " on" : ""}" href="#/ask" data-chat="${h(c.id)}" title="${h(c.title)}"><span>${h(c.title)}</span><small>${h(ago(c.updated_at))}</small></a>
+        <button class="ws-del" type="button" data-delchat="${h(c.id)}" aria-label="Delete chat “${h(c.title)}”">×</button></li>`).join("")
+      : (cur ? "" : `<li class="small muted ws-none">${curProject().keep_history ? "Your chats in this project are saved here." : "This project doesn't keep chats."}</li>`));
+    $$("[data-chat]", box).forEach((a) => a.addEventListener("click", async (e) => {
+      e.preventDefault();
+      try {
+        const c = await api(`/chats/${enc(a.dataset.chat)}`);
+        Object.assign(chat, { id: c.id, saved: c.saved, history: [], turns: c.messages.map((m) => (m.role === "user" ? { role: "user", text: m.text } : { role: "bot", text: m.text, sources: m.sources, suggestions: m.suggestions, note: m.mode === "offline" ? "No model connected: these are the matching facts, not a summary." : m.note })) });
+        $("#ws-temp").checked = !chat.saved;
+        drawThread(); drawChats();
+      } catch (err) { toast(err.message); }
+    }));
+    $$("[data-delchat]", box).forEach((b) => b.addEventListener("click", async () => {
+      try { await api(`/chats/${enc(b.dataset.delchat)}`, { method: "DELETE" }); } catch (err) { toast(err.message); return; }
+      if (chat.id === b.dataset.delchat) { newChatState(); drawThread(); }
+      toast("Chat deleted."); drawChats();
+    }));
+  }
+
+  function drawProjectSettings() {
+    const box = $("#ws-pset");
+    if (!box) return;
+    const p = curProject();
+    box.innerHTML = `
+      ${p.builtin ? `<p class="muted">“All files” looks at everything in your inbox. Make a project to keep work and chats apart.</p>`
+        : `<p class="muted">Folder: <span class="mono">${h((app.state.settings.inbox_label || app.state.settings.inbox) + "/" + p.folder)}</span></p>`}
+      <label class="ws-temp"><input type="checkbox" id="ws-keep"${p.keep_history ? " checked" : ""}> Save new chats in this project</label>
+      <p class="muted">Chats are kept on this computer only. Turn this off to make every new chat temporary.</p>
+      <div class="row">
+        <button class="btn sm" type="button" id="ws-clear">Delete all chats</button>
+        ${p.builtin ? "" : `<button class="btn sm ghost" type="button" id="ws-rename">Rename</button><button class="btn sm danger" type="button" id="ws-delp">Remove project</button>`}
+      </div>`;
+    $("#ws-keep").addEventListener("change", async (e) => {
+      try { await api(`/projects/${enc(p.id)}`, { method: "POST", body: { keep_history: e.target.checked } }); await loadProjects(); toast(e.target.checked ? "New chats will be saved." : "New chats won't be saved."); }
+      catch (err) { toast(err.message); }
+      drawChats();
+    });
+    $("#ws-clear").addEventListener("click", async (e) => {
+      const b = e.target;
+      if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Click again to delete all chats"; return; }
+      try { const r = await api(`/projects/${enc(p.id)}/chats`, { method: "DELETE" }); toast(`Deleted ${r.deleted} chat(s).`); } catch (err) { toast(err.message); }
+      newChatState(); drawThread(); drawChats(); drawProjectSettings();
+    });
+    $("#ws-rename")?.addEventListener("click", async () => {
+      const name = await askText("Rename project", "", "Rename", p.name);
+      if (!name) return;
+      try { await api(`/projects/${enc(p.id)}`, { method: "POST", body: { name } }); await loadProjects(); render(); } catch (err) { toast(err.message); }
+    });
+    $("#ws-delp")?.addEventListener("click", async (e) => {
+      const b = e.target;
+      if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Click again: chats are deleted, files stay"; return; }
+      try { await api(`/projects/${enc(p.id)}`, { method: "DELETE" }); setProject("all"); await loadProjects(); toast("Project removed. Its folder and files are still in your inbox."); render(); }
+      catch (err) { toast(err.message); }
+    });
+  }
+
+  /* The work in this project, as a list of slim threads with live progress. */
+  const STAGE = { queued: 5, extracting: 20, checking: 40, planning: 45, thinking: 60, forecasting: 70, needs_review: 75, publishing: 90, done: 100, failed: 100, rejected: 100, skipped: 100 };
+  const wsOpen = new Set();
+  async function drawWork() {
+    const box = $("#ws-jobs");
+    if (!box) return;
+    let jobs;
+    try { jobs = await api(`/jobs?limit=60&project=${enc(proj.id)}`); } catch { return; }
+    if (!box.isConnected) return;
+    const running = jobs.filter((j) => RUNNING.has(j.status) || j.status === "needs_review");
+    $("#ws-count").textContent = running.length ? `${running.length} active` : jobs.length ? `${jobs.length}` : "";
+    if (!jobs.length) {
+      box.innerHTML = `<li class="small muted ws-none">Nothing processed here yet. Drop files on the chat or use the clip, and each one appears here as it is worked on.</li>`;
+      return;
+    }
+    jobs.sort((a, b) => (b.status === "needs_review") - (a.status === "needs_review") || RUNNING.has(b.status) - RUNNING.has(a.status) || b.created_at - a.created_at);
+    const html = await Promise.all(jobs.slice(0, 30).map(async (j) => {
+      const dot = RUNNING.has(j.status) ? "running" : j.status;
+      const pct = STAGE[j.status] ?? 50;
+      const c = j.counts || {};
+      const sev = [["critical", "critical"], ["major", "major"]].filter(([k]) => c[k]).map(([k]) => `<span class="sev ${k}">${c[k]} ${k}</span>`).join("");
+      let detail = "";
+      if (wsOpen.has(j.id)) {
+        let evs = [];
+        try { evs = await api(`/jobs/${enc(j.id)}/events?after=0`); } catch { /* ignore */ }
+        detail = `<ol class="ws-evs">${evs.filter((e) => !["step", "recipe"].includes(e.kind)).slice(-5).map((e) => `<li><time>${h(clock(e.ts))}</time> ${h(e.title)}</li>`).join("")}</ol>
+          <a class="btn sm${j.status === "needs_review" ? " primary" : ""}" href="#/job/${enc(j.id)}">${j.status === "needs_review" ? "Review now" : "Open"}</a>`;
+      }
+      return `<li class="ws-job${j.status === "needs_review" ? " attention" : ""}${wsOpen.has(j.id) ? " open" : ""}">
+        <button type="button" class="ws-jhead" data-wsj="${h(j.id)}" aria-expanded="${wsOpen.has(j.id)}">
+          <span class="dot ${h(dot)}" aria-hidden="true"></span>
+          <span class="ws-jname">${h(niceName(j.name))}</span>
+          <span class="ws-jtime">${h(ago(j.updated_at))}</span>
+          <span class="ws-jstat">${h(j.status_text)}${sev ? " " + sev : ""}</span>
+          <span class="ws-bar" aria-hidden="true"><i class="w${Math.round(pct / 5) * 5}"></i></span>
+        </button>${detail}</li>`;
+    }));
+    if (!box.isConnected) return;
+    box.innerHTML = html.join("");
+    $$("[data-wsj]", box).forEach((b) => b.addEventListener("click", () => {
+      const id = b.dataset.wsj;
+      wsOpen.has(id) ? wsOpen.delete(id) : wsOpen.add(id);
+      drawWork();
+    }));
+  }
+
   function drawThread() {
     const t = $("#thread");
+    if (!t) return;
     if (!chat.turns.length) {
       const g = app.state.graph.nodes || {};
       const n = Object.values(g).reduce((a, b) => a + b, 0);
-      t.innerHTML = `<div class="hello"><h1>Ask your files</h1>
-        <p class="muted">${n ? `Answers come from ${n} things linked in your knowledge graph and the text of processed files, with sources.` : "Process a few files first, then ask anything about them."}</p>
+      const p = curProject();
+      t.innerHTML = `<div class="hello"><h1>${p.builtin ? "Ask your files" : h(p.name)}</h1>
+        <p class="muted">${p.builtin ? (n ? `Answers come from ${n} things linked in your knowledge graph and the text of processed files, with sources.` : "Process a few files first, then ask anything about them.")
+          : "Answers use only this project's files. Drop files here to add them."}
+          ${chat.saved ? "" : " <strong>This chat is temporary:</strong> nothing is saved."}</p>
         <div class="suggest">${["Which files have critical issues?", "What parts are used in the pump assembly?", "Which drawings reference ISO 2768?"].map((s) => `<button class="chip" type="button" data-ask="${h(s)}">${h(s)}</button>`).join("")}</div></div>`;
       return;
     }
@@ -1600,18 +1814,22 @@
     text = (text || "").trim();
     if (!text) return;
     $("#q").value = "";
+    if (!chat.id) {
+      try { const c = await api(`/projects/${enc(proj.id)}/chats`, { method: "POST", body: { saved: chat.saved } }); chat.id = c.id; } catch { /* ask anyway */ }
+    }
     chat.turns.push({ role: "user", text });
     const bot = { role: "bot", pending: true };
     chat.turns.push(bot);
     drawThread();
     try {
-      const r = await api("/ask", { method: "POST", body: { question: text, history: chat.history } });
-      Object.assign(bot, { pending: false, text: r.answer, sources: r.sources, suggestions: r.suggestions, note: r.mode === "offline" ? "No model connected: these are the matching facts, not a summary." : "" });
+      const r = await api("/ask", { method: "POST", body: { question: text, project: proj.id, chat_id: chat.id, history: chat.saved ? [] : chat.history } });
+      Object.assign(bot, { pending: false, text: r.answer, sources: r.sources, suggestions: r.suggestions, note: r.mode === "offline" ? "No model connected: these are the matching facts, not a summary." : r.note || "" });
       chat.history.push({ role: "user", content: text }, { role: "assistant", content: r.answer });
     } catch (e) {
       Object.assign(bot, { pending: false, text: e.message });
     }
     drawThread();
+    drawChats();
     announce("Answer ready");
   }
   // In-page ask chips (when already on #/ask) should not navigate away.
