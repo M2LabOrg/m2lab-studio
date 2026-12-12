@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -102,3 +103,26 @@ def test_offline_policy_skips_catalog(web, env):
     assert web.get("/api/studio/models").get_json() == {"models": [], "source": "off"}
     r = web.post("/api/studio/setup", headers=H, json={"provider": "openrouter", "model": "DeepSeek V4 Pro"})
     assert r.status_code == 400 and "deepseek/deepseek-v4-pro" in r.get_json()["error"]
+
+
+def test_page_images_only_go_to_models_that_read_them(env, tmp_path):
+    """A text-only model was sent two full-size page images (~4 MB) with every agent call."""
+    from m2lab.agent import _model_reads_images
+    from m2lab.models import _cache_file, accepts_images
+    from m2lab.settings import Settings
+
+    out = tmp_path / "outbox"
+    assert accepts_images(out, "deepseek/deepseek-v4-pro") is None  # list unavailable (no network in tests)
+    _cache_file(out).parent.mkdir(parents=True, exist_ok=True)
+    _cache_file(out).write_text(json.dumps({"ts": time.time(), "models": models()}))
+    assert accepts_images(out, "deepseek/deepseek-v4-pro") is False
+    assert accepts_images(out, "anthropic/claude-sonnet-4.5") is True
+    assert accepts_images(out, "someone/unknown") is None
+
+    def s(provider, model):
+        return Settings(provider=provider, model=model, outbox=out)
+
+    assert _model_reads_images(s("openrouter", "deepseek/deepseek-v4-pro")) is False
+    assert _model_reads_images(s("openrouter", "anthropic/claude-sonnet-4.5")) is True
+    assert _model_reads_images(s("openrouter", "someone/unknown")) is True  # unknown: keep the user's setting
+    assert _model_reads_images(s("ollama", "llava")) is True

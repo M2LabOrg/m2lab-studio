@@ -87,6 +87,18 @@ def list_models(outbox: Path, refresh: bool = False, fetch=None) -> tuple[list[d
     return [], "unavailable"
 
 
+def accepts_images(outbox: Path, model_id: str) -> bool | None:
+    """Whether an OpenRouter model reads images, from the public model list (cached for a day).
+
+    None when the model or the list is unknown, so callers keep their default.
+    """
+    found, _ = list_models(outbox)
+    for m in found:
+        if isinstance(m, dict) and m.get("id") == model_id:
+            return bool(m.get("vision"))
+    return None
+
+
 def _norm(s: str) -> str:
     s = s.lower()
     if ":" in s and "/" not in s:  # "DeepSeek: DeepSeek V4 Pro" -> "deepseek v4 pro"

@@ -429,6 +429,15 @@ def build_agent(model, ctx: JobContext, middleware: list, workspace: Path, extra
     )
 
 
+def _model_reads_images(settings: Settings) -> bool:
+    """Page images cost megabytes per call: never send them to a model that is known to be text-only."""
+    if settings.provider != "openrouter":
+        return True
+    from .models import accepts_images
+
+    return accepts_images(settings.outbox, settings.model) is not False
+
+
 def build_brief(ctx: JobContext, settings: Settings, max_images: int = 3) -> HumanMessage:
     lines = [f"Job {ctx.job_id}: {len(ctx.files)} file(s) were dropped in the inbox.", ""]
     for f in ctx.files.values():
@@ -450,7 +459,7 @@ def build_brief(ctx: JobContext, settings: Settings, max_images: int = 3) -> Hum
     lines += ["", "Skills available: " + ", ".join(sorted(set(SKILL_FOR_TYPE.values()))) + " (in /skills/<name>/SKILL.md).",
               "Start with write_todos."]
     content: list[dict] = [{"type": "text", "text": "\n".join(lines)}]
-    if settings.vision:
+    if settings.vision and _model_reads_images(settings):
         n = 0
         for f in ctx.files.values():
             for p in f.get("previews_abs", [])[:2]:
