@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-label="M2Lab Studio">
+  <!-- The M2Lab mark on a white plate, for app icons; matches the light favicon on m2lab.io -->
+  <rect width="96" height="96" fill="#ffffff"/>
+  <g transform="translate(16.5 14.5) scale(2.1)" fill="none" stroke="#e3a83e" stroke-width="2.1" stroke-linecap="round">
+    <path d="M3 20c4 0 6-1 9-4"/>
+    <path d="M12 16c4-3 8-9 17-10" opacity=".65"/>
+    <path d="M12 16c5-1 9-3 17-2" opacity=".9"/>
+    <path d="M12 16c4 2 9 6 17 6" opacity=".65"/>
+    <path d="M12 16c5 4 8 10 17 12" opacity=".45"/>
+    <circle cx="12" cy="16" r="2.6" fill="#d4922a" stroke="none"/>
+  </g>
+</svg>
