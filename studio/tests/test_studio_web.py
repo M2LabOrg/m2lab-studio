@@ -172,3 +172,45 @@ def test_recipes_and_policy(web):
     assert web.get("/api/studio/policy").get_json()["policy"]["mode"] == "local-only"
     p["mode"] = "yolo"
     assert web.post("/api/studio/policy", headers=H, json={"policy": p}).status_code == 400
+
+
+def test_review_markups_and_verdicts_reach_the_report(web, env, samples):
+    from m2lab.pipeline import Pipeline
+    from m2lab.settings import load_settings
+    from m2lab.watcher import Inbox
+
+    s = load_settings()
+    shutil.copy(samples / "AC-1042_mounting-bracket.pdf", s.inbox)
+    pipe = Pipeline(s)
+    inbox = Inbox(s, lambda: pipe, ledger=pipe.ledger)
+    job = inbox.submit(s.inbox / "AC-1042_mounting-bracket.pdf")
+    inbox.work_once()
+    detail = web.get(f"/api/studio/jobs/{job}").get_json()
+    f1 = detail["result"]["files"][0]
+    assert f1["title_block"]["revision"]["box"]["page"] == 1 and f1["boxes"]  # the studio can draw where values sit
+    findings = detail["result"]["findings"]
+    crit = next(x for x in findings if x["severity"] == "critical")
+    other = next(x for x in findings if x["severity"] != "critical")
+    r = web.post(f"/api/studio/jobs/{job}/decision", headers=H, json={
+        "action": "approve", "note": "ok",
+        "verdicts": [{"finding_id": crit["id"], "verdict": "agree"},
+                     {"finding_id": other["id"], "verdict": "dismiss", "reason": "General tolerance is on sheet 2"},
+                     {"finding_id": "x", "verdict": "maybe"}],
+        "markups": [{"kind": "pin", "file_id": "F1", "page": 1, "x": 0.7, "y": 0.86, "text": "Should be rev C", "finding_id": crit["id"]},
+                    {"kind": "box", "file_id": "F1", "page": "1", "x": -3, "y": 2, "w": 0.1, "h": "nan", "text": "x" * 900},
+                    {"kind": "script", "text": "<b>"}]})
+    assert r.status_code == 200
+    inbox.poll_decisions()
+    inbox.work_once()
+    detail = web.get(f"/api/studio/jobs/{job}").get_json()
+    assert detail["job"]["status"] == "done"
+    report = web.get(f"/api/studio/jobs/{job}/files/report.md").get_data(as_text=True)
+    assert "Should be rev C" in report and "Notes on the pages" in report
+    assert "**Reviewer:** agreed" in report and "dismissed — General tolerance is on sheet 2" in report
+    from openpyxl import load_workbook
+    out = env / "outbox" / job / "extraction.xlsx"
+    rows = list(load_workbook(out)["Review"].values)
+    assert any(r[0] == "Note" and r[6] == "Should be rev C" for r in rows)
+    box = next(r for r in rows if r[0] == "Box")
+    assert box[3] == "0%, 100%" and len(box[6]) == 300  # clamped to the page, text capped
+    assert not any(r[0] not in {"Kind", "Issue", "Note", "Box"} for r in rows)

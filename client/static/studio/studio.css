@@ -454,7 +454,7 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 5px; margin: 0 1px; b
 .st-verdict button:hover { background: var(--sunk); }
 .st-verdict [data-verdict="agree"][aria-pressed="true"] { background: var(--crit); border-color: var(--crit); color: #fff; }
 .st-verdict [data-verdict="dismiss"][aria-pressed="true"] { background: var(--ink-2); border-color: var(--ink-2); color: var(--panel); }
-.st-reason { margin: 0 12px 12px; width: calc(100% - 24px); min-height: 36px; font-size: 13px; }
+.st-icard .st-reason { display: block; margin: 0 12px 12px; width: calc(100% - 24px); min-height: 36px; font-size: 13px; }
 
 /* the reviewer's notes in the inspector */
 .st-marklist { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }

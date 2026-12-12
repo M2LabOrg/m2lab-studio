@@ -72,7 +72,7 @@ def test_dimension_parser():
 
 def test_pdf_values_get_boxes_on_the_page(samples, tmp_path):
     """The review studio draws a box where each value was read: fractions of the page, top-left origin."""
-    fx = extract_file(samples / "DV-1042_mounting-bracket.pdf", "F1", tmp_path)
+    fx = extract_file(samples / "AC-1042_mounting-bracket.pdf", "F1", tmp_path)
     tb = fx["title_block"]
     for k in ("drawing_number", "revision", "material"):
         box = tb[k]["box"]
@@ -87,5 +87,5 @@ def test_pdf_values_get_boxes_on_the_page(samples, tmp_path):
 
 
 def test_non_pdf_has_no_boxes(samples, tmp_path):
-    fx = extract_file(samples / "DV-1050_drive-shaft.dxf", "F1", tmp_path)
+    fx = extract_file(samples / "AC-1050_drive-shaft.dxf", "F1", tmp_path)
     assert not any(e.get("box") for e in fx["evidence"])
