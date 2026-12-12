@@ -30,7 +30,7 @@ def make_model(settings: Settings, policy: dict, max_tokens: int | None = None):
         return ChatOpenRouter(
             model=settings.model,
             openrouter_api_key=settings.api_key,
-            app_url="https://github.com/M2LabOrg/devan",
+            app_url="https://github.com/M2LabOrg/m2lab-studio",
             app_title=PRODUCT_NAME,
             openrouter_provider=pol.openrouter_provider_prefs(policy),
             max_tokens=max_tokens,
