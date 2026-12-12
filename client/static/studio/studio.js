@@ -1170,7 +1170,7 @@
           <a class="btn sm ghost" href="${base}report.md?download=1">Report</a>
           <a class="btn sm ghost" href="${base}extraction.xlsx?download=1">Excel</a>
           <a class="btn sm ghost st-long" href="${base}result.json?download=1">JSON</a>
-          <button class="btn sm" id="rerun" type="button">Run again</button>
+          <button class="btn sm" id="rerun" type="button" title="Read the whole file again from the start, as a new result">Run again</button>
         </footer>
       </section>`;
   }
@@ -1193,6 +1193,7 @@
       ${summary ? `<section class="st-sec"><h2 class="st-h">Summary</h2><div class="rd-summary">${md(summary, citeText(js))}</div></section>` : ""}
       <section class="st-sec">
         <h2 class="st-h">Issues <span class="st-count">${items.length || ""}</span></h2>
+        ${items.length ? `<p class="rd-help rd-legend"><strong>Agree</strong> if it's a real problem, <strong>Dismiss</strong> if it isn't. Your choice goes into the report and Excel file. Nothing is sent back to the agent.</p>` : ""}
         ${items.length ? `<ol class="st-issues">${items.map((x0, i) => { const x = shownIssue(x0); return js.editing === x.id ? issueEditor(x0, i) : `
           <li class="st-icard rd-icard${js.issueIdx === i ? " on" : ""}${x.review && x.review.verdict ? ` is-${h(x.review.verdict)}` : ""}" data-icard="${i}">
             <button type="button" class="rd-ihead" data-issue="${i}"><span class="sev ${h(x.severity)}">${h(x.severity)}</span><strong>${h(x.title)}</strong></button>
@@ -1203,7 +1204,9 @@
               ${x0.detail ? `<p>${richText(js, x0.detail, true)}</p>` : ""}
               ${x0.recommendation ? `<p>Suggested fix: ${richText(js, x0.recommendation, true)}</p>` : ""}</details>` : ""}
             ${(x.evidence || []).length ? `<div class="rd-cites">${citeChips(js, x.evidence)}</div>` : ""}
-            ${x.id ? verdictButtons(x) : ""}
+            ${js.fixing === x.id ? textEditor(js, x) : ""}
+            ${js.saved && js.saved.fid === x.id ? `<p class="rd-saved" role="status">${h(js.saved.msg)}</p>` : ""}
+            ${x.id && js.fixing !== x.id ? verdictButtons(x, textLines(js, x).length > 0) : ""}
           </li>`; }).join("")}</ol>` : `<p class="st-none">No issues found.</p>`}
       </section>
       <section class="st-sec rd-askcta">
@@ -1225,13 +1228,19 @@
       const x = (js.data.result.findings || []).find((y) => y.id === b.dataset.fid) || {};
       const next = (x.review || {}).verdict === b.dataset.verdict ? "" : b.dataset.verdict;
       if (await saveVerdict(b.dataset.fid, next, next === "dismiss" ? (x.review || {}).reason || "" : "")) {
+        const fixable = textLines(js, x).length > 0;
+        js.editing = null; js.fixing = null;
+        js.saved = { fid: b.dataset.fid, msg: next === "agree"
+          ? `Marked as a real problem in the report and Excel file.${fixable ? " To fix the text itself, use Correct the text." : ""}`
+          : next === "dismiss" ? "Marked as not a problem in the report and Excel file. You can add why, below."
+          : "Your choice is cleared." };
         drawOverview(js);
         if (next === "dismiss") $(`#rdp-overview [data-reason="${CSS.escape(b.dataset.fid)}"]`)?.focus();
       }
     }));
     $$("[data-reason]", box).forEach((inp) => inp.addEventListener("change", () => saveVerdict(inp.dataset.reason, "dismiss", inp.value)));
     $$("[data-edit]", box).forEach((b) => b.addEventListener("click", () => {
-      js.editing = b.dataset.edit;
+      js.editing = b.dataset.edit; js.fixing = null; js.saved = null;
       drawOverview(js);
       $("#rdp-overview .rd-edit [name=title]")?.focus();
     }));
@@ -1241,6 +1250,7 @@
         const x = (js.data.result.findings || []).find((y) => y.id === fid);
         if (x) { if (r.user_edit) x.user_edit = r.user_edit; else delete x.user_edit; }
         js.editing = null;
+        js.saved = { fid, msg: r.user_edit ? "Saved. The report and Excel file now use your wording." : "Back to the agent's wording." };
         drawOverview(js);
       } catch (e) { toast(e.message); }
     };
@@ -1254,6 +1264,64 @@
       $("[data-revert]", f)?.addEventListener("click", () => saveEdit(f.dataset.fid, {}));
       f.addEventListener("keydown", (e) => { if (e.key === "Escape") { js.editing = null; drawOverview(js); } });
     });
+    $$("[data-fix]", box).forEach((b) => b.addEventListener("click", () => {
+      js.fixing = b.dataset.fix; js.editing = null; js.saved = null;
+      drawOverview(js);
+      $("#rdp-overview .rd-fix textarea")?.focus();
+    }));
+    $$("form.rd-fix", box).forEach((f) => {
+      const close = () => { js.fixing = null; drawOverview(js); };
+      f.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        try {
+          let changed = 0;
+          for (const ta of $$("textarea[data-ev]", f)) {
+            const line = textLine(js, ta.dataset.ev);
+            if (!line || ta.value.trim() === (line.text || "").trim()) continue;
+            const r = await api(`/jobs/${enc(js.data.job.id)}/evidence/${enc(ta.dataset.ev)}/text`, { method: "POST", body: { text: ta.value } });
+            if (r.user_text) { line.read_text = line.read_text || line.text; line.text = r.user_text; line.corrected = true; }
+            else if (line.corrected) { line.text = line.read_text; delete line.read_text; delete line.corrected; }
+            changed++;
+          }
+          js.fixing = null;
+          js.saved = { fid: f.dataset.fid, msg: changed ? "Saved. The report, the Excel file and answers about this file now use your text." : "Nothing changed." };
+          drawOverview(js);
+        } catch (err) { toast(err.message); }
+      });
+      $("[data-cancel]", f)?.addEventListener("click", close);
+      $$("[data-restore]", f).forEach((b) => b.addEventListener("click", () => {
+        const ta = $(`textarea[data-ev="${CSS.escape(b.dataset.restore)}"]`, f);
+        const line = textLine(js, b.dataset.restore);
+        if (ta && line) ta.value = line.read_text || line.text;
+      }));
+      f.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+    });
+  }
+  // the passages an issue points to, as Studio read them (and as you corrected them)
+  function textLine(js, id) {
+    for (const f of (js.data.result && js.data.result.files) || []) {
+      const line = (f.evidence_lines || []).find((e) => e.id === id);
+      if (line) return line;
+    }
+    return null;
+  }
+  function textLines(js, x) {
+    return (x.evidence || []).map((id) => textLine(js, id)).filter((l) => l && l.kind === "text" && (l.text || l.read_text));
+  }
+  function textEditor(js, x) {
+    return `
+            <form class="rd-fix" data-fid="${h(x.id)}" aria-label="Correct the text">
+              <p class="rd-help">Type the passage as it reads in the original. Studio keeps what it read, and your text goes into the report, the Excel file and answers about this file.</p>
+              ${textLines(js, x).map((l) => `
+              <label>${h(l.label || l.loc || "Passage")}
+                <textarea name="text" rows="6" maxlength="4000" data-ev="${h(l.id)}">${h(l.text || "")}</textarea></label>
+              ${l.corrected ? `<p class="rd-help">You corrected this. <button type="button" class="linkish" data-restore="${h(l.id)}">Show what Studio read</button></p>` : ""}`).join("")}
+              <div class="rd-edit-actions">
+                <button class="btn sm primary" type="submit">Save</button>
+                <button class="btn sm ghost" type="button" data-cancel>Cancel</button>
+              </div>
+
+            </form>`;
   }
   function issueEditor(x0, i) {
     const x = shownIssue(x0);
@@ -1261,6 +1329,7 @@
     return `
           <li class="st-icard rd-icard on" data-icard="${i}">
             <form class="rd-edit" data-fid="${h(x.id)}" aria-label="Edit this issue">
+              <p class="rd-help">You're editing Studio's note about this issue, not the file. Nothing is sent to the agent. Your wording goes into the report and the Excel file, and the agent's stays for reference.</p>
               <label>Title<input name="title" type="text" maxlength="200" required value="${h(x.title || "")}"></label>
               <label>How serious<select name="severity">${sev}</select></label>
               <label>What is wrong<textarea name="detail" rows="4" maxlength="2000">${h(x.detail || "")}</textarea></label>
@@ -1273,12 +1342,13 @@
             </form>
           </li>`;
   }
-  function verdictButtons(x) {
+  function verdictButtons(x, canFix) {
     const v = (x.review || {}).verdict;
     return `<div class="st-verdict" role="group" aria-label="Your verdict on this issue">
-        <button type="button" data-verdict="agree" data-fid="${h(x.id)}" aria-pressed="${v === "agree"}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Agree</button>
-        <button type="button" data-verdict="dismiss" data-fid="${h(x.id)}" aria-pressed="${v === "dismiss"}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>Dismiss</button>
-        <button type="button" data-edit="${h(x.id)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4"/></svg>Edit</button>
+        <button type="button" data-verdict="agree" data-fid="${h(x.id)}" aria-pressed="${v === "agree"}" title="Yes, this is a real problem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>${v === "agree" ? "Agreed" : "Agree"}</button>
+        <button type="button" data-verdict="dismiss" data-fid="${h(x.id)}" aria-pressed="${v === "dismiss"}" title="Not a problem"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>${v === "dismiss" ? "Dismissed" : "Dismiss"}</button>
+        <button type="button" data-edit="${h(x.id)}" title="Change the wording of this issue"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4"/></svg>Edit issue</button>
+        ${canFix ? `<button type="button" data-fix="${h(x.id)}" title="Retype a passage Studio read wrongly"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7M16 16l4 4M20 16l-4 4"/></svg>Correct the text</button>` : ""}
       </div>
       ${v === "dismiss" ? `<input class="st-reason" type="text" data-reason="${h(x.id)}" maxlength="300" placeholder="Why is it not an issue? (optional)" value="${h(x.review.reason || "")}" aria-label="Why you dismissed it">` : ""}`;
   }
@@ -2217,7 +2287,7 @@
       <a class="btn sm" href="${base}report.md?download=1">Report</a>
       <a class="btn sm" href="${base}extraction.xlsx?download=1">Excel</a>
       <a class="btn sm" href="${base}result.json?download=1">JSON</a>
-      <button class="btn sm ghost" id="rerun" type="button">Run again</button></div></div>`;
+      <button class="btn sm ghost" id="rerun" type="button" title="Read the whole file again from the start, as a new result">Run again</button></div></div>`;
   }
 
   function nextPrompts(job, result) {
@@ -2242,10 +2312,30 @@
     bindReader(js);
     $("#approve")?.addEventListener("click", () => decide(js, "approve"));
     $("#reject")?.addEventListener("click", () => decide(js, "reject"));
-    $("#rerun")?.addEventListener("click", async () => {
+    $("#rerun")?.addEventListener("click", () => confirmRerun(js));
+  }
+  // Run again starts over on the whole file; say so, and that this result and your choices stay, before it runs
+  function confirmRerun(js) {
+    $("#st-rerun-dlg")?.remove();
+    const dlg = document.createElement("dialog");
+    dlg.id = "st-rerun-dlg";
+    dlg.className = "st-dialog";
+    dlg.innerHTML = `
+      <h2>Run the whole file again?</h2>
+      <p>The agents read every page again from the start, check it again and make a <strong>new result</strong>. It uses your AI model again.</p>
+      <p>This result stays as it is in your inbox, with your Agree, Dismiss, edits and corrected text. The new result starts without them.</p>
+      <div class="rd-edit-actions"><button class="btn sm primary" type="button" data-go>Run again</button><button class="btn sm ghost" type="button" data-no>Cancel</button></div>`;
+    document.body.appendChild(dlg);
+    const close = () => { dlg.close(); dlg.remove(); };
+    $("[data-no]", dlg).addEventListener("click", close);
+    dlg.addEventListener("cancel", close);
+    $("[data-go]", dlg).addEventListener("click", async () => {
+      close();
       try { const r = await api(`/jobs/${enc(js.id)}/rerun`, { method: "POST", body: {} }); location.hash = `#/job/${enc(r.job_id)}`; }
       catch (e) { toast(e.message); }
     });
+    dlg.showModal();
+    $("[data-go]", dlg).focus();
   }
   function refreshExtract(js) {
     const el = $("#extract");

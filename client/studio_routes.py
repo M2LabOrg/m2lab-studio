@@ -506,7 +506,9 @@ def _slim_file(f: dict) -> dict:
     keep["pages"] = {e["id"]: e["page"] for e in f.get("evidence", []) if e.get("page")}
     # the readable text of the file, line by line, so the viewer can highlight what a field came from
     keep["evidence_lines"] = [{"id": e["id"], "kind": e.get("kind"), "loc": e.get("loc", ""), "label": e.get("label", ""),
-                               "text": str(e.get("text", ""))[:1200]} for e in f.get("evidence", [])[:600]]
+                               "text": str(e.get("user_text") or e.get("text", ""))[:1200],
+                               **({"read_text": str(e.get("text", ""))[:1200], "corrected": True} if e.get("user_text") else {})}
+                              for e in f.get("evidence", [])[:600]]
     keep["viewable"] = f.get("kind") in VIEW_KIND or Path(f.get("name", "")).suffix.lower() in INLINE_TYPES
     return keep
 
@@ -517,6 +519,9 @@ def _job_files(d: Path) -> tuple[list[dict], dict | None]:
         if (d / name).exists():
             try:
                 data = json.loads((d / name).read_text())
+                # a passage you retyped is read as you wrote it, by Ask and everything else
+                for f in data.get("files", []):
+                    f["evidence"] = [{**e, "text": e["user_text"]} if e.get("user_text") else e for e in f.get("evidence", [])]
                 return data.get("files", []), data
             except (OSError, ValueError):
                 continue
@@ -744,11 +749,55 @@ def _change_finding(job_id: str, finding_id: str, change) -> dict:
         if finding is None:
             abort(404)
         change(finding)
-        tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
-        tmp.write_text(json.dumps(result, indent=2, ensure_ascii=False))
-        os.replace(tmp, path)
+        _save_result(d, result)
     _learn(job_id, finding, result.get("files") or [])
     return finding
+
+
+def _save_result(d: Path, result: dict) -> None:
+    """Write result.json atomically, then bring report.md and the Excel file up to date with it."""
+    path = d / "result.json"
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
+    tmp.write_text(json.dumps(result, indent=2, ensure_ascii=False))
+    os.replace(tmp, path)
+    from m2lab import outputs
+
+    for name, write in (("report.md", outputs.write_report), ("extraction.xlsx", outputs.write_excel)):
+        if not (d / name).exists():
+            continue
+        tmp = d / f".{secrets.token_hex(4)}.{name}"
+        try:
+            write(result, tmp)
+            os.replace(tmp, d / name)
+        except Exception:  # the saved change matters more than the refreshed file
+            log.exception("could not refresh %s in %s", name, d.name)
+            tmp.unlink(missing_ok=True)
+
+
+@bp.route("/api/studio/jobs/<job_id>/evidence/<ev_id>/text", methods=["POST"])
+def evidence_text(job_id, ev_id):
+    """Retype a passage Studio read wrongly. What it read stays as it was; yours goes into
+    the report, the Excel file, the Text view and answers about this file. Empty text clears it."""
+    if not re.fullmatch(r"F\d{1,4}:[A-Za-z]{1,4}\d{1,6}", ev_id):
+        abort(404)
+    d = _job_dir(job_id)
+    path = d / "result.json"
+    if not ledger().get_job(job_id) or not path.exists():
+        return jsonify({"error": "This file has no finished results yet. Review it first."}), 409
+    text = str((request.get_json(force=True, silent=True) or {}).get("text") or "").strip()[:4000]
+    with _FINDINGS_LOCK:
+        result = json.loads(path.read_text())
+        e = next((e for f in result.get("files") or [] for e in f.get("evidence") or [] if e.get("id") == ev_id), None)
+        if e is None:
+            abort(404)
+        if text and text != str(e.get("text") or "").strip():
+            e["user_text"] = text
+        else:
+            e.pop("user_text", None)
+        _save_result(d, result)
+    ledger().event(job_id, "review", "You corrected the text of a passage" if e.get("user_text") else "You went back to the text Studio read",
+                   {"evidence": ev_id, "where": e.get("label") or e.get("loc", "")})
+    return jsonify({"ok": True, "user_text": e.get("user_text")})
 
 
 def _learn(job_id: str, finding: dict, files: list) -> None:

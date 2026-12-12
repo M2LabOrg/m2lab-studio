@@ -489,3 +489,66 @@ def test_editing_an_issue_keeps_the_agents_version(web, env):
     # back to the agent's wording
     assert web.post(url, headers=H, json={}).get_json()["user_edit"] is None
     assert "user_edit" not in json.loads((d / "result.json").read_text())["findings"][0]
+
+
+def _finished(env, job_id):
+    """A finished job with one file, one garbled passage and one issue about it, plus its report files."""
+    import json
+
+    from m2lab import outputs
+    from m2lab.ledger import Ledger
+    from m2lab.settings import load_settings
+
+    s = load_settings()
+    Ledger(s.ledger_db).create_job(job_id, str(s.inbox / "paper.pdf"), "paper.pdf", "fp")
+    d = env / "outbox" / job_id
+    d.mkdir(parents=True)
+    result = {
+        "name": "paper.pdf", "status": "done", "summary": "A paper.",
+        "files": [{"file_id": "F1", "name": "paper.pdf", "rel_path": "paper.pdf", "kind": "pdf", "sha256": "ab" * 32,
+                   "page_count": 5, "doc_type": "document", "doc_type_confidence": 0.9, "warnings": [],
+                   "title_block": {}, "dimensions": [], "bom": [], "revisions": [], "notes": [],
+                   "evidence": [{"id": "F1:T78", "kind": "text", "text": "Thexupsla iwn eth", "loc": "page 5", "page": 5,
+                                 "label": "Page 5 · Text"}]}],
+        "findings": [{"id": "A1", "title": "Garbled text", "severity": "minor", "category": "data_quality",
+                      "origin": "reviewer", "detail": "Unreadable.", "recommendation": "Re-extract.", "evidence": ["F1:T78"]}],
+    }
+    (d / "result.json").write_text(json.dumps(result))
+    outputs.write_report(result, d / "report.md")
+    outputs.write_excel(result, d / "extraction.xlsx")
+    return d
+
+
+def test_edits_and_corrected_text_reach_the_report_and_excel(web, env):
+    """Saving an edit or a corrected passage refreshes report.md and the Excel file; nothing is sent to the agent."""
+    import json
+
+    from openpyxl import load_workbook
+
+    d = _finished(env, "job-fix")
+    r = web.post("/api/studio/jobs/job-fix/findings/A1/edit", headers=H, json={"title": "Model reads 21, not one-half", "severity": "major"})
+    assert r.status_code == 200
+    report = (d / "report.md").read_text()
+    assert "Model reads 21, not one-half" in report and "The agent said: Garbled text (minor)" in report
+    assert "1 major" in report
+    rows = list(load_workbook(d / "extraction.xlsx")["Findings"].iter_rows(values_only=True))
+    assert rows[1][0] == "major" and rows[1][2] == "Model reads 21, not one-half" and "edited by you" in rows[1][6]
+
+    url = "/api/studio/jobs/job-fix/evidence/F1:T78/text"
+    r = web.post(url, headers=H, json={"text": "The upslope winds in the population..."})
+    assert r.status_code == 200 and r.get_json()["user_text"].startswith("The upslope")
+    saved = json.loads((d / "result.json").read_text())["files"][0]["evidence"][0]
+    assert saved["text"] == "Thexupsla iwn eth" and saved["user_text"].startswith("The upslope")  # what was read is kept
+    assert "## Text you corrected" in (d / "report.md").read_text()
+    sheet = load_workbook(d / "extraction.xlsx")["Corrected text"]
+    assert list(sheet.iter_rows(values_only=True))[1][2].startswith("The upslope")
+    # the page and Ask read your text
+    line = web.get("/api/studio/jobs/job-fix").get_json()["result"]["files"][0]["evidence_lines"][0]
+    assert line["text"].startswith("The upslope") and line["read_text"] == "Thexupsla iwn eth" and line["corrected"]
+
+    assert web.post(url, json={"text": "x"}).status_code == 403
+    assert web.post("/api/studio/jobs/job-fix/evidence/F9:T1/text", headers=H, json={"text": "x"}).status_code == 404
+    assert web.post("/api/studio/jobs/job-fix/evidence/..%2Fx/text", headers=H, json={"text": "x"}).status_code == 404
+    # empty, or the same as what was read, goes back to what was read
+    assert web.post(url, headers=H, json={"text": ""}).get_json()["user_text"] is None
+    assert "## Text you corrected" not in (d / "report.md").read_text()
