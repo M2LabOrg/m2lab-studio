@@ -14,7 +14,6 @@ Thank you for your interest in contributing to M2Lab Studio. This document outli
 studio/            M2Lab Studio: LangGraph pipeline, Deep Agents agent, tests
 client/            Studio web app (Flask)
 servers/           MCP servers (each with an mcp_project/ subdirectory)
-hermes/            Hermes persistent-learning agent
 docs/              Architecture and integration guides
 ```
 

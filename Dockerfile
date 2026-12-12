@@ -27,7 +27,7 @@ RUN pip install --no-cache-dir -r client/requirements.txt
 
 # Copy MCP server manifests for uv sync
 COPY servers/ servers/
-RUN for dir in servers/document servers/prompt-engineering servers/guardrail servers/webdesign servers/webscraper servers/excel-pipeline; do \
+RUN for dir in servers/document; do \
     [ -d "/app/$dir/mcp_project" ] || continue; \
     echo "==> Syncing $dir/mcp_project ..." && \
     cd /app/$dir/mcp_project && uv sync --no-dev 2>&1 && cd /app; \

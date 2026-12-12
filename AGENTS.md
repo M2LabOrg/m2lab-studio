@@ -5,15 +5,13 @@ A framework for designing, developing, and deploying MCP (Model Context Protocol
 ## Project Structure
 
 ```
-servers/           Production MCP servers (each with mcp_project/ subdirectory)
-  excel-retriever/ Intelligent Excel file analysis (demo/standalone)
-  excel-pipeline/  Robust Excel extraction, modelling, validation & export
-  pdf-extractor/   PDF extraction for LLM/RAG pipelines
-  prompt-engineering/ Prompt templates and PDF summarisation
-  guardrail/       LLM output safety validation
-  webdesign/       React website generation
+servers/           MCP servers that Studio calls (each with mcp_project/ subdirectory)
+  guardrail/       PII and secret detection and redaction
+  indexer/         SQLite chunk index with cited answers (Ask)
+  graph/           Read-only knowledge graph
+  document/        Optional deep extraction: OCR, tables
+studio/            M2Lab Studio: LangGraph pipeline, Deep Agents agent, tests
 client/            M2Lab Studio web app (Flask): app.py, studio_routes.py, access_guard.py
-misc/              Demos, learning notebooks, scratch work
 docs/              Project documentation
 ```
 
@@ -37,7 +35,7 @@ m2lab studio
 
 ## Conventions
 
-- MCP servers use FastMCP (mcp >= 1.26.0)
+- MCP servers use FastMCP (mcp >= 1.27, < 2: mcp 2.x drops mcp.server.fastmcp)
 - Python 3.10+ required
 - Package manager: `uv`
 - Each server has its own `pyproject.toml` and `uv.lock` in `mcp_project/`

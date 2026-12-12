@@ -66,7 +66,6 @@ The Inspector provides a web interface where you can:
 ## Documentation
 
 - **[ARCHITECTURE.md](ARCHITECTURE.md)** - System design and guardrail concepts
-- **[VS_CODE_INTEGRATION.md](VS_CODE_INTEGRATION.md)** - Integration guide for VS Code
 - **[CI_CD_INTEGRATION.md](CI_CD_INTEGRATION.md)** - DevOps pipeline integration
 - **[examples/](examples/)** - Working examples of guardrail scenarios
 
@@ -127,15 +126,6 @@ Checks for:
 | `block_commit` | Pre-commit validation | Git hooks |
 | `get_guardrail_config` | Get current configuration | Policy review |
 
-## VS Code Integration
-
-Guardrails can be integrated into VS Code through:
-
-1. **Tasks** - Run scans on file save
-2. **Pre-commit hooks** - Block commits with violations
-3. **Extensions** - Real-time inline feedback (future)
-
-See [VS_CODE_INTEGRATION.md](VS_CODE_INTEGRATION.md) for detailed setup.
 
 ## How It Protects
 
@@ -188,7 +178,6 @@ Guardrails can be configured via:
 - [x] CI/CD integration (GitHub, Azure, GitLab, Jenkins)
 - [x] Compliance reporting (JSON, SARIF, Markdown)
 - [ ] policy database integration
-- [ ] VS Code extension
 - [ ] Team analytics dashboard
 
 ## Contributing
@@ -201,4 +190,4 @@ MIT License - See LICENSE file
 
 ---
 
-**For Development Teams**: Review the architecture document and examples before the next meeting. The VS Code integration guide shows how to deploy this to your development workflow.
+**For Development Teams**: Review the architecture document and examples before the next meeting.

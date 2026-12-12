@@ -220,7 +220,6 @@ Action: Warning issued, alternative suggested
 
 1. Review this architecture document
 2. See example implementations in `/examples/`
-3. Review VS Code integration guide
 4. Pilot with one team
 5. Gather feedback and iterate
 
