@@ -13,6 +13,7 @@ import json
 import re
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from . import graph_build as gb
@@ -127,22 +128,43 @@ def candidates(settings: Settings, ledger, projects, project: str = "all", job: 
     return sorted(seen.values(), key=lambda d: d["title"].lower())
 
 
-def plan(settings: Settings, ledger, projects, project: str = "all", job: str = "") -> dict:
+def _cost(settings: Settings, model: str, todo: list[dict]) -> float | None:
     from .eyes import model_price
 
+    pin, pout = model_price(settings, model)
+    if pin is None or pout is None:
+        return None
+    tin = sum(d["chars"] / 3.5 + PROMPT_TOKENS for d in todo)
+    return round((tin * pin + len(todo) * OUT_TOKENS * pout) / 1_000_000, 4)
+
+
+def model_ok(settings: Settings, model: str) -> bool:
+    """A model the person may pick: one of theirs, or any model OpenRouter lists."""
+    if not model or model in {settings.model, settings.vision_model}:
+        return bool(model)
+    if settings.provider != "openrouter":
+        return False
+    from .models import list_models
+
+    return any(isinstance(m, dict) and m.get("id") == model for m in list_models(settings.outbox)[0])
+
+
+def plan(settings: Settings, ledger, projects, project: str = "all", job: str = "", model: str = "") -> dict:
     done = _state(settings)
     docs = candidates(settings, ledger, projects, project, job)
     for d in docs:
         d["done"] = bool(done.get(f"{d['job']}/{d['file']}"))
     todo = [d for d in docs if not d["done"]]
-    pin, pout = model_price(settings, settings.model) if settings.agent_enabled else (None, None)
-    est = None
-    if pin is not None and pout is not None:
-        tin = sum(d["chars"] / 3.5 + PROMPT_TOKENS for d in todo)
-        est = round((tin * pin + len(todo) * OUT_TOKENS * pout) / 1_000_000, 4)
-    return {"can": settings.agent_enabled and bool(todo), "model": settings.model if settings.agent_enabled else "",
-            "docs": [{k: d[k] for k in ("job", "title", "done")} for d in docs], "todo": len(todo), "est_usd": est,
-            "reason": "" if settings.agent_enabled else "Connect a model in Settings first."}
+    on = settings.agent_enabled
+    # the person's own models, the cheaper first: this is reading and linking, not hard reasoning
+    mine = [m for m in dict.fromkeys([settings.model, settings.vision_model]) if m] if on else []
+    options = [{"id": m, "est_usd": _cost(settings, m, todo), "role": "main" if m == settings.model else "eyes"} for m in mine]
+    options.sort(key=lambda o: (o["est_usd"] is None, o["est_usd"] or 0))
+    pick = model if on and model_ok(settings, model) else (options[0]["id"] if options else "")
+    est = _cost(settings, pick, todo) if pick else None
+    return {"can": on and bool(todo), "model": pick, "models": options, "docs": [{k: d[k] for k in ("job", "title", "done")} for d in docs],
+            "todo": len(todo), "est_usd": est, "other_models": settings.provider == "openrouter",
+            "reason": "" if on else "Connect a model in Settings first."}
 
 
 def _parse(text: str) -> dict:
@@ -248,12 +270,21 @@ def deepen_one(settings: Settings, policy: dict, graph, d: dict) -> int:
     figures = ", ".join(sorted({f["dst"].split(" · ")[-1] for f in known if f["dst_type"] in {"figure", "table"}})) or "none"
     refs = "; ".join(f["dst"] for f in known if f["dst_type"] == "reference")[:1500] or "none"
     prompt = PROMPT.format(title=gb.doc_label(fx), figures=figures, refs=refs, text=_text(fx))
-    msg = gated_invoke(settings, policy, [HumanMessage(prompt)], purpose="graph-deepen", job_id=d["job"],
-                       rel_path=d.get("rel_path"), max_tokens=OUT_TOKENS * 3,
-                       # this is reading, not puzzling: thinking would spend the budget before the answer
-                       reasoning={"enabled": False} if settings.provider == "openrouter" else None)
-    facts = facts_from(fx, _parse(str(msg.content)))
-    return graph.add_facts(facts, job_id=d["job"])
+
+    def ask(max_tokens):
+        msg = gated_invoke(settings, policy, [HumanMessage(prompt)], purpose="graph-deepen", job_id=d["job"],
+                           rel_path=d.get("rel_path"), max_tokens=max_tokens,
+                           # this is reading, not puzzling: thinking would spend the budget before the answer
+                           reasoning={"enabled": False} if settings.provider == "openrouter" else None)
+        return _parse(str(msg.content))
+
+    try:
+        data = ask(OUT_TOKENS * 3)
+    except ValueError:
+        # some models think anyway and use up the room before they answer: once more, with more room
+        RUN["retries"] = RUN.get("retries", 0) + 1
+        data = ask(OUT_TOKENS * 6)
+    return graph.add_facts(facts_from(fx, data), job_id=d["job"])
 
 
 def stop() -> dict:
@@ -268,14 +299,17 @@ RUN: dict = {"running": False}
 _LOCK = threading.Lock()
 
 
-def start(settings: Settings, policy: dict, graph, ledger, projects, project: str = "all", job: str = "") -> dict:
+def start(settings: Settings, policy: dict, graph, ledger, projects, project: str = "all", job: str = "",
+          model: str = "") -> dict:
+    if model and model != settings.model and model_ok(settings, model):
+        settings = replace(settings, model=model)
     with _LOCK:
         if RUN.get("running"):
             return RUN
         todo = [d for d in candidates(settings, ledger, projects, project, job)
                 if not _state(settings).get(f"{d['job']}/{d['file']}")]
         RUN.clear()
-        RUN.update(running=True, total=len(todo), done=0, current="", added=0, errors=[], started=time.time(), stop=False)
+        RUN.update(running=True, total=len(todo), done=0, current="", added=0, errors=[], started=time.time(), stop=False, retries=0, model=settings.model)
 
     def work():
         from . import policy as pol
