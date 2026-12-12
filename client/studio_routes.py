@@ -1326,6 +1326,36 @@ def policy_save():
     return jsonify({"ok": True, "policy": pol.load_policy()})
 
 
+@bp.route("/api/studio/spend")
+def spend_get():
+    """This month's approximate AI spend and the cap (see m2lab.spend). The key is never returned."""
+    from m2lab import spend
+
+    return jsonify(spend.summary(S(), pol.load_policy(), pol.audit_path(), refresh=request.args.get("refresh") == "1"))
+
+
+@bp.route("/api/studio/spend", methods=["POST"])
+def spend_save():
+    """Save the monthly cap (dollars, 0 = none) and whether Studio pauses AI calls at the cap."""
+    from m2lab import spend
+
+    data = request.get_json(force=True, silent=True) or {}
+    p = pol.load_policy()
+    cap = data.get("cap", p["limits"].get("monthly_budget_usd", 0))
+    try:
+        cap = round(float(cap or 0), 2)
+    except (TypeError, ValueError):
+        return jsonify({"error": "The cap must be a number of dollars, for example 4."}), 400
+    p["limits"]["monthly_budget_usd"] = cap
+    if "stop_at_cap" in data:
+        p["limits"]["stop_at_monthly_cap"] = bool(data["stop_at_cap"])
+    try:
+        pol.save_policy(p)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify(spend.summary(S(), pol.load_policy(), pol.audit_path()))
+
+
 @bp.route("/api/studio/audit")
 def audit_log():
     return jsonify(pol.read_audit(limit=min(max(request.args.get("limit", 100, type=int), 1), 500)))

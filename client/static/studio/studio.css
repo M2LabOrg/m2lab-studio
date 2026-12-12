@@ -66,14 +66,27 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .nav[aria-current="page"] { background: var(--panel); color: var(--ink); box-shadow: var(--shadow); }
 .badge { margin-left: auto; background: var(--accent); color: var(--accent-ink); font-size: 12px; border-radius: 99px; padding: 0 7px; font-weight: 600; }
 .rail-foot { margin-top: auto; display: grid; gap: 8px; padding: 0 10px; font-size: 13px; color: var(--muted); }
-.model-pill { display: block; max-width: 100%; overflow-wrap: anywhere; }
-.theme-switch { justify-self: start; border: 0; background: none; padding: 0; color: var(--muted); text-decoration: underline; cursor: pointer; font-size: 13px; }
-.theme-switch:hover { color: var(--ink); }
+/* spend ring: a small circle that fills as this month's AI spend nears the cap */
+.spend-link { display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin: 0 -10px; border-radius: 10px; color: var(--muted); text-decoration: none; }
+.spend-link:hover, .spend-link:focus-visible { background: var(--sunk); color: var(--ink); }
+.spend-link small { display: block; font-size: 12px; color: var(--muted); }
+.ring { flex: none; width: 26px; height: 26px; transform: rotate(-90deg); }
+.ring circle { fill: none; stroke-width: 3.2; }
+.ring .track { stroke: var(--line); }
+.ring .fill { stroke: var(--accent-mark); stroke-linecap: round; transition: stroke-dasharray .6s ease; }
+.ring.l75 .fill { stroke: var(--warm); }
+.ring.l100 .fill { stroke: var(--crit); }
+.ring.big { width: 64px; height: 64px; }
+.ring.big circle { stroke-width: 3; }
+.spend-head { display: flex; align-items: center; gap: 16px; }
+.spend-head p { margin: 0; }
+.spend-amt { font-size: 20px; font-weight: 600; color: var(--ink); }
+.model-now { margin: 0; overflow-wrap: anywhere; }
 main:focus-visible { outline: none; }  /* main takes focus on navigation; the skip link and controls carry the visible focus */
 main { padding: 40px clamp(16px, 5vw, 64px) 96px; max-width: 1080px; width: 100%; margin: 0 auto; outline: none; }
 
 /* a paired phone is a scanner: only the Scan view */
-body.phone-mode .nav:not([data-route="scan"]), body.phone-mode .model-pill { display: none; }
+body.phone-mode .nav:not([data-route="scan"]), body.phone-mode .rail-foot { display: none; }
 
 @media (max-width: 760px) {
   .app { grid-template-columns: minmax(0, 1fr); }

@@ -27,6 +27,15 @@ def env(tmp_path, monkeypatch):
         raise OSError("tests never fetch the OpenRouter model list")
 
     monkeypatch.setattr(om, "_fetch", _no_network)
+
+    import m2lab.spend as sp
+
+    def _no_key_lookup(_key):
+        raise OSError("tests never call OpenRouter")
+
+    monkeypatch.setattr(sp, "_fetch_key_info", _no_key_lookup)
+    sp._cache.clear()
+    sp._month_cache.clear()
     return tmp_path
 
 
