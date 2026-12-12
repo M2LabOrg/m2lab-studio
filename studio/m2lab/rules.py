@@ -352,8 +352,10 @@ def _rev_key(rev: str) -> tuple:
 def graph_facts(fx: dict) -> list[dict]:
     """Deterministic facts for the knowledge graph, each with its citation."""
     facts: list[dict] = []
+    from .graph_build import doc_label
+
     name = fx["name"]
-    doc = ("document", name)
+    doc = ("document", doc_label(fx))
     tb = fx["title_block"]
 
     def fact(src, rel, dst, loc="", snippet="", props=None):

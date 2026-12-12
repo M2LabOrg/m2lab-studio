@@ -131,6 +131,45 @@ class GraphStore:
                 continue
         return n
 
+    def merge(self, old_id: str, ntype: str, label: str) -> str:
+        """Fold one node into another (created if needed): its links move over, the old node goes."""
+        new_id = node_id(ntype, label)
+        if new_id == old_id:
+            return new_id
+        with self._lock, self._conn() as c:
+            if not c.execute("SELECT 1 FROM nodes WHERE id=?", (old_id,)).fetchone():
+                return new_id
+            self.upsert_node(ntype, label, c=c)
+            for col in ("src", "dst"):
+                c.execute(f"UPDATE OR IGNORE edges SET {col}=? WHERE {col}=?", (new_id, old_id))
+            c.execute("DELETE FROM edges WHERE src=? OR dst=?", (old_id, old_id))
+            c.execute("DELETE FROM nodes WHERE id=?", (old_id,))
+            if self.fts:
+                c.execute("DELETE FROM nodes_fts WHERE id=?", (old_id,))
+        return new_id
+
+    def tidy(self) -> int:
+        """Make older agent links agree with Studio's names (see graph_build.tidy_agent_facts)."""
+        from .graph_build import YEAR, ref_label
+
+        moves = []
+        with self._conn() as c:
+            rows = c.execute("SELECT e.rel, s.id AS sid, s.type AS stype, s.label AS slabel, d.id AS did, d.type AS dtype,"
+                             " d.label AS dlabel FROM edges e JOIN nodes s ON s.id=e.src JOIN nodes d ON d.id=e.dst").fetchall()
+        for r in rows:
+            if r["rel"] == "authored_by" and r["dtype"] == "concept":
+                moves.append((r["did"], "person", r["dlabel"]))
+            elif r["rel"] == "has_revision" and r["stype"] == "drawing" and len(r["dlabel"]) <= 3:
+                moves.append((r["did"], "revision", f"{r['slabel']} rev {r['dlabel']}"))
+            elif r["rel"] == "cites" and r["dtype"] in {"document", "concept"} and YEAR.search(r["dlabel"]):
+                moves.append((r["did"], "reference", ref_label(r["dlabel"])))
+        done = set()
+        for old, ntype, label in moves:
+            if old not in done:
+                done.add(old)
+                self.merge(old, ntype, label)
+        return len(done)
+
     # ── reads ───────────────────────────────────────────────────────────────
     def get_node(self, nid: str) -> dict | None:
         with self._conn() as c:
@@ -229,12 +268,18 @@ class GraphStore:
                                  "file": e["file"], "loc": e["loc"], "job_id": e["job_id"]})
         return revs
 
-    def export(self, limit: int = 600) -> dict:
+    def export(self, limit: int = 600, job_ids: set[str] | None = None) -> dict:
+        """The graph, or with ``job_ids`` only what those jobs added (a project's own part)."""
         with self._conn() as c:
-            nodes = [_node(r) for r in c.execute("SELECT * FROM nodes ORDER BY last_seen DESC LIMIT ?", (limit,))]
-            ids = {n["id"] for n in nodes}
-            edges = [dict(r) for r in c.execute("SELECT * FROM edges ORDER BY created DESC LIMIT ?", (limit * 3,))
-                     if r["src"] in ids and r["dst"] in ids]
+            if job_ids is None:
+                nodes = [_node(r) for r in c.execute("SELECT * FROM nodes ORDER BY last_seen DESC LIMIT ?", (limit,))]
+                ids = {n["id"] for n in nodes}
+                edges = [dict(r) for r in c.execute("SELECT * FROM edges ORDER BY created DESC LIMIT ?", (limit * 3,))
+                         if r["src"] in ids and r["dst"] in ids]
+                return {"nodes": nodes, "edges": edges}
+            edges = [dict(r) for r in c.execute("SELECT * FROM edges ORDER BY created DESC") if r["job_id"] in job_ids][: limit * 3]
+            ids = {e["src"] for e in edges} | {e["dst"] for e in edges}
+            nodes = [_node(r) for r in c.execute("SELECT * FROM nodes") if r["id"] in ids][:limit]
         return {"nodes": nodes, "edges": edges}
 
     def stats(self) -> dict:

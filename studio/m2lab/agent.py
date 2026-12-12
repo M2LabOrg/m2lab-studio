@@ -328,11 +328,13 @@ def build_tools(ctx: JobContext) -> list[StructuredTool]:
 
     class Link(BaseModel):
         subject_type: Literal["document", "drawing", "revision", "part", "material", "standard", "assembly",
-                              "supplier", "project", "concept"]
+                              "supplier", "project", "concept", "person", "journal",
+                              "section", "figure", "table", "formula", "reference"]
         subject: str
         relation: str = Field(description="snake_case verb, e.g. contains_part, made_of, supersedes, supplied_by")
         object_type: Literal["document", "drawing", "revision", "part", "material", "standard", "assembly",
-                             "supplier", "project", "concept"]
+                             "supplier", "project", "concept", "person", "journal",
+                              "section", "figure", "table", "formula", "reference"]
         object: str
         evidence_ids: list[str] = Field(min_length=1)
 

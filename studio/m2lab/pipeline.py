@@ -606,10 +606,20 @@ class Pipeline:
         out = dict(state.get("outputs") or {})
         if self._rejected(state):
             return {"outputs": out}
+        from . import graph_build as gb
+
         facts = []
+        proj = None
+        try:
+            from .projects import Projects
+
+            src = (state.get("sources") or [[""]])[0][0]
+            proj = gb.project_name(src, self.s.inbox, Projects(self.s.state_dir / "projects.db", self.s.inbox))
+        except Exception:
+            proj = None
         for fx in state["files"]:
-            facts += rules.graph_facts(fx)
-        facts += state.get("agent_facts", [])
+            facts += rules.graph_facts(fx) + gb.document_facts(fx) + gb.project_facts(fx, proj)
+        facts += gb.tidy_agent_facts(state.get("agent_facts", []), state["files"])
         n = self.graph.add_facts(facts, job_id=state["job_id"])
         out["graph_facts"] = n
         self.ledger.event(state["job_id"], "graph", f"Linked {n} fact(s) in the knowledge graph", {"facts": n})
