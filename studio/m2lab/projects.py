@@ -13,6 +13,7 @@ temporary, and chats can be deleted one by one or all at once.
 from __future__ import annotations
 
 import json
+import os
 import re
 import secrets
 import sqlite3
@@ -52,6 +53,8 @@ CREATE INDEX IF NOT EXISTS messages_chat ON messages(chat_id, id);
 
 ALL = "all"  # the built-in project: the whole inbox
 ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+FOLDER = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+OUTSIDE = "Project folders live inside the inbox."
 MAX_MESSAGES = 400  # per chat; older messages are dropped
 
 
@@ -133,11 +136,14 @@ class Projects:
         return True
 
     def folder_path(self, folder: str) -> Path:
-        root = self.inbox.resolve()
-        p = (root / folder).resolve() if folder else root
-        if not p.is_relative_to(root):
-            raise ValueError("Project folders live inside the inbox.")
-        return p
+        """The project's folder: a plain name directly inside the inbox, never a path or a link out of it."""
+        if folder and not FOLDER.fullmatch(folder):
+            raise ValueError(OUTSIDE)
+        root = os.path.realpath(self.inbox)
+        p = os.path.realpath(os.path.join(root, folder)) if folder else root
+        if p != root and not p.startswith(root + os.sep):
+            raise ValueError(OUTSIDE)
+        return Path(p)
 
     def project_for_path(self, path: str | Path) -> str:
         """Which project a file in the inbox belongs to (the first folder that matches)."""
