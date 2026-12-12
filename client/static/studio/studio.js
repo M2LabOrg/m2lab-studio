@@ -3312,6 +3312,13 @@
     document.head.appendChild(s);
   }));
   const VENDOR = "/static/studio/vendor/";
+  /* A gentle pull to the middle, so small separate clusters stay near the rest instead of drifting off. */
+  const gravity = (k) => {
+    let nodes = [];
+    const f = (alpha) => nodes.forEach((n) => { n.vx -= n.x * k * alpha; n.vy -= n.y * k * alpha; if (n.z !== undefined) n.vz -= n.z * k * alpha; });
+    f.initialize = (ns) => { nodes = ns; };
+    return f;
+  };
 
   /* What both new looks share: filtering by kind, the side panel, "How is it connected to…", and clean-up. */
   function lookModel(data, scope) {
@@ -3427,7 +3434,8 @@
         select(n.id);
       })
       .onBackgroundClick(() => { m.clear(); m.setFocus(null, v.links); $("#gside").hidden = true; refresh(); });
-    fg.d3Force("charge").strength((n) => (HUBS.has(n.type) ? -320 : -60));
+    fg.d3Force("charge").strength((n) => (HUBS.has(n.type) ? -320 : -60)).distanceMax(400);
+    fg.d3Force("gravity", gravity(0.015));
     fg.d3Force("link").distance((l) => (HUBS.has((l.source || {}).type) && HUBS.has((l.target || {}).type) ? 140 : 45));
     let fitted = false;
     fg.onEngineStop(() => { if (!fitted) { fitted = true; fg.zoomToFit(800, 50); } });
@@ -3458,7 +3466,7 @@
     box.prepend(host);
     const m = lookModel(data, scope);
     let v = m.view();
-    const size = (n) => (n.type === "project" ? 9 : HUBS.has(n.type) ? 6.5 : 2.4 + Math.min(4, n.deg * 0.6));
+    const size = (n) => (n.type === "project" ? 7 : HUBS.has(n.type) ? 5 : 2 + Math.min(3, n.deg * 0.5));
     const fg = ForceGraph3D({ controlType: "orbit" })(host)
       .width(box.clientWidth).height(box.clientHeight)
       .backgroundColor("#020309")
@@ -3468,10 +3476,10 @@
       .nodeThreeObject((n) => {
         const g = new THREE.Group();
         const dim = (m.focus || m.path) && !m.near.has(n.id);
-        const mat = new THREE.MeshBasicMaterial({ color: glowOf(n.type), transparent: true, opacity: dim ? 0.15 : 1 });
+        const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(glowOf(n.type)).multiplyScalar(0.8), transparent: true, opacity: dim ? 0.15 : 0.95 });
         g.add(new THREE.Mesh(new THREE.SphereGeometry(size(n), 20, 20), mat));
         if (!dim && (HUBS.has(n.type) || n.type === "person" || m.near.has(n.id))) {
-          const t = new SpriteText(nodeName(n).slice(0, 40), HUBS.has(n.type) ? 5 : 3.4, "#ffffff");
+          const t = new SpriteText(nodeName(n).slice(0, 40), HUBS.has(n.type) ? 5 : 3.4, "#9fb0c8");
           t.fontFace = "system-ui, sans-serif"; t.fontWeight = HUBS.has(n.type) ? "600" : "400";
           t.material.depthWrite = false;
           t.position.set(0, size(n) + 4, 0);
@@ -3492,36 +3500,35 @@
         select(n.id);
       })
       .onBackgroundClick(() => { m.clear(); m.setFocus(null, v.links); $("#gside").hidden = true; refresh(); });
-    fg.d3Force("charge").strength((n) => (HUBS.has(n.type) ? -260 : -40));
-    const bloom = new UnrealBloomPass(new THREE.Vector2(box.clientWidth, box.clientHeight), 1.25, 0.5, 0.22);
+    fg.d3Force("charge").strength((n) => (HUBS.has(n.type) ? -220 : -35)).distanceMax(300);
+    fg.d3Force("gravity", gravity(0.05));
+    const bloom = new UnrealBloomPass(new THREE.Vector2(box.clientWidth, box.clientHeight), 1.1, 0.5, 0.42);
     fg.postProcessingComposer().addPass(bloom);
     // a slow drift until the person touches it
-    let spin = false;
-    host.addEventListener("pointerdown", () => { spin = false; }, { once: true });
-    host.addEventListener("wheel", () => { spin = false; }, { once: true, passive: true });
-    fg.cooldownTime(4000).onEngineStop(() => { fg.zoomToFit(900, 30); setTimeout(() => { if (host.isConnected && !m.focus) spin = true; }, 1000); });
-    setTimeout(() => fg.zoomToFit(900, 30), 1200);
-    const t = setInterval(() => {
-      if (!host.isConnected) return clearInterval(t);
-      if (!spin) return;
-      const c = fg.camera().position, a = 0.0025;
-      fg.cameraPosition({ x: c.x * Math.cos(a) - c.z * Math.sin(a), z: c.x * Math.sin(a) + c.z * Math.cos(a) });
-    }, 30);
+    // a slow turn around the graph until the person takes over
+    const controls = fg.controls();
+    controls.autoRotateSpeed = 0.7;
+    controls.addEventListener("start", () => { controls.autoRotate = false; });
+    let fitted = false;
+    const firstFit = () => { if (fitted || !host.isConnected) return; fitted = true; fg.zoomToFit(900, 70); setTimeout(() => { if (!m.focus) controls.autoRotate = true; }, 1000); };
+    fg.cooldownTime(3500).onEngineStop(firstFit);
+    setTimeout(firstFit, 4000);
+    const t = 0;
     const refresh = () => fg.nodeThreeObject(fg.nodeThreeObject()).linkWidth(fg.linkWidth()).linkDirectionalParticles(fg.linkDirectionalParticles());
     function select(id) {
       m.clear();
       const n = id && m.byId[id];
       if (!n) return;
-      spin = false;
+      controls.autoRotate = false;
       m.setFocus(n, v.links); refresh();
       const d = 90, r = 1 + d / Math.max(1, Math.hypot(n.x, n.y, n.z));
       fg.cameraPosition({ x: n.x * r, y: n.y * r, z: n.z * r }, n, 1400);  // fly to it
       showNode(n.id, { focus: () => fg.zoomToFit(1000, 60, (x) => m.near.has(x.id)), link: () => m.startLink(n) });
     }
-    m.watch(box, () => { clearInterval(t); fg._destructor(); });
+    m.watch(box, () => fg._destructor());
     return {
       refilter: () => { v = m.view(); fg.graphData(v); },
-      fit: () => fg.zoomToFit(800, 40),
+      fit: () => fg.zoomToFit(800, 70),
       zoom: (f) => { const c = fg.camera().position; fg.cameraPosition({ x: c.x / f, y: c.y / f, z: c.z / f }, undefined, 400); },
       select,
     };
