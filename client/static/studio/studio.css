@@ -1150,3 +1150,4 @@ ul.lessons li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .pair-phones li span { flex: 1; display: flex; flex-direction: column; }
 .pair-phones small { color: var(--muted); }
 .pair-off ol { margin: 0; padding-left: 20px; }
+.graph-box.glow-light { background: #ffffff; }
