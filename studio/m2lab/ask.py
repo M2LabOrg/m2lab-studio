@@ -127,35 +127,28 @@ def answer(question: str, s: Settings, history: list[dict] | None = None, scope:
 
     from langchain_core.messages import AIMessage, HumanMessage
 
-    from .llm import make_model
+    from .llm import gated_invoke
 
-    context, counts = pol.redact_text(pol.fence("\n\n".join(ctx_lines), "context"), policy)
-    msgs = []
-    for h in (history or [])[-6:]:
-        text, _ = pol.redact_text(str(h.get("content", ""))[:2000], policy)
-        msgs.append(HumanMessage(text) if h.get("role") == "user" else AIMessage(text))
-    msgs.append(HumanMessage(ANSWER_PROMPT.format(question=pol.redact_text(question, policy)[0], context=context)))
+    context = pol.fence("\n\n".join(ctx_lines), "context")
+    msgs = [HumanMessage(str(h.get("content", ""))[:2000]) if h.get("role") == "user" else AIMessage(str(h.get("content", ""))[:2000])
+            for h in (history or [])[-6:]]
+    msgs.append(HumanMessage(ANSWER_PROMPT.format(question=question, context=context)))
     budget = pol.Budget(policy)
     found = _found_lines(ctx_lines)
     text, resp, problem = "", None, ""
     # Thinking models (DeepSeek V4, o-series, ...) reason before they answer and can use the whole
     # budget on it, leaving an empty answer. Ask for light reasoning and retry once with more room.
-    for max_tokens, reasoning in ((4000, {"effort": "low"}), (12000, {"effort": "low"})):
+    # gated_invoke checks the policy, redacts every message, keeps the budget and writes the audit line.
+    for max_tokens in (4000, 12000):
         try:
-            budget.before_call()
-        except pol.PolicyViolation as exc:  # limits.max_calls_per_job reached: answer with the passages
+            resp = gated_invoke(s, policy, msgs, purpose="ask", rel_path=rel_root, budget=budget,
+                                max_tokens=max_tokens, reasoning={"effort": "low"})
+        except pol.PolicyViolation as exc:  # e.g. limits.max_calls_per_job reached: answer with the passages
             problem = str(exc)
             break
-        try:
-            resp = make_model(s, policy, max_tokens=max_tokens, reasoning=reasoning).invoke(msgs)
         except Exception as exc:
-            pol.audit({"purpose": "ask", "provider": s.provider, "model": s.model, "error": type(exc).__name__}, policy)
             problem = f"The model could not answer: {pol.scrub(str(exc))[:200] or type(exc).__name__}"
             break
-        usage = getattr(resp, "usage_metadata", None) or {}
-        pol.audit({"purpose": "ask", "provider": s.provider, "model": s.model, "chars_sent": len(context),
-                   "redactions": counts, "input_tokens": usage.get("input_tokens"),
-                   "output_tokens": usage.get("output_tokens"), "blocked": False}, policy)
         text = message_text(resp).strip()
         if text:
             break
