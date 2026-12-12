@@ -140,12 +140,28 @@ class Settings:
         return d
 
 
+_SETTINGS_CACHE: dict[str, tuple[tuple, dict]] = {}
+
+
 def _read_file_settings(outbox: Path) -> dict:
+    """The saved setup. Re-read only when the file changes; callers get their own copy."""
     path = outbox / ".state" / "settings.json"
     try:
-        return json.loads(path.read_text())
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        st = path.stat()
+        stamp = (st.st_mtime_ns, st.st_size)
+    except OSError:
         return {}
+    hit = _SETTINGS_CACHE.get(str(path))
+    if hit and hit[0] == stamp:
+        return dict(hit[1])
+    try:
+        data = json.loads(path.read_text())
+    except (json.JSONDecodeError, OSError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    _SETTINGS_CACHE[str(path)] = (stamp, data)
+    return dict(data)
 
 
 def load_settings(**overrides) -> Settings:
