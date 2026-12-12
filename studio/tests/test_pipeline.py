@@ -30,20 +30,20 @@ def test_offline_package_cross_checks(env, samples):
     assert row["status"] == "done"
     res = json.loads((s.outbox / job / "result.json").read_text())
     titles = [f["title"] for f in res["findings"]]
-    assert any("Quantity mismatch for DV-1042" in t for t in titles)
+    assert any("Quantity mismatch for AC-1042" in t for t in titles)
     assert (s.outbox / job / "extraction.xlsx").exists()
     assert "Quantity mismatch" in (s.outbox / job / "report.md").read_text()
     # knowledge graph: assembly contains the bracket
     g = GraphStore(s.graph_db)
-    used = g.where_used("DV-1042")
-    assert any("DV-2000" in e["src"] for e in used)
+    used = g.where_used("AC-1042")
+    assert any("AC-2000" in e["src"] for e in used)
     # knowledge base indexed through the indexer MCP server
     assert res["outputs"].get("kb_chunks", 0) > 0
 
 
 def test_hitl_interrupt_edit_and_approve(env, samples):
     s, inbox, pipe = _inbox(env, samples, hitl="auto")
-    job = inbox.submit(s.inbox / "samples" / "DV-1042_mounting-bracket.pdf")
+    job = inbox.submit(s.inbox / "samples" / "AC-1042_mounting-bracket.pdf")
     inbox.work_once()
     row = pipe.ledger.get_job(job)
     assert row["status"] == "needs_review"
@@ -62,7 +62,7 @@ def test_hitl_interrupt_edit_and_approve(env, samples):
 
 def test_hitl_reject_publishes_nothing(env, samples):
     s, inbox, pipe = _inbox(env, samples, hitl="always")
-    job = inbox.submit(s.inbox / "samples" / "DV-1050_drive-shaft.dxf")
+    job = inbox.submit(s.inbox / "samples" / "AC-1050_drive-shaft.dxf")
     inbox.work_once()
     assert pipe.ledger.get_job(job)["status"] == "needs_review"
     pipe.resume(job, {"action": "reject"})
@@ -72,7 +72,7 @@ def test_hitl_reject_publishes_nothing(env, samples):
 
 def test_resume_survives_restart(env, samples):
     s, inbox, pipe = _inbox(env, samples, hitl="always")
-    job = inbox.submit(s.inbox / "samples" / "DV-1050_drive-shaft.dxf")
+    job = inbox.submit(s.inbox / "samples" / "AC-1050_drive-shaft.dxf")
     inbox.work_once()
     fresh = Pipeline(s)  # new process, same checkpoint database
     fresh.resume(job, {"action": "approve"})
@@ -99,7 +99,7 @@ def test_scripted_agent_classifies_reviews_and_cites(env, samples, monkeypatch):
     """A fake model drives the real Deep Agent: plan, classify, bad citation, good finding, finish."""
     script = [
         AIMessage("", tool_calls=[{"id": "1", "name": "write_todos", "args": {"todos": [
-            {"content": "Classify DV-1042", "status": "in_progress"}, {"content": "Review", "status": "pending"}]}}]),
+            {"content": "Classify AC-1042", "status": "in_progress"}, {"content": "Review", "status": "pending"}]}}]),
         AIMessage("", tool_calls=[{"id": "2", "name": "classify_file", "args": {
             "file_id": "F1", "doc_type": "engineering_drawing", "confidence": 0.97, "skill": "engineering-drawing",
             "rationale": "Title block, dimensions and revision table."}}]),
@@ -111,24 +111,24 @@ def test_scripted_agent_classifies_reviews_and_cites(env, samples, monkeypatch):
             "detail": "Note 3 requires hot dip galvanising after machining; the Ø40 H7 bore will be out of tolerance.",
             "evidence_ids": ["F1:N3", "F1:D4"], "recommendation": "Mask the bore or machine after galvanising."}}]),
         AIMessage("", tool_calls=[{"id": "6", "name": "link_entities", "args": {
-            "subject_type": "drawing", "subject": "DV-1042", "relation": "requires_treatment", "object_type": "standard",
+            "subject_type": "drawing", "subject": "AC-1042", "relation": "requires_treatment", "object_type": "standard",
             "object": "ISO 1461", "evidence_ids": ["F1:N3"]}}]),
         AIMessage("", tool_calls=[{"id": "7", "name": "finish", "args": {
-            "summary": "DV-1042 is a bracket drawing. Its revision is ambiguous and the galvanising note conflicts with the H7 bore."}}]),
+            "summary": "AC-1042 is a bracket drawing. Its revision is ambiguous and the galvanising note conflicts with the H7 bore."}}]),
         AIMessage("Done."),
     ]
     model = ScriptedModel.make(script)
     monkeypatch.setenv("M2LAB_LLM_PROVIDER", "openrouter")
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test")
     s, inbox, pipe = _inbox(env, samples, hitl="off", model=model)
-    job = inbox.submit(s.inbox / "samples" / "DV-1042_mounting-bracket.pdf")
+    job = inbox.submit(s.inbox / "samples" / "AC-1042_mounting-bracket.pdf")
     inbox.work_once()
     row = pipe.ledger.get_job(job)
     assert row["status"] == "done", row
     res = json.loads((s.outbox / job / "result.json").read_text())
     agent_findings = [f for f in res["findings"] if f["origin"] == "agent"]
     assert [f["title"] for f in agent_findings] == ["Galvanising after machining closes the H7 bore"]  # uncited one rejected
-    assert res["summary"].startswith("DV-1042 is a bracket")
+    assert res["summary"].startswith("AC-1042 is a bracket")
     assert res["files"][0]["classified_by"] == "agent"
     kinds = {e["kind"] for e in pipe.ledger.events(job)}
     assert {"plan", "classify", "skill", "finding", "step"} <= kinds
