@@ -3555,6 +3555,7 @@
     const money = (v) => (v == null ? "an unknown amount" : v < 0.01 ? "less than 1 cent" : `about $${v.toFixed(2)}`);
     if (info.run && info.run.running) return watch();
     const titles = info.docs.filter((d) => !d.done).map((d) => d.title);
+    let model = info.model;
     if (!info.can) {
       box.innerHTML = `<h3>Deepen with AI</h3><p class="small">${h(info.reason || (info.docs.length ? "Every paper here is already deepened. Its claims, key numbers and concepts are in the graph." : "There is no paper with enough text here yet."))}</p>
         <div class="row"><span class="spacer"></span><button class="btn sm" type="button" data-x>Close</button></div>`;
@@ -3562,13 +3563,30 @@
       return;
     }
     box.innerHTML = `<h3>Deepen with AI</h3>
-      <p class="small">Studio reads ${titles.length === 1 ? `“${h(titles[0])}”` : `${titles.length} papers`} once more with <strong>${h(info.model)}</strong> and adds their key claims, numbers and concepts. Each one is linked to its section, figures and references.</p>
-      <p class="small">Cost: <strong>${money(info.est_usd)}</strong>${titles.length > 1 ? " in all" : ""}, counted in your monthly spend. It's saved in your graph, so you only pay once.</p>
+      <p class="small">Studio reads ${titles.length === 1 ? `“${h(titles[0])}”` : `${titles.length} papers`} once more and adds their key claims, numbers and concepts. Each one is linked to its section, figures and references. It reuses the text Studio already read, so nothing is scanned again.</p>
+      <label class="field small">Model
+        <select id="gdmodel">${info.models.map((m) => `<option value="${h(m.id)}"${m.id === model ? " selected" : ""}>${h(m.id)} · ${money(m.est_usd)}${m.role === "eyes" ? " (your reading model)" : " (your main model)"}</option>`).join("")}
+          ${info.other_models ? `<option value="__other">Another model…</option>` : ""}</select></label>
+      <label class="field small" id="gdother" hidden>OpenRouter model id<input type="text" id="gdotherid" placeholder="e.g. google/gemini-2.5-flash" spellcheck="false"></label>
+      <p class="small">Cost: <strong id="gdcost">${money(info.est_usd)}</strong>${titles.length > 1 ? " in all" : ""}, counted in your monthly spend. It's saved in your graph, so you only pay once.</p>
       ${titles.length > 1 ? `<details class="small"><summary>Which papers</summary><ul>${titles.slice(0, 30).map((t) => `<li>${h(t)}</li>`).join("")}</ul></details>` : ""}
       <div class="row"><span class="spacer"></span><button class="btn sm ghost" type="button" data-x>Cancel</button><button class="btn sm primary" type="button" data-go>Deepen</button></div>`;
     $("[data-x]", box).onclick = close;
+    const price = async (id) => {
+      try {
+        const p = await api(`/graph/deepen?${qs}&model=${enc(id)}`);
+        if (p.model !== id) { $("#gdcost").textContent = "unknown: Studio does not know that model"; $("[data-go]", box).disabled = true; return; }
+        model = id; $("#gdcost").textContent = money(p.est_usd); $("[data-go]", box).disabled = false;
+      } catch (e) { toast(e.message); }
+    };
+    $("#gdmodel").onchange = (e) => {
+      const other = e.target.value === "__other";
+      $("#gdother").hidden = !other;
+      if (other) { $("[data-go]", box).disabled = true; $("#gdotherid").focus(); } else price(e.target.value);
+    };
+    $("#gdotherid").onchange = (e) => price(e.target.value.trim());
     $("[data-go]", box).onclick = async () => {
-      try { await api("/graph/deepen", { method: "POST", body: what.job ? { job: what.job } : { project: what.project || "all" } }); }
+      try { await api("/graph/deepen", { method: "POST", body: { ...(what.job ? { job: what.job } : { project: what.project || "all" }), model } }); }
       catch (e) { toast(e.message); return; }
       watch();
     };
@@ -3578,11 +3596,14 @@
         let r;
         try { r = (await api(`/graph/deepen?${qs}`)).run || {}; } catch { r = {}; }
         if (r.running) {
-          box.innerHTML = `<h3>Deepening…</h3><p class="small">${r.done} of ${r.total} done${r.current ? `. Now reading “${h(r.current)}”` : ""}.</p><progress max="${r.total || 1}" value="${r.done}"></progress>`;
+          box.innerHTML = `<h3>Deepening…</h3><p class="small">${r.model ? `With ${h(r.model)}. ` : ""}${r.done} of ${r.total} done${r.current ? `. Now reading “${h(r.current)}”` : ""}.</p><progress max="${r.total || 1}" value="${r.done}"></progress>
+            <div class="row"><span class="small muted">${r.stop ? "Stopping after this paper…" : ""}</span><span class="spacer"></span><button class="btn sm ghost" type="button" data-stop ${r.stop ? "disabled" : ""} title="Stop after the paper being read now. What is done stays in your graph.">Stop</button></div>`;
+          $("[data-stop]", box).onclick = async () => { try { await api("/graph/deepen", { method: "POST", body: { stop: true } }); } catch (e) { toast(e.message); } };
           setTimeout(tick, 2500);
           return;
         }
-        box.innerHTML = `<h3>Done</h3><p class="small">${r.added || 0} new link${r.added === 1 ? "" : "s"} in your graph: claims, key numbers and concepts. Use the filters to show or hide them.</p>
+        box.innerHTML = `<h3>${r.stopped ? "Stopped" : "Done"}</h3><p class="small">${r.stopped ? `${r.done} of ${r.total} papers read before you stopped. ` : ""}${r.added || 0} new link${r.added === 1 ? "" : "s"} in your graph: claims, key numbers and concepts. Use the filters to show or hide them.</p>
+          ${r.retries ? `<p class="small muted">${r.retries} paper${r.retries === 1 ? "" : "s"} needed a second try because the model thought before answering, so the cost was a little higher.</p>` : ""}
           ${(r.errors || []).length ? `<p class="small">${r.errors.map(h).join("<br>")}</p>` : ""}
           <div class="row"><span class="spacer"></span><button class="btn sm primary" type="button" data-x>Show me</button></div>`;
         $("[data-x]", box).onclick = close;

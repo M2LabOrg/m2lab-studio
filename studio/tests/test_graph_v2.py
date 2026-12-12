@@ -180,3 +180,75 @@ def test_deepen_turns_the_answer_into_linked_facts():
                     ' {"text": "bad "quote" here"}], "numbers": [{"value": "95%", "meaning": "adult survival", "section": "x"}]')
     assert [c["text"] for c in broken["claims"]] == ["Sea ice acts as a lid on the heat"] and broken["numbers"][0]["value"] == "95%"
     assert next(f for f in facts if f["rel"] == "makes_claim")["props"]["page"] == 1
+
+
+def test_deepen_can_be_stopped_between_papers(monkeypatch, tmp_path):
+    import threading
+    from types import SimpleNamespace
+
+    from m2lab import graph_deep as gd
+
+    gate, seen = threading.Event(), []
+    docs = [{"job": f"j{i}", "file": "p.pdf", "title": f"Paper {i}", "chars": 2000, "created": i} for i in range(3)]
+    monkeypatch.setattr(gd, "candidates", lambda *a, **k: docs)
+    monkeypatch.setattr(gd, "deepen_one", lambda s, p, g, d: (seen.append(d["job"]), gate.wait(5), 4)[2])
+    settings = SimpleNamespace(state_dir=tmp_path, model="m")
+    ledger = SimpleNamespace(event=lambda *a, **k: None)
+    gd.start(settings, {}, None, ledger, None)
+    for _ in range(100):  # the first paper is being read
+        if seen:
+            break
+        threading.Event().wait(0.02)
+    gd.stop()
+    gate.set()
+    for _ in range(100):
+        if not gd.RUN["running"]:
+            break
+        threading.Event().wait(0.05)
+    assert seen == ["j0"] and gd.RUN["stopped"] and gd.RUN["added"] == 4
+    assert list(gd._state(settings)) == ["j0/p.pdf"]  # what was read is kept
+
+
+def test_deepen_retries_once_when_the_model_thinks_its_room_away(monkeypatch, tmp_path):
+    import json as _json
+    from types import SimpleNamespace
+
+    from m2lab import graph_deep as gd
+    from m2lab import llm
+
+    job = tmp_path / "out" / "j1"
+    job.mkdir(parents=True)
+    (job / "result.json").write_text(_json.dumps({"files": [_paper2()]}))
+    answers = iter(["", '{"claims": [{"text": "Climate drove the collapse of the colony", "section": "Introduction"}]}'])
+    budgets = []
+
+    def fake(settings, policy, msgs, **kw):
+        budgets.append(kw["max_tokens"])
+        return SimpleNamespace(content=next(answers))
+
+    monkeypatch.setattr(llm, "gated_invoke", fake)
+    g = GraphStore(tmp_path / "g.db")
+    gd.RUN.clear()
+    n = gd.deepen_one(SimpleNamespace(outbox=tmp_path / "out", provider="openrouter"), {}, g,
+                      {"job": "j1", "file": "paper.pdf"})
+    assert n >= 1 and budgets == [gd.OUT_TOKENS * 3, gd.OUT_TOKENS * 6] and gd.RUN["retries"] == 1
+
+
+def test_deepen_offers_the_cheaper_of_your_models_first(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from m2lab import eyes
+    from m2lab import graph_deep as gd
+
+    prices = {"big/pro": (2.0, 8.0), "small/flash": (0.1, 0.4)}
+    monkeypatch.setattr(eyes, "model_price", lambda s, m: prices.get(m, (None, None)))
+    monkeypatch.setattr(gd, "candidates", lambda *a, **k: [{"job": "j", "file": "p.pdf", "title": "P", "chars": 20000, "created": 1}])
+    s = SimpleNamespace(state_dir=tmp_path, agent_enabled=True, model="big/pro", vision_model="small/flash",
+                        provider="openrouter", outbox=tmp_path)
+    p = gd.plan(s, None, None)
+    assert p["model"] == "small/flash" and [m["id"] for m in p["models"]] == ["small/flash", "big/pro"]
+    assert p["models"][0]["est_usd"] < p["models"][1]["est_usd"]
+    assert gd.plan(s, None, None, model="big/pro")["model"] == "big/pro"
+    monkeypatch.setattr("m2lab.models.list_models", lambda outbox: ([{"id": "other/model"}], "cache"))
+    assert gd.plan(s, None, None, model="other/model")["model"] == "other/model"
+    assert gd.plan(s, None, None, model="made/up")["model"] == "small/flash"  # only models Studio knows
