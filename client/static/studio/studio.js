@@ -818,7 +818,8 @@
       ctx.fillStyle = getComputedStyle(document.body).color;
       ctx.font = "15px system-ui";
       ctx.textAlign = "center";
-      ctx.fillText("Nothing linked yet. Process some files from the Inbox.", W / 2, H / 2);
+      const msg = W < 420 ? ["Nothing linked yet.", "Process some files from the Inbox."] : ["Nothing linked yet. Process some files from the Inbox."];
+      msg.forEach((line, i) => ctx.fillText(line, W / 2, H / 2 + (i - (msg.length - 1) / 2) * 22));
       return;
     }
     let view = { x: 0, y: 0, k: 1 }, hover = null, selected = null, drag = null, alpha = 1;
