@@ -157,6 +157,9 @@ def extract_file(path: Path, file_id: str, out_dir: Path, rel_path: str | None =
         b.evidence.append({"id": t["id"], "kind": "table", "loc": t["loc"],
                            "text": f"Table {t['name']}: {t['row_count']} rows. Columns: {cols}"})
 
+    if kind == "pdf":
+        _locate_boxes(path, b.evidence, title_block, warnings)
+
     entities = parsers.find_entities(full_text)
     for row in bom:
         if row.get("part_number") and row["part_number"] not in entities["part_numbers"]:
@@ -232,7 +235,101 @@ def _read_pdf(path: Path, b: _Builder, warnings: list[str]):
     return len(reader.pages), lines, meta
 
 
-def _render_pdf_previews(path: Path, fid: str, out_dir: Path, warnings: list[str], max_pages: int = 3) -> list[str]:
+_PAGE_RE = re.compile(r"page\s+(\d+)", re.I)
+
+
+def _box_needles(e: dict) -> list[str]:
+    """Texts to look for on the page for one evidence entry, most specific first."""
+    text = str(e.get("text", ""))
+    out: list[str] = []
+    if e["kind"] == "title_block":
+        value, _, line = text.split(": ", 1)[-1].partition("  (")
+        value = value.strip()
+        m = re.search(r"([A-Za-z][A-Za-z .]{0,20}?):?\s*" + re.escape(value), line) if value else None
+        if m and m.group(1).strip():
+            out.append(f"{m.group(1).strip()}: {value}")
+            out.append(f"{m.group(1).strip()} {value}")
+        out.append(value)
+    elif e["kind"] == "note":
+        out.append(text.split(". ", 1)[-1][:40])
+    elif e["kind"] == "dimension":
+        out.append(text.split(" ", 1)[-1])
+    elif e["kind"] == "bom_row":
+        m = re.search(r"item \S+ (\S+)", text)
+        out.append(m.group(1) if m else "")
+    elif e["kind"] == "revision":
+        out.append(text.split(" ", 2)[-1][:40])
+    return [t.strip() for t in out if len(t.strip()) >= 2 and t.strip().lower() not in {"none", "null"}]
+
+
+def _locate_boxes(path: Path, evidence: list[dict], title_block: dict, warnings: list[str], max_pages: int = 50) -> None:
+    """Find where each picked-out value sits on its PDF page, so the review studio can draw a box on it.
+
+    Boxes are fractions of the page (0..1, origin top-left), so they work at any preview scale or zoom.
+    Values that are not found (or found more than 3 times, so ambiguous) get no box.
+    """
+    try:
+        import pypdfium2 as pdfium
+    except ImportError:
+        return
+    try:
+        pdf = pdfium.PdfDocument(str(path))
+    except Exception:
+        return
+    pages: dict[int, tuple] = {}
+    try:
+        n = min(len(pdf), max_pages)
+        for e in evidence:
+            needles = _box_needles(e)
+            if not needles:
+                continue
+            m = _PAGE_RE.search(str(e.get("loc", "")))
+            order = [int(m.group(1)) - 1] if m and int(m.group(1)) - 1 < n else list(range(n))
+            # a repeated dimension or note is the same thing wherever it is; a title block value must be unique
+            limit = 3 if e["kind"] in {"dimension", "note"} else 1
+            box = None
+            for needle in needles:
+                for pi in order:
+                    if pi not in pages:
+                        pg = pdf[pi]
+                        pages[pi] = (pg, pg.get_textpage(), *pg.get_size())
+                    _, tp, w, h = pages[pi]
+                    searcher = tp.search(needle, match_case=False)
+                    hits = []
+                    while len(hits) <= limit:
+                        hit = searcher.get_next()
+                        if not hit:
+                            break
+                        hits.append(hit)
+                    searcher.close()
+                    if not hits or len(hits) > limit:
+                        continue
+                    idx, count = hits[0]
+                    rects = [tp.get_rect(i) for i in range(tp.count_rects(idx, count))]
+                    if not rects:
+                        continue
+                    left = min(r[0] for r in rects); right = max(r[2] for r in rects)
+                    bottom = min(r[1] for r in rects); top = max(r[3] for r in rects)
+                    box = {"page": pi + 1, "x": round(max(0.0, left / w), 4), "y": round(max(0.0, 1 - top / h), 4),
+                           "w": round(min(1.0, (right - left) / w), 4), "h": round(min(1.0, (top - bottom) / h), 4)}
+                    break
+                if box:
+                    e["box"] = box
+                    break
+    except Exception as exc:  # boxes are a nicety: never fail extraction for them
+        warnings.append(f"Could not locate values on the page: {type(exc).__name__}")
+    finally:
+        for _, tp, *_ in pages.values():
+            tp.close()
+        pdf.close()
+    by_id = {e["id"]: e for e in evidence}
+    for item in title_block.values():
+        box = by_id.get(item.get("evidence"), {}).get("box")
+        if box:
+            item["box"] = box
+
+
+def _render_pdf_previews(path: Path, fid: str, out_dir: Path, warnings: list[str], max_pages: int = 30) -> list[str]:
     try:
         import pypdfium2 as pdfium
     except ImportError:

@@ -234,12 +234,15 @@ def _slim_file(f: dict) -> dict:
     keep = {k: f.get(k) for k in ("file_id", "name", "rel_path", "kind", "size", "page_count", "doc_type",
                                   "doc_type_confidence", "doc_type_rationale", "classified_by", "skill", "previews",
                                   "warnings", "metadata", "entities", "signals")}
-    keep["title_block"] = {k: {"value": v["value"], "evidence": v.get("evidence"), "loc": v.get("loc"), "by": v.get("by", "rules")}
+    keep["title_block"] = {k: {"value": v["value"], "evidence": v.get("evidence"), "loc": v.get("loc"), "by": v.get("by", "rules"),
+                               **({"box": v["box"]} if v.get("box") else {})}
                            for k, v in f.get("title_block", {}).items()}
     for sec in ("dimensions", "bom", "revisions", "notes", "key_facts"):
         keep[sec] = f.get(sec, [])[:500]
     keep["tables"] = [{**t, "rows": t.get("rows", [])[:50]} for t in f.get("tables", [])]
     keep["evidence"] = {e["id"]: e.get("loc", "") for e in f.get("evidence", [])}
+    # where each value sits on its page (fractions of the page), for the boxes in the review studio
+    keep["boxes"] = {e["id"]: e["box"] for e in f.get("evidence", []) if e.get("box")}
     # the readable text of the file, line by line, so the viewer can highlight what a field came from
     keep["evidence_lines"] = [{"id": e["id"], "kind": e.get("kind"), "loc": e.get("loc", ""),
                                "text": str(e.get("text", ""))[:1200]} for e in f.get("evidence", [])[:600]]
