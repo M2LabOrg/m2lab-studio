@@ -188,7 +188,7 @@ th { font-weight: 600; color: var(--muted); font-size: 12px; text-transform: upp
 
 /* ── ask ────────────────────────────────────────────────── */
 .ask-wrap { max-width: 760px; margin: 0 auto; }
-.thread { display: grid; gap: 22px; margin-bottom: 120px; }
+.thread { display: grid; gap: 22px; margin-bottom: 120px; align-content: start; }
 .msg.user { justify-self: end; background: var(--sunk); padding: 10px 16px; border-radius: 18px; max-width: 85%; }
 .msg.bot { line-height: 1.65; }
 .msg.bot p { margin: 0 0 10px; }
@@ -831,3 +831,11 @@ path.fcx-mbar.hover { filter: brightness(1.08) saturate(1.1); }
 .rj-ask { margin-right: 4px; }
 .rd-panel table { font-size: 13px; }
 .rd-panel .tabs { overflow-x: auto; flex-wrap: nowrap; }
+
+/* Stop and dismiss */
+.dot.cancelled, .dot.stopping { background: var(--muted); }
+.ws-stop { margin: -2px 10px 8px 26px; border: 1px solid var(--line); background: var(--panel); color: var(--ink-2); font: inherit; font-size: 12px; padding: 2px 10px; border-radius: 99px; cursor: pointer; }
+.ws-stop:hover, .ws-stop[data-armed] { border-color: var(--crit); color: var(--crit); }
+.rj-x { flex: none; color: var(--muted); }
+.rj-x[data-armed] { color: var(--crit); border-color: var(--crit); }
+@media (max-width: 560px) { .rj-x { margin-left: 34px; } .rj-x + .rj-go { margin-left: 0; } .rj-again + .rj-x { margin-left: 0; } }

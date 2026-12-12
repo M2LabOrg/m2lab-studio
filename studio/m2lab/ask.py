@@ -137,22 +137,56 @@ def answer(question: str, s: Settings, history: list[dict] | None = None, scope:
         msgs.append(HumanMessage(text) if h.get("role") == "user" else AIMessage(text))
     msgs.append(HumanMessage(ANSWER_PROMPT.format(question=pol.redact_text(question, policy)[0], context=context)))
     budget = pol.Budget(policy)
-    budget.before_call()
-    try:
-        resp = make_model(s, policy, max_tokens=900).invoke(msgs)
-    except Exception as exc:
-        pol.audit({"purpose": "ask", "provider": s.provider, "model": s.model, "error": type(exc).__name__}, policy)
-        return {"answer": f"The model could not answer ({type(exc).__name__}). Check Settings.", "sources": sources,
-                "graph": graph_view, "mode": "error", "suggestions": []}
-    usage = getattr(resp, "usage_metadata", None) or {}
-    pol.audit({"purpose": "ask", "provider": s.provider, "model": s.model, "chars_sent": len(context),
-               "redactions": counts, "input_tokens": usage.get("input_tokens"),
-               "output_tokens": usage.get("output_tokens"), "blocked": False}, policy)
-    text = resp.content if isinstance(resp.content, str) else json.dumps(resp.content)
+    found = _found_lines(ctx_lines)
+    text, resp, problem = "", None, ""
+    # Thinking models (DeepSeek V4, o-series, ...) reason before they answer and can use the whole
+    # budget on it, leaving an empty answer. Ask for light reasoning and retry once with more room.
+    for max_tokens, reasoning in ((4000, {"effort": "low"}), (12000, {"effort": "low"})):
+        budget.before_call()
+        try:
+            resp = make_model(s, policy, max_tokens=max_tokens, reasoning=reasoning).invoke(msgs)
+        except Exception as exc:
+            pol.audit({"purpose": "ask", "provider": s.provider, "model": s.model, "error": type(exc).__name__}, policy)
+            problem = f"The model could not answer: {pol.scrub(str(exc))[:200] or type(exc).__name__}"
+            break
+        usage = getattr(resp, "usage_metadata", None) or {}
+        pol.audit({"purpose": "ask", "provider": s.provider, "model": s.model, "chars_sent": len(context),
+                   "redactions": counts, "input_tokens": usage.get("input_tokens"),
+                   "output_tokens": usage.get("output_tokens"), "blocked": False}, policy)
+        text = message_text(resp).strip()
+        if text:
+            break
+        reason = (getattr(resp, "response_metadata", None) or {}).get("finish_reason")
+        problem = (f"{s.model} spent its whole answer budget thinking and returned no answer."
+                   if reason == "length" else f"{s.model} returned an empty answer.")
+    if not text:
+        return {"answer": found, "sources": sources, "graph": graph_view, "mode": "error",
+                "note": f"{problem} Here are the passages that matched instead. Try again, or pick another model in Settings.",
+                "suggestions": _suggest(graph, g)}
     out = {"answer": text, "sources": sources, "graph": graph_view, "mode": "model", "suggestions": _suggest(graph, g)}
     if withheld:
         out["note"] = f"{withheld} matching source(s) were left out because folder rules keep them away from {s.model}."
     return out
+
+
+def message_text(resp) -> str:
+    """The answer text of a chat message, leaving out reasoning blocks."""
+    content = getattr(resp, "content", "")
+    if isinstance(content, str):
+        return content
+    parts = []
+    for block in content or []:
+        if isinstance(block, str):
+            parts.append(block)
+        elif isinstance(block, dict) and block.get("type") == "text":
+            parts.append(block.get("text", ""))
+    return "".join(parts)
+
+
+def _found_lines(ctx_lines: list[str]) -> str:
+    lines = ["What your files say about this (not summarised):", ""]
+    lines += [f"- {x if len(x) <= 400 else x[:400].rstrip() + '…'}" for x in ctx_lines[:12]]
+    return "\n".join(lines)
 
 
 def _suggest(graph: GraphStore, g: dict | None = None) -> list[str]:
