@@ -44,7 +44,7 @@ m2lab studio
 
 ## Never commit your data
 
-Running the app writes your own data into the repository folder: the search index and chat sessions in
+Running the app writes your own data into the repository folder: the search index in
 `client/kb_data/`, logs in `client/logs/`, and processed files in `inbox/` and `outbox/`. These hold text
 from the files you indexed, so they must never be committed. They are git-ignored, and two checks back that up:
 
@@ -54,6 +54,11 @@ from the files you indexed, so they must never be committed. They are git-ignore
 
 Never use `git add -f` on these paths, and review `git status` before committing. If a file really must be
 committed, add its path to `.data-allowlist` and say why in the pull request.
+
+## How changes get in
+
+`main` is protected. Open a pull request from your fork or branch; it is merged once the maintainer
+has reviewed and approved it. Nothing is merged automatically, Dependabot updates included.
 
 ## Code Style
 
