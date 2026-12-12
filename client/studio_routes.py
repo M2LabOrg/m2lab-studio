@@ -906,6 +906,56 @@ def finding_look(job_id, finding_id):
     return jsonify({**info, "look": look})
 
 
+@bp.route("/api/studio/jobs/<job_id>/findings/<finding_id>/recheck", methods=["GET", "POST"])
+def finding_recheck(job_id, finding_id):
+    """Ask the Reviewer to re-check one issue with the text as it is now, after a correction.
+
+    Only this issue and the passages it cites are sent, as text. GET says to which model and about
+    what cost; POST does it and keeps the answer on the issue. Nothing else changes until the person
+    acts on it (Dismiss it, or Use the Reviewer's update)."""
+    from m2lab import recheck as rc
+
+    d = _job_dir(job_id)
+    path = d / "result.json"
+    if not ledger().get_job(job_id) or not path.exists():
+        return jsonify({"error": "This file has no finished results yet. Review it first."}), 409
+    result = json.loads(path.read_text())
+    finding = next((x for x in result.get("findings") or [] if isinstance(x, dict) and x.get("id") == finding_id), None)
+    if finding is None:
+        abort(404)
+    passages = rc.passages_now(finding, [f for f in result.get("files") or [] if isinstance(f, dict)])
+    s = S()
+    info = {"can": s.agent_enabled and bool(passages), "model": s.model if s.agent_enabled else "",
+            "est_usd": rc.estimate_usd(s) if s.agent_enabled else None, "passages": len(passages),
+            "corrected": sum(v["corrected"] for v in passages.values()),
+            "reason": "" if passages else "This issue cites no text, so there is nothing to re-check."}
+    if not s.agent_enabled:
+        info["reason"] = "Connect a model in Settings first."
+    if request.method == "GET" or not info["can"]:
+        return jsonify(info), (200 if request.method == "GET" else 409)
+    rel = next((str(f.get("rel_path") or "") for f in result.get("files") or [] if isinstance(f, dict)), None)
+    ledger().event(job_id, "review", f"Reviewer is re-checking one issue: {str(finding.get('title', ''))[:80]}", {"finding": finding_id})
+    try:
+        out = rc.recheck(s, pol.load_policy(), finding, passages, job_id=job_id, rel_path=rel)
+    except pol.PolicyViolation as exc:
+        return jsonify({"error": f"Blocked by your policy: {exc}"}), 403
+    except Exception as exc:
+        log.warning("re-check failed: %s", exc)
+        return jsonify({"error": f"The Reviewer could not re-check this issue: {pol.scrub(str(exc))[:200]}"}), 502
+    out.update(model=s.model, at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+               basis={k: v["now"] for k, v in passages.items()})
+    with _FINDINGS_LOCK:
+        result = json.loads(path.read_text())
+        x = next((x for x in result.get("findings") or [] if isinstance(x, dict) and x.get("id") == finding_id), None)
+        if x is None:
+            abort(404)
+        x["recheck"] = out
+        _save_result(d, result)
+    words = {"resolved": "the issue is resolved", "still_holds": "the issue still holds", "changed": "the issue has changed"}
+    ledger().event(job_id, "review", f"Reviewer re-checked one issue: {words[out['status']]}", {"finding": finding_id})
+    return jsonify({**info, "recheck": out})
+
+
 def _learn(job_id: str, finding: dict, files: list) -> None:
     """Keep the lesson this verdict or edit teaches, on this computer only (Settings > Lessons)."""
     s = S()

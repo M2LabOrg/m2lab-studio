@@ -1048,3 +1048,10 @@ ul.lessons li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .eyes > span { font-weight: 550; }
 .eyes-note { margin: 0; color: var(--muted); }
 .eyes-note.warn { color: var(--warm); }
+
+/* Reviewer re-check of one issue */
+.rd-recheck { margin-top: 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); display: grid; gap: 6px; font-size: 14px; }
+.rd-recheck p { margin: 0; }
+.rd-recheck .btn { justify-self: start; }
+.rd-recheck.is-resolved { border-color: var(--ok); }
+.rd-recheck .spin { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent-mark); border-radius: 50%; animation: rdspin 1s linear infinite; vertical-align: -1px; }
