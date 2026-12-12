@@ -275,26 +275,37 @@
   async function viewInbox() {
     const exts = app.state.allowed_extensions.join(",");
     await loadProjects();
+    main.classList.add("is-ws");
     main.innerHTML = `
-      <div class="row inbox-head"><h1>Inbox</h1><span class="spacer"></span>${projectSelect("inbox-proj")}</div>
-      <p class="lede">Drop anything here. The agent works out what each file is, checks it, and tells you what it found.</p>
-      <div class="drop" id="drop">
-        <div class="big">Drop files or a folder</div>
-        <div class="muted small">PDF, DXF, images, Excel, CSV, Word, text · up to ${h(app.state.settings.max_file_mb)} MB each</div>
-        <div class="actions">
-          <label class="btn primary">Choose files<input type="file" id="pick" multiple accept="${h(exts)}" class="sr-only"></label>
-          <a class="btn" href="#/scan">Scan receipts or pages</a>
-        </div>
-      </div>
-      <div class="jobs" id="jobs" aria-live="polite"></div>`;
+      <div class="ibx">
+        <section class="ibx-main">
+          <div class="row inbox-head"><h1>Inbox</h1><span class="spacer"></span>${projectSelect("inbox-proj")}</div>
+          <p class="lede">Drop anything here. The agent works out what each file is, checks it, and tells you what it found.</p>
+          <div class="drop" id="drop">
+            <div class="big">Drop files or a folder</div>
+            <div class="muted small">PDF, DXF, images, Excel, CSV, Word, text · up to ${h(app.state.settings.max_file_mb)} MB each</div>
+            <div class="actions">
+              <label class="btn primary">Choose files<input type="file" id="pick" multiple accept="${h(exts)}" class="sr-only"></label>
+              <a class="btn" href="#/scan">Scan receipts or pages</a>
+            </div>
+          </div>
+          <div class="jobs" id="jobs" aria-live="polite"></div>
+        </section>
+        <details class="ws-right" id="ws-right" open>
+          <summary><span>Working now</span> <span class="ws-count" id="ws-count"></span></summary>
+          <ol class="ws-jobs" id="ws-jobs" aria-live="polite"></ol>
+        </details>
+      </div>`;
+    if (matchMedia("(max-width: 1100px)").matches) $("#ws-right").open = false;
     const drop = $("#drop");
     ["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
     ["dragleave", "drop"].forEach((t) => drop.addEventListener(t, () => drop.classList.remove("over")));
     drop.addEventListener("drop", (e) => { e.preventDefault(); upload(Array.from(e.dataTransfer.files)); });
     $("#pick").addEventListener("change", (e) => upload(Array.from(e.target.files)));
     bindProjectSelect($("#inbox-proj"), () => render());
-    drawJobs();
-    every(2500, drawJobs);
+    const tick = () => { drawJobs(); drawWork({ activeOnly: true }); };
+    tick();
+    every(2500, tick);
   }
 
   async function upload(files) {
@@ -323,7 +334,7 @@
     try { all = await api("/jobs"); } catch { return; }
     if (!box.isConnected) return; // the user moved to another page meanwhile
     jobs = proj.id === "all" ? all : all.filter((j) => j.project === proj.id);
-    const nReview = all.filter((j) => j.status === "needs_review").length;
+    const nReview = collapseRepeats(all).filter((g) => g.job.status === "needs_review").length;
     const b = $("#badge-review");
     b.hidden = !nReview; b.textContent = nReview;
     if (!jobs.length) {
@@ -340,8 +351,22 @@
       });
       return;
     }
-    jobs.sort((a, b) => (b.status === "needs_review") - (a.status === "needs_review") || b.created_at - a.created_at);
-    box.innerHTML = jobs.map(jobRow).join("");
+    const groups = collapseRepeats(jobs);
+    const review = groups.filter((g) => g.job.status === "needs_review");
+    const rest = groups.filter((g) => g.job.status !== "needs_review");
+    box.innerHTML = (review.length ? `<h2 class="ibx-h">Needs your review <span class="ws-count">${review.length}</span></h2><ol class="rows">${review.map(jobRow).join("")}</ol>` : "")
+      + (rest.length ? `<h2 class="ibx-h">${review.length ? "Everything else" : "Recent files"}</h2><ol class="rows">${rest.map(jobRow).join("")}</ol>` : "");
+  }
+
+  /* The same file dropped again shows once: the newest run, with the earlier ones behind it. */
+  function collapseRepeats(jobs) {
+    const by = new Map();
+    [...jobs].sort((a, b) => b.created_at - a.created_at).forEach((j) => {
+      const key = `${j.project || ""}|${j.source || j.name}`;
+      if (by.has(key)) by.get(key).older.push(j);
+      else by.set(key, { job: j, older: [] });
+    });
+    return [...by.values()];
   }
 
   /* Files from the phone scanner are named receipt--lisbon-trip--20261212-084100.jpg; show them as people would say it. */
@@ -356,17 +381,24 @@
     return `${SCAN_LABEL[m[1]]}${group ? (m[1] === "receipt" ? `, ${group}` : `: ${group}`) : ""}${when}`;
   }
 
-  function jobRow(j) {
+  function jobRow(g) {
+    const j = g.job || g;
+    const older = g.older || [];
     const c = j.counts || {};
-    const issues = [["critical", "critical"], ["major", "major"]].filter(([k]) => c[k]).map(([k, l]) => `<span class="sev ${k}">${c[k]} ${l}</span>`).join("");
+    const sev = [["critical", "critical"], ["major", "major"]].filter(([k]) => c[k]).map(([k, l]) => `<span class="sev ${k}">${c[k]} ${l}</span>`).join("");
     const dotCls = RUNNING.has(j.status) ? "running" : j.status;
-    const attention = j.status === "needs_review" ? " attention" : "";
+    const review = j.status === "needs_review";
+    const reason = review && j.status_detail ? j.status_detail : j.status_text;
+    const again = older.length ? `<a class="rj-again" href="#/job/${enc(older[0].id)}" title="Open the earlier run">dropped ${older.length + 1} times</a>` : "";
     return `
-      <a class="job${attention}" href="#/job/${enc(j.id)}">
-        <span class="dot ${h(dotCls)}" aria-hidden="true"></span>
-        <span><span class="name">${h(niceName(j.name))}</span><br><span class="status">${h(j.status_text)}${j.status_detail && j.status === "needs_review" ? ": " + h(j.status_detail) : ""}</span></span>
-        <span class="counts">${issues}<span>${h(ago(j.updated_at))}</span></span>
-      </a>`;
+      <li class="rj${review ? " attention" : ""}">
+        <a class="rj-main" href="#/job/${enc(j.id)}">
+          <span class="dot ${h(dotCls)}" aria-hidden="true"></span>
+          <span class="rj-name">${h(niceName(j.name))}</span>
+          <span class="rj-why">${h(reason)}${sev ? " " + sev : ""}</span>
+          <span class="rj-time">${h(ago(j.updated_at))}</span>
+        </a>${again}${review ? `<a class="btn sm primary rj-go" href="#/job/${enc(j.id)}">Review now</a>` : ""}
+      </li>`;
   }
 
   /* ── scan (phone) ──────────────────────────────────────────────────────────
@@ -1804,16 +1836,20 @@
   /* The work in this project, as a list of slim threads with live progress. */
   const STAGE = { queued: 5, extracting: 20, checking: 40, planning: 45, thinking: 60, forecasting: 70, needs_review: 75, publishing: 90, done: 100, failed: 100, rejected: 100, skipped: 100 };
   const wsOpen = new Set();
-  async function drawWork() {
+  async function drawWork(opts = {}) {
     const box = $("#ws-jobs");
     if (!box) return;
     let jobs;
     try { jobs = await api(`/jobs?limit=60&project=${enc(proj.id)}`); } catch { return; }
     if (!box.isConnected) return;
+    jobs = collapseRepeats(jobs).map((g) => g.job);
     const running = jobs.filter((j) => RUNNING.has(j.status) || j.status === "needs_review");
-    $("#ws-count").textContent = running.length ? `${running.length} active` : jobs.length ? `${jobs.length}` : "";
+    if (opts.activeOnly) jobs = jobs.filter((j) => RUNNING.has(j.status));  // reviews are already listed on the left
+    $("#ws-count").textContent = opts.activeOnly ? (jobs.length || "") : running.length ? `${running.length} active` : jobs.length ? `${jobs.length}` : "";
     if (!jobs.length) {
-      box.innerHTML = `<li class="small muted ws-none">Nothing processed here yet. Drop files on the chat or use the clip, and each one appears here as it is worked on.</li>`;
+      box.innerHTML = opts.activeOnly
+        ? `<li class="small muted ws-none">Nothing is being processed right now. Drop a file and you can follow each step here while the agent works.</li>`
+        : `<li class="small muted ws-none">Nothing processed here yet. Drop files on the chat or use the clip, and each one appears here as it is worked on.</li>`;
       return;
     }
     jobs.sort((a, b) => (b.status === "needs_review") - (a.status === "needs_review") || RUNNING.has(b.status) - RUNNING.has(a.status) || b.created_at - a.created_at);
@@ -1843,7 +1879,7 @@
     $$("[data-wsj]", box).forEach((b) => b.addEventListener("click", () => {
       const id = b.dataset.wsj;
       wsOpen.has(id) ? wsOpen.delete(id) : wsOpen.add(id);
-      drawWork();
+      drawWork(opts);
     }));
   }
 
