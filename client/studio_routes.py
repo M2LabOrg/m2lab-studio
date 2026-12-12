@@ -195,7 +195,19 @@ def pair():
 @bp.route("/studio")
 @bp.route("/studio/")
 def studio_page():
-    return render_template("studio.html", product=PRODUCT_NAME)
+    return render_template("studio.html", product=PRODUCT_NAME, asset_v=_asset_version())
+
+
+def _asset_version() -> str:
+    """Changes whenever studio.js or studio.css change, so an updated Studio never runs yesterday's page code."""
+    base = Path(__file__).parent / "static" / "studio"
+    stamp = 0
+    for name in ("studio.js", "studio.css", "fcchart.js", "theme.js"):
+        try:
+            stamp = max(stamp, int((base / name).stat().st_mtime))
+        except OSError:
+            pass
+    return str(stamp)
 
 
 ICON_V = "20261212"  # change with the icon files so browsers fetch them again
@@ -711,6 +723,44 @@ def decision(job_id):
                              "forecast_plans": plans, "verdicts": verdicts, "markups": markups})
     lg.event(job_id, "review", "Your decision was sent to the agent", {"action": action})
     return jsonify({"ok": True})
+
+
+@bp.route("/api/studio/jobs/<job_id>/findings/<finding_id>/verdict", methods=["POST"])
+def finding_verdict(job_id, finding_id):
+    """Agree with or dismiss one issue of a finished file, after the review is over.
+
+    Saved on the finding in result.json (what the file page and Ask read) and in the job's activity.
+    An empty verdict clears it.
+    """
+    d = _job_dir(job_id)
+    path = d / "result.json"
+    if not ledger().get_job(job_id) or not path.exists():
+        return jsonify({"error": "This file has no finished results yet. Review it first."}), 409
+    data = request.get_json(force=True, silent=True) or {}
+    verdict = str(data.get("verdict") or "")
+    if verdict not in {"", "agree", "dismiss"}:
+        return jsonify({"error": "The verdict must be agree or dismiss."}), 400
+    with _VERDICT_LOCK:
+        result = json.loads(path.read_text())
+        finding = next((x for x in result.get("findings") or [] if isinstance(x, dict) and x.get("id") == finding_id), None)
+        if finding is None:
+            abort(404)
+        if verdict:
+            finding["review"] = {"finding_id": finding_id, "verdict": verdict,
+                                 "reason": str(data.get("reason") or "")[:300] if verdict == "dismiss" else ""}
+        else:
+            finding.pop("review", None)
+        tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
+        tmp.write_text(json.dumps(result, indent=2, ensure_ascii=False))
+        os.replace(tmp, path)
+    title = str(finding.get("title", ""))[:120]
+    ledger().event(job_id, "review", {"agree": "You agreed with an issue", "dismiss": "You dismissed an issue",
+                                      "": "You cleared your verdict on an issue"}[verdict],
+                   {"finding_id": finding_id, "title": title, "verdict": verdict})
+    return jsonify({"ok": True, "review": finding.get("review")})
+
+
+_VERDICT_LOCK = threading.Lock()
 
 
 @bp.route("/api/studio/jobs/<job_id>/ask", methods=["POST"])

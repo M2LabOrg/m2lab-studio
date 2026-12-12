@@ -826,6 +826,11 @@ path.fcx-mbar.hover { filter: brightness(1.08) saturate(1.1); }
 }
 /* citations: places a person understands ("Page 3"), not internal ids */
 .cite { font-family: var(--sans); font-size: 12px; font-weight: 550; line-height: 1.5; padding: 1px 8px; border-radius: 99px; white-space: nowrap; vertical-align: baseline; }
+/* a long "Page 5 · quoted text" chip stays inside its panel: cut with an ellipsis, full text on hover */
+.cite { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.rd-icard { min-width: 0; overflow-wrap: anywhere; }
+.rd-icard .st-verdict { padding: 8px 0 0; }
+.rd-icard .st-reason { margin: 8px 0 0; width: 100%; }
 .cite:hover { background: color-mix(in srgb, var(--accent-soft) 60%, var(--accent) 25%); }
 .cite:focus-visible { outline: 2px solid var(--accent-mark); outline-offset: 1px; }
 .cite.inert { cursor: inherit; display: inline-block; }
