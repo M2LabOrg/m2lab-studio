@@ -378,3 +378,19 @@ def test_cli_forecast_demo(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "Backtesting" in out and "Summary" in out
     assert (tmp_path / "demo" / "report" / "forecast-report.html").exists()
+
+
+def test_chart_data_is_compact_and_finite(retail_result):
+    from m2lab.forecast import charts
+
+    r, _ = retail_result
+    d = charts.chart_data(r, max_hist=60)
+    json.dumps(d, allow_nan=False)                       # no NaN or Infinity reaches the browser
+    assert len(d["history"]["values"]) == 60 and len(d["history"]["labels"]) == 60
+    h = len(d["forecast"]["values"])
+    for band in d["forecast"]["bands"].values():
+        assert len(band["low"]) == h and all(lo <= hi for lo, hi in zip(band["low"], band["high"]))
+    assert [m["label"] for m in d["models"]][0] == r["backtest"]["models"][r["best"]]["label"]
+    total = d["nodes"][0]
+    assert total["name"] == "Total" and len(total["history"]) == 60 and len(total["forecast"]) == h
+    assert all(a["label"] in d["history"]["labels"] for a in d["anomalies"])

@@ -244,6 +244,13 @@ def test_forecast_review_and_downloads(web, env):
     assert page.status_code == 200 and "script-src" not in page.headers["Content-Security-Policy"]
     assert "default-src 'none'" in page.headers["Content-Security-Policy"]
     assert web.get(f"/api/studio/jobs/{job}/files/{fc['outputs']['chart']}").status_code == 200
+    # data for the interactive chart: numbers plus names (drawn with textContent), nothing executable
+    ch = fc["chart"]
+    assert len(ch["forecast"]["values"]) == 4 and set(ch["forecast"]["bands"]) == {"80", "95"}
+    assert len(ch["history"]["labels"]) == len(ch["history"]["values"]) and ch["scenarios"][0]["name"] == "Up"
+    assert sum(m["best"] for m in ch["models"]) == 1
+    page = web.get("/studio").get_data(as_text=True)
+    assert "/static/studio/fcchart.js" in page and web.get("/static/studio/fcchart.js").status_code == 200
     assert web.get(f"/api/studio/jobs/{job}/files/forecast/F1/../../result.json").status_code == 404
     assert web.get(f"/api/studio/jobs/{job}/files/forecast/F1/secret.txt").status_code == 404
 

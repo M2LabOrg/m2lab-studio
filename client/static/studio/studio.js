@@ -705,6 +705,16 @@
       </div>`;
     drawLive(js);
     bindJob(js);
+    mountForecastCharts(js);
+  }
+
+  /* interactive forecast charts (fcchart.js); state such as zoom survives re-renders */
+  function mountForecastCharts(js) {
+    const fcs = (js.data.result && js.data.result.forecasts) || {};
+    document.querySelectorAll("[data-fcx]").forEach((box) => {
+      const fc = fcs[box.dataset.fcx];
+      if (fc && fc.chart && window.M2Chart) window.M2Chart.mount(box, fc.chart, `${js.id}:${box.dataset.fcx}`);
+    });
   }
 
   function drawLive(js) {
@@ -906,7 +916,7 @@
   function forecastCard(job, result) {
     const fcs = (result && result.forecasts) || {};
     const base = `/api/studio/jobs/${enc(job.id)}/files/`;
-    return Object.values(fcs).map((fc) => {
+    return Object.entries(fcs).map(([fid, fc]) => {
       const o = fc.outputs || {};
       const pct = (x) => (x === null || x === undefined ? "–" : `${x >= 0 ? "+" : ""}${x.toFixed(1)}%`);
       return `
@@ -918,7 +928,8 @@
           ${fc.mape !== null && fc.mape !== undefined ? `<span class="chip">MAPE ${fc.mape.toFixed(1)}%</span>` : ""}
           ${fc.coverage_80 !== null && fc.coverage_80 !== undefined ? `<span class="chip" title="Share of past actuals inside the 80% range">80% range hit ${fc.coverage_80.toFixed(0)}%</span>` : ""}
         </div>
-        ${o.chart ? `<img class="fc-chart" alt="History and forecast of ${h(fc.target)} with ranges" src="${base}${o.chart.split("/").map(enc).join("/")}">` : ""}
+        ${fc.chart && window.M2Chart ? `<div class="fcx" data-fcx="${h(fid)}"><p class="small muted">Drawing the chart…</p></div>`
+          : o.chart ? `<img class="fc-chart" alt="History and forecast of ${h(fc.target)} with ranges" src="${base}${o.chart.split("/").map(enc).join("/")}">` : ""}
         <p>${h(fc.summary.replace(/\s*\[FC\d+\]/g, ""))}</p>
         ${(fc.scenarios || []).length ? `<table class="fc-table"><thead><tr><th>What-if</th><th>Total</th><th>vs baseline</th></tr></thead><tbody>
           <tr><td>Baseline</td><td>${Math.round(fc.forecast_total).toLocaleString()}</td><td>–</td></tr>
