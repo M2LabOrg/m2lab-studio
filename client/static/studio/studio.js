@@ -762,11 +762,15 @@
         <div class="st-stage" id="viewer" aria-label="The file"></div>
 
         <aside class="st-inspector" aria-label="Inspector">
+          ${rv.forecast_plans ? `<section class="st-sec st-fc">
+            <h2 class="st-h">Forecast plan</h2>
+            <p class="st-hint">The agent's plan. Change anything, then approve to run the forecast.</p>
+            ${forecastPlanForms(rv.forecast_plans)}
+          </section>` : ""}
           <section class="st-sec">
             <h2 class="st-h">Issues <span class="st-count" id="st-icount"></span></h2>
             <ol class="st-issues" id="st-issues"></ol>
           </section>
-          ${rv.forecast_plans ? `<section class="st-sec">${forecastPlanForms(rv.forecast_plans)}</section>` : ""}
           <section class="st-sec">
             <h2 class="st-h">What was read</h2>
             <p class="st-hint">Fix anything that is wrong. Click a value to see it on the page, then tick it.</p>
@@ -1404,7 +1408,7 @@
     else if (k === "n" || k === "N") setTool(js, "pin");
     else if (k === "b" || k === "B") setTool(js, "box");
     else if (k === "Escape") { closePop(js); setTool(js, "select"); }
-    else if (k === "a" || k === "A") { $("#approve")?.focus(); toast("Press Enter to approve and publish."); }
+    else if (k === "a" || k === "A") { $("#approve")?.focus(); toast(studioJob && studioJob.data.job.review && studioJob.data.job.review.forecast_plans ? "Press Enter to approve and run the forecast." : "Press Enter to approve and publish."); }
   });
 
   function findingsCard(result) {
