@@ -107,6 +107,7 @@ def test_job_flow_with_review(web, env, samples):
     detail = web.get(f"/api/studio/jobs/{job}").get_json()
     assert any(e["kind"] == "step" for e in detail["events"])
     assert detail["job"]["review"]["files"][0]["title_block"]["revision"] == "B"
+    assert any(k.startswith("F1:TB") for k in detail["job"]["review"]["files"][0]["evidence"])
     assert web.post(f"/api/studio/jobs/{job}/decision", headers=H, json={"action": "explode"}).status_code == 400
     r = web.post(f"/api/studio/jobs/{job}/decision", headers=H,
                  json={"action": "approve", "edits": [{"file_id": "F1", "title_block": {"revision": "C"}}]})

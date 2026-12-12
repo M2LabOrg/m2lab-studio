@@ -281,7 +281,10 @@ class Pipeline:
             "reasons": reasons,
             "files": [{"file_id": f["file_id"], "name": f["name"], "doc_type": f.get("doc_type"),
                        "confidence": f.get("doc_type_confidence"),
-                       "title_block": {k: v["value"] for k, v in f["title_block"].items()}} for f in state["files"]],
+                       "title_block": {k: v["value"] for k, v in f["title_block"].items()},
+                       # where each cited value came from, so evidence chips work before approval
+                       "evidence": {e["id"]: e.get("loc", "") for e in f.get("evidence", [])[:2000]}}
+                      for f in state["files"]],
             "critical": [x["title"] for x in state["findings"] if x["severity"] == "critical"],
             # what was found so far, so the reviewer sees it before anything is published
             "findings": [{k: x.get(k) for k in ("id", "severity", "category", "title", "detail", "evidence",

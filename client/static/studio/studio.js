@@ -519,7 +519,8 @@
       const b = ev.target.closest("[data-ev]");
       if (!b) return;
       const id = b.dataset.ev;
-      const files = (js.data.result && js.data.result.files) || [];
+      const done = (js.data.result && js.data.result.files) || [];
+      const files = done.length ? done : ((js.data.job.review && js.data.job.review.files) || []).map((x) => ({ ...x, evidence: x.evidence || {} }));
       const f = files.find((x) => id.startsWith(x.file_id + ":"));
       const loc = f && f.evidence[id];
       toast(loc ? `${id}: ${f.name}, ${loc}` : `${id}: source location not available`);
