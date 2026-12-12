@@ -528,3 +528,10 @@ table.exp select { max-width: 140px; }
   .scan-kinds { flex-wrap: nowrap; }
   .scan-kinds button { padding: 7px 11px; }
 }
+/* forecast plan inside the review studio inspector */
+.st-fc .fc-plan { border: 0; padding: 0; margin: 0; }
+.st-fc .fc-plan > legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.st-fc .fc-steps { padding-left: 1.2em; margin: 0; }
+.st-fc .fc-steps li { margin: 0 0 8px; }
+.st-fc .fc-steps .worker { display: block; font-size: .78rem; color: var(--muted); }
+.st-fc .tb-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
