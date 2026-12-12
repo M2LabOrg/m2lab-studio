@@ -1086,3 +1086,28 @@ ul.lessons li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .foot-row { flex-direction: column-reverse; align-items: stretch; gap: 2px; }
 .foot-row .gear { margin: 0 -10px; padding: 9px 12px; gap: 12px; font-size: 15px; font-weight: 400; }
 .foot-row .gear svg { width: 20px; height: 20px; }
+
+/* knowledge graph v2 */
+.g-head { align-items: center; gap: 12px; }
+.g-head h1 { margin-right: auto; }
+.g-scope select { font: inherit; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: inherit; }
+.g-tools input[type=search] { flex: 1 1 260px; }
+.g-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
+.g-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel); color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
+.g-chip i { width: 9px; height: 9px; border-radius: 99px; display: inline-block; }
+.g-chip span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.g-chip[aria-pressed="false"] { opacity: .45; text-decoration: line-through; }
+.graph-box { background: radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--panel) 92%, var(--ink, #888) 8%), var(--panel) 70%); }
+.g-ctl { position: absolute; left: 10px; top: 10px; display: flex; gap: 4px; }
+.g-ctl .btn { background: var(--panel); min-width: 32px; }
+.g-hint { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); max-width: calc(100% - 40px); background: var(--panel); border: 1px solid var(--line); border-radius: 99px; padding: 6px 14px; box-shadow: 0 4px 16px rgba(0,0,0,.08); margin: 0; }
+.side h3 { margin: 8px 0 6px; line-height: 1.25; }
+.g-kind { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.g-kind i { width: 10px; height: 10px; border-radius: 99px; display: inline-block; }
+.g-latex { background: color-mix(in srgb, var(--line) 35%, transparent); padding: 6px 8px; border-radius: 8px; overflow-x: auto; }
+.g-rel { margin: 10px 0 2px; font-size: 12px; color: var(--muted); text-transform: capitalize; }
+.g-links { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+.g-links li { padding: 1px 0; }
+.g-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.ans-graph { display: flex; align-items: center; gap: 6px; color: var(--muted); margin: 6px 0 0; }
+.ans-graph svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; flex: none; }

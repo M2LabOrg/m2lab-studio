@@ -2380,6 +2380,14 @@
     return `<div class="srcs${items.length > 5 ? " folded" : ""}"><p class="srcs-h">Sources</p><ol>${items.map(li).join("")}</ol>
       ${items.length > 5 ? `<button type="button" class="linkish small srcs-all">Show all ${items.length} sources</button>` : ""}</div>`;
   }
+  /* "Graph used": the links from the knowledge graph this answer could draw on, one click to see them. */
+  function graphUsed(t) {
+    const g = t.graph;
+    if (!g || !(g.edges || []).length || !t.q) return "";
+    const kinds = [...new Set(g.nodes.map((n) => n.type))].slice(0, 4).map((k) => kindName(k).toLowerCase()).join(", ");
+    return `<p class="ans-graph small"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="10" cy="18" r="2.5"/><path d="M8 7l8 1M7 8l2.5 8M16.5 10l-5 6"/></svg>
+      Used ${g.edges.length} link${g.edges.length === 1 ? "" : "s"} from the knowledge graph (${h(kinds)}). <a href="#/graph?q=${enc(t.q)}">See them</a></p>`;
+  }
   /* One answer: text, sources and a copy button. `js` is set when the answer is about one file. */
   function answerHtml(t, js) {
     if (t.pending) return `<p class="muted">${js ? "Reading the document…" : "Looking through your files…"}</p>`;
@@ -2387,6 +2395,7 @@
     return `<div class="ans-body">${a.body}</div>
       ${t.note ? `<p class="small muted ans-note">${h(t.note)}</p>` : ""}
       ${sourcesList(a.items)}
+      ${graphUsed(t)}
       <div class="ans-tools"><button type="button" class="ans-copy" title="Copy the answer and its sources"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg><span>Copy</span></button></div>`;
   }
   function answerText(box) {
@@ -3157,7 +3166,7 @@
     }
     try {
       const r = await api("/ask", { method: "POST", body: { question: text, project: proj.id, chat_id: chat.id, history: chat.saved ? [] : chat.history } });
-      Object.assign(bot, { pending: false, text: r.answer || "No answer came back from the model. Try again, or pick another model in Settings.", sources: r.sources, suggestions: r.suggestions, note: r.mode === "offline" ? "No model connected: these are the matching facts, not a summary." : r.note || "" });
+      Object.assign(bot, { pending: false, text: r.answer || "No answer came back from the model. Try again, or pick another model in Settings.", sources: r.sources, suggestions: r.suggestions, graph: r.graph, q: text, note: r.mode === "offline" ? "No model connected: these are the matching facts, not a summary." : r.note || "" });
       chat.history.push({ role: "user", content: text }, { role: "assistant", content: r.answer });
     } catch (e) {
       Object.assign(bot, { pending: false, text: e.message });
@@ -3173,162 +3182,308 @@
   }, true);
 
   // ── graph ─────────────────────────────────────────────────────────────────
-  const COLORS = { drawing: "#c9861f", part: "#b8641f", file: "#6e6c66", material: "#7a6a12", standard: "#2f5f8f", revision: "#8a4f9e", document: "#3d7a3d" };
-  const colorOf = (t) => COLORS[t] || "#888";
+  /* Kinds of thing in the graph: a colour, a plural name for the filter chips, and a one-letter mark. */
+  const KINDS = {
+    project: ["#c9861f", "Projects", "P"], document: ["#3d7a3d", "Documents", "D"], file: ["#6e6c66", "Files", "F"],
+    person: ["#2f6f9f", "People", "@"], journal: ["#5b6b2f", "Journals", "J"], section: ["#8a7a5a", "Sections", "§"],
+    figure: ["#1f8a8a", "Figures", "▣"], table: ["#7a6a12", "Tables", "▦"], formula: ["#8a4f9e", "Formulas", "∑"],
+    reference: ["#a0567a", "References", "R"], concept: ["#5f7f6a", "Concepts", "•"], drawing: ["#b8641f", "Drawings", "⌗"],
+    part: ["#c27a3a", "Parts", "◆"], revision: ["#8a4f9e", "Revisions", "r"], material: ["#7a6a12", "Materials", "m"],
+    standard: ["#2f5f8f", "Standards", "S"], assembly: ["#b8641f", "Assemblies", "A"], supplier: ["#6e6c66", "Suppliers", "$"],
+  };
+  const colorOf = (t) => (KINDS[t] || ["#888"])[0];
+  const kindName = (t) => (KINDS[t] || [0, t[0].toUpperCase() + t.slice(1) + "s"])[1];
+  /* "Cold case: The death… · Figure 5" is unique in the graph; people only need "Figure 5". */
+  const nodeName = (n) => (/^(figure|table|formula)$/.test(n.type) && String(n.label).includes(" · ") ? String(n.label).split(" · ").pop() : String(n.label));
+  const HUBS = new Set(["project", "document", "drawing"]);
 
-  async function viewGraph() {
+  async function viewGraph(r) {
+    await loadProjects();
+    const scope = { project: proj.id, hidden: new Set(JSON.parse(localStorage.getItem("m2lab.graph.hidden") || "[]")) };
     main.innerHTML = `
-      <h1>Knowledge graph</h1>
-      <p class="lede">How your files, parts, drawings, revisions, materials and standards connect. Click a dot to see its links.</p>
-      <form class="row" id="gform" role="search"><label class="sr-only" for="gq">Search the graph</label>
-        <input type="text" id="gq" placeholder="Part number, drawing, material…"><button class="btn" type="submit">Search</button><button class="btn ghost" type="button" id="gall">Show all</button></form>
-      <div class="graph-box" id="gbox"><canvas id="gc" role="img" aria-label="Knowledge graph"></canvas><div class="legend" id="glegend"></div><div class="side card" id="gside" hidden></div></div>
-      <p class="small muted" id="gstat"></p>`;
+      <div class="row g-head"><h1>Knowledge graph</h1>
+        <label class="g-scope"><span class="sr-only">Show</span><select id="gproj" aria-label="Which project">${proj.list.map((p) => `<option value="${h(p.id)}"${p.id === scope.project ? " selected" : ""}>${p.builtin ? "All projects" : h(p.name)}</option>`).join("")}</select></label></div>
+      <p class="lede">Everything Studio found in your files and how it connects: people, sections, figures, formulas, references, parts and drawings. Click anything to see where it comes from.</p>
+      <form class="row g-tools" id="gform" role="search"><label class="sr-only" for="gq">Search the graph</label>
+        <input type="search" id="gq" placeholder="Find a person, figure, part, concept…"><button class="btn" type="submit">Find</button>
+        <span class="spacer"></span><span class="small muted" id="gstat"></span></form>
+      <div class="g-chips" id="gchips" role="group" aria-label="Show these kinds"></div>
+      <div class="graph-box" id="gbox"><canvas id="gc" role="img" aria-label="Knowledge graph"></canvas>
+        <div class="g-ctl"><button type="button" class="btn sm ghost" id="gfit" title="Fit everything in view">Fit</button><button type="button" class="btn sm ghost" id="gplus" aria-label="Zoom in">+</button><button type="button" class="btn sm ghost" id="gminus" aria-label="Zoom out">−</button></div>
+        <p class="g-hint small" id="ghint" hidden></p>
+        <div class="side card" id="gside" hidden></div></div>`;
+    let data = { nodes: [], edges: [] }, g = null;
     const load = async (q) => {
-      const data = await api("/graph" + (q ? `?q=${enc(q)}` : ""));
-      drawGraph(data);
+      const qs = new URLSearchParams();
+      if (q) qs.set("q", q);
+      if (scope.project !== "all") qs.set("project", scope.project);
+      try { data = await api(`/graph?${qs}`); } catch (e) { toast(e.message); data = { nodes: [], edges: [] }; }
+      chips();
+      g = drawGraph(data, scope);
+      const focus = route().q.get("focus");
+      if (focus && g) g.select(focus);
     };
+    function chips() {
+      const count = {};
+      data.nodes.forEach((n) => { count[n.type] = (count[n.type] || 0) + 1; });
+      const kinds = Object.keys(count).sort((a, b) => count[b] - count[a]);
+      $("#gchips").innerHTML = kinds.map((k) => `<button type="button" class="g-chip" data-kind="${h(k)}" aria-pressed="${!scope.hidden.has(k)}"><i style="background:${colorOf(k)}"></i>${h(kindName(k))} <span>${count[k]}</span></button>`).join("");
+      $$("[data-kind]").forEach((b) => b.addEventListener("click", () => {
+        const k = b.dataset.kind;
+        if (scope.hidden.has(k)) scope.hidden.delete(k); else scope.hidden.add(k);
+        localStorage.setItem("m2lab.graph.hidden", JSON.stringify([...scope.hidden]));
+        b.setAttribute("aria-pressed", String(!scope.hidden.has(k)));
+        g && g.refilter();
+      }));
+    }
+    $("#gproj").addEventListener("change", (e) => { scope.project = e.target.value; setProject(scope.project); load($("#gq").value.trim()); });
     $("#gform").addEventListener("submit", (e) => { e.preventDefault(); load($("#gq").value.trim()); });
-    $("#gall").addEventListener("click", () => { $("#gq").value = ""; load(""); });
-    load("");
+    $("#gfit").addEventListener("click", () => g && g.fit(true));
+    $("#gplus").addEventListener("click", () => g && g.zoom(1.25));
+    $("#gminus").addEventListener("click", () => g && g.zoom(0.8));
+    load(r && r.q.get("q") || "");
   }
 
-  function drawGraph(data) {
+  function drawGraph(data, scope) {
     const canvas = $("#gc"), box = $("#gbox");
     const dpr = window.devicePixelRatio || 1;
     const W = box.clientWidth, H = box.clientHeight;
     canvas.width = W * dpr; canvas.height = H * dpr;
     const ctx = canvas.getContext("2d");
     ctx.scale(dpr, dpr);
-    const nodes = data.nodes.map((n, i) => ({ ...n, x: W / 2 + Math.cos(i) * (50 + i * 3), y: H / 2 + Math.sin(i) * (50 + i * 3), vx: 0, vy: 0 }));
-    const byId = Object.fromEntries(nodes.map((n) => [n.id, n]));
-    const edges = data.edges.filter((e) => byId[e.src] && byId[e.dst]);
-    const deg = {};
-    edges.forEach((e) => { deg[e.src] = (deg[e.src] || 0) + 1; deg[e.dst] = (deg[e.dst] || 0) + 1; });
-    $("#gstat").textContent = nodes.length ? `${nodes.length} things, ${edges.length} links` : "";
-    const types = [...new Set(nodes.map((n) => n.type))];
-    $("#glegend").innerHTML = types.map((t) => `<span><i data-c="${h(t)}"></i>${h(t)}</span>`).join("");
-    $$("#glegend i").forEach((i) => { i.style.background = colorOf(i.dataset.c); });
-    if (!nodes.length) {
-      ctx.fillStyle = getComputedStyle(document.body).color;
-      ctx.font = "15px system-ui";
-      ctx.textAlign = "center";
-      const msg = W < 420 ? ["Nothing linked yet.", "Process some files from the Inbox."] : ["Nothing linked yet. Process some files from the Inbox."];
-      msg.forEach((line, i) => ctx.fillText(line, W / 2, H / 2 + (i - (msg.length - 1) / 2) * 22));
-      return;
+    const css = getComputedStyle(document.documentElement);
+    const ink = getComputedStyle(document.body).color, muted = css.getPropertyValue("--muted").trim() || "#888";
+    const line = css.getPropertyValue("--line").trim() || "#ccc", panel = css.getPropertyValue("--panel").trim() || "#fff";
+    const all = data.nodes.map((n, i) => ({ ...n, x: W / 2 + Math.cos(i * 2.4) * (40 + i * 4), y: H / 2 + Math.sin(i * 2.4) * (40 + i * 4), vx: 0, vy: 0 }));
+    const byId = Object.fromEntries(all.map((n) => [n.id, n]));
+    const allEdges = data.edges.filter((e) => byId[e.src] && byId[e.dst]);
+    let nodes = [], edges = [], deg = {}, groupOf = {};
+    $("#gside").hidden = true;
+    let view = { x: 0, y: 0, k: 1 }, hover = null, selected = null, drag = null, alpha = 1, userView = false, path = null, linking = null;
+
+    function refilter() {
+      nodes = all.filter((n) => !scope.hidden.has(n.type));
+      const ok = new Set(nodes.map((n) => n.id));
+      edges = allEdges.filter((e) => ok.has(e.src) && ok.has(e.dst));
+      deg = {};
+      edges.forEach((e) => { deg[e.src] = (deg[e.src] || 0) + 1; deg[e.dst] = (deg[e.dst] || 0) + 1; });
+      // each thing belongs to the document (or drawing) it hangs from, for the soft halos
+      groupOf = {};
+      edges.forEach((e) => { const a = byId[e.src], b = byId[e.dst]; if (HUBS.has(a.type) && a.type !== "project" && !HUBS.has(b.type)) groupOf[b.id] = groupOf[b.id] || a.id; });
+      $("#gstat").textContent = nodes.length ? `${nodes.length} things · ${edges.length} links` : "";
+      alpha = Math.max(alpha, 0.5);
+      if (selected && !ok.has(selected.id)) { selected = null; $("#gside").hidden = true; }
     }
-    let view = { x: 0, y: 0, k: 1 }, hover = null, selected = null, drag = null, alpha = 1;
-    const ink = getComputedStyle(document.body).color;
-    const line = getComputedStyle(document.documentElement).getPropertyValue("--line").trim() || "#ccc";
-    const radius = (n) => 4 + Math.min(8, (deg[n.id] || 0) * 1.2);
+    refilter();
+    if (!all.length) {
+      ctx.fillStyle = ink; ctx.font = "15px system-ui"; ctx.textAlign = "center";
+      ctx.fillText(scope.project === "all" ? "Nothing linked yet. Read some files in the Inbox." : "Nothing linked in this project yet.", W / 2, H / 2);
+      return null;
+    }
+    const radius = (n) => (n.type === "project" ? 20 : HUBS.has(n.type) ? 15 : 6 + Math.min(9, (deg[n.id] || 0) * 1.4));
 
     function tick() {
-      if (alpha < 0.01) return;
-      for (let i = 0; i < nodes.length; i++) {
+      if (alpha < 0.004) return false;
+      const N = nodes.length;
+      for (let i = 0; i < N; i++) {
         const a = nodes[i];
-        for (let j = i + 1; j < nodes.length; j++) {
+        for (let j = i + 1; j < N; j++) {
           const b = nodes[j];
-          let dx = a.x - b.x, dy = a.y - b.y, d2 = dx * dx + dy * dy || 0.01;
-          const f = (500 / d2) * alpha;
+          const dx = a.x - b.x, dy = a.y - b.y, d2 = dx * dx + dy * dy || 0.01;
+          if (d2 > 90000) continue;
+          const f = ((HUBS.has(a.type) && HUBS.has(b.type) ? 2600 : 900) / d2) * alpha;
           a.vx += dx * f; a.vy += dy * f; b.vx -= dx * f; b.vy -= dy * f;
         }
-        a.vx += (W / 2 - a.x) * 0.002 * alpha; a.vy += (H / 2 - a.y) * 0.002 * alpha;
+        a.vx += (W / 2 - a.x) * 0.004 * alpha; a.vy += (H / 2 - a.y) * 0.004 * alpha;
       }
       edges.forEach((e) => {
         const a = byId[e.src], b = byId[e.dst];
+        const want = HUBS.has(a.type) && HUBS.has(b.type) ? 150 : 70;
         const dx = b.x - a.x, dy = b.y - a.y, d = Math.sqrt(dx * dx + dy * dy) || 1;
-        const f = ((d - 70) / d) * 0.05 * alpha;
+        const f = ((d - want) / d) * 0.06 * alpha;
         a.vx += dx * f; a.vy += dy * f; b.vx -= dx * f; b.vy -= dy * f;
       });
-      nodes.forEach((n) => {
-        if (n !== drag) { n.x += n.vx; n.y += n.vy; }
-        n.vx *= 0.6; n.vy *= 0.6;
-      });
-      alpha *= 0.985;
+      nodes.forEach((n) => { if (n !== drag) { n.x += n.vx; n.y += n.vy; } n.vx *= 0.55; n.vy *= 0.55; });
+      alpha *= 0.982;
+      return true;
     }
-    let userView = false;
-    function fit() {
-      if (userView) return;
+    let goal = null;
+    function fit(force) {
+      if (userView && !force) return;
+      if (force) userView = false;
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-      nodes.forEach((n) => { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x + 120); y1 = Math.max(y1, n.y); });
-      const k = Math.min(1.6, Math.min((W - 40) / Math.max(1, x1 - x0), (H - 70) / Math.max(1, y1 - y0)));
-      view = { k, x: 20 - x0 * k + (W - 40 - (x1 - x0) * k) / 2, y: 24 - y0 * k + (H - 70 - (y1 - y0) * k) / 2 };
+      nodes.forEach((n) => { x0 = Math.min(x0, n.x - 30); y0 = Math.min(y0, n.y - 30); x1 = Math.max(x1, n.x + 110); y1 = Math.max(y1, n.y + 30); });
+      const side = $("#gside").hidden ? 0 : Math.min(340, W * 0.4);
+      const k = Math.min(1.8, Math.min((W - side - 40) / Math.max(1, x1 - x0), (H - 40) / Math.max(1, y1 - y0)));
+      goal = { k, x: 20 - x0 * k + (W - side - 40 - (x1 - x0) * k) / 2, y: 20 - y0 * k + (H - 40 - (y1 - y0) * k) / 2 };
+    }
+    const X = (n) => n.x * view.k + view.x, Y = (n) => n.y * view.k + view.y;
+    function pill(text, x, y, strong) {
+      ctx.font = `${strong ? 600 : 400} ${strong ? 13 : 12}px system-ui, sans-serif`;
+      const w = ctx.measureText(text).width;
+      ctx.fillStyle = panel; ctx.globalAlpha *= 0.86;
+      ctx.beginPath(); ctx.roundRect(x - 3, y - 11, w + 6, 16, 5); ctx.fill();
+      ctx.globalAlpha /= 0.86;
+      ctx.fillStyle = strong ? ink : muted; ctx.fillText(text, x, y + 1);
     }
     function paint() {
-      fit();
-      // draw in screen space so dots and labels keep a readable size at any zoom
-      const X = (n) => n.x * view.k + view.x, Y = (n) => n.y * view.k + view.y;
+      fit(false);
+      if (goal) { view.k += (goal.k - view.k) * 0.15; view.x += (goal.x - view.x) * 0.15; view.y += (goal.y - view.y) * 0.15; if (Math.abs(goal.k - view.k) < 0.001) goal = null; }
       ctx.clearRect(0, 0, W, H);
       const focus = selected || hover;
       const near = new Set();
-      if (focus) { near.add(focus.id); edges.forEach((e) => { if (e.src === focus.id) near.add(e.dst); if (e.dst === focus.id) near.add(e.src); }); }
-      ctx.lineWidth = 1;
+      if (path) path.forEach((id) => near.add(id));
+      else if (focus) { near.add(focus.id); edges.forEach((e) => { if (e.src === focus.id) near.add(e.dst); if (e.dst === focus.id) near.add(e.src); }); }
+      const dim = near.size > 0;
+      // soft halos: one per document, around the things that hang from it
+      const groups = {};
+      nodes.forEach((n) => { const gid = HUBS.has(n.type) && n.type !== "project" ? n.id : groupOf[n.id]; if (gid) (groups[gid] = groups[gid] || []).push(n); });
+      Object.entries(groups).forEach(([gid, ms]) => {
+        if (ms.length < 3) return;
+        const cx = ms.reduce((s, n) => s + X(n), 0) / ms.length, cy = ms.reduce((s, n) => s + Y(n), 0) / ms.length;
+        const rr = Math.max(...ms.map((n) => Math.hypot(X(n) - cx, Y(n) - cy))) + 26 * Math.min(1.4, view.k);
+        ctx.globalAlpha = dim ? 0.04 : 0.08; ctx.fillStyle = colorOf(byId[gid].type);
+        ctx.beginPath(); ctx.arc(cx, cy, rr, 0, Math.PI * 2); ctx.fill();
+      });
+      ctx.globalAlpha = 1;
       edges.forEach((e) => {
         const a = byId[e.src], b = byId[e.dst];
-        ctx.strokeStyle = focus && (a === focus || b === focus) ? ink : line;
-        ctx.beginPath(); ctx.moveTo(X(a), Y(a)); ctx.lineTo(X(b), Y(b)); ctx.stroke();
+        const on = dim && near.has(a.id) && near.has(b.id) && (!path || Math.abs(path.indexOf(a.id) - path.indexOf(b.id)) === 1);
+        ctx.strokeStyle = on ? colorOf(focus && focus === b ? a.type : b.type) : line;
+        ctx.globalAlpha = dim && !on ? 0.35 : 1;
+        ctx.lineWidth = on ? 2 : 1;
+        const mx = (X(a) + X(b)) / 2 + (Y(b) - Y(a)) * 0.08, my = (Y(a) + Y(b)) / 2 - (X(b) - X(a)) * 0.08;
+        ctx.beginPath(); ctx.moveTo(X(a), Y(a)); ctx.quadraticCurveTo(mx, my, X(b), Y(b)); ctx.stroke();
+        if (on && !path) { ctx.globalAlpha = 1; pill(e.rel.replace(/_/g, " "), mx - 20, my, false); }
       });
-      ctx.font = "12px system-ui, sans-serif";
+      ctx.lineWidth = 1;
       nodes.forEach((n) => {
-        ctx.globalAlpha = focus && !near.has(n.id) ? 0.25 : 1;
+        const r = radius(n) * Math.min(1.3, Math.max(0.75, view.k));
+        ctx.globalAlpha = dim && !near.has(n.id) ? 0.22 : 1;
         ctx.fillStyle = colorOf(n.type);
-        ctx.beginPath(); ctx.arc(X(n), Y(n), radius(n), 0, Math.PI * 2); ctx.fill();
-        if (n === selected) { ctx.strokeStyle = ink; ctx.lineWidth = 2; ctx.stroke(); ctx.lineWidth = 1; }
-        if (near.has(n.id) || (!focus && (deg[n.id] > 1 || nodes.length < 25))) {
-          ctx.fillStyle = ink;
-          ctx.fillText(String(n.label).slice(0, 28), X(n) + radius(n) + 4, Y(n) + 4);
-        }
+        ctx.beginPath(); ctx.arc(X(n), Y(n), r, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = panel; ctx.lineWidth = 2; ctx.stroke();
+        if (n === selected) { ctx.strokeStyle = ink; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(X(n), Y(n), r + 4, 0, Math.PI * 2); ctx.stroke(); }
+        ctx.lineWidth = 1;
+        if (r >= 11) { ctx.fillStyle = "#fff"; ctx.font = `600 ${Math.round(r * 0.9)}px system-ui`; ctx.textAlign = "center"; ctx.fillText((KINDS[n.type] || [0, 0, "•"])[2], X(n), Y(n) + r * 0.32); ctx.textAlign = "left"; }
+        const show = near.has(n.id) || HUBS.has(n.type) || n.type === "person" || view.k > 1.25 || nodes.length < 30;
+        if (show) pill(nodeName(n).slice(0, HUBS.has(n.type) ? 44 : 30) + (nodeName(n).length > (HUBS.has(n.type) ? 44 : 30) ? "…" : ""), X(n) + r + 5, Y(n) + 4, HUBS.has(n.type) || n === focus);
       });
       ctx.globalAlpha = 1;
     }
-    // stops by itself once the graph leaves the page
-    const loop = () => { if (!canvas.isConnected) return; tick(); paint(); requestAnimationFrame(loop); };
+    let raf = 0;
+    const loop = () => { if (!canvas.isConnected) return; tick(); paint(); raf = requestAnimationFrame(loop); };
     loop();
 
     const toWorld = (e) => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left - view.x) / view.k, y: (e.clientY - r.top - view.y) / view.k }; };
-    const hit = (p) => nodes.find((n) => (n.x - p.x) ** 2 + (n.y - p.y) ** 2 < ((radius(n) + 4) / view.k) ** 2);
+    const hit = (p) => nodes.slice().reverse().find((n) => (n.x - p.x) ** 2 + (n.y - p.y) ** 2 < ((radius(n) + 5) / view.k) ** 2);
     let pan = null, moved = false;
     canvas.addEventListener("pointerdown", (e) => {
       canvas.setPointerCapture(e.pointerId); moved = false;
       const n = hit(toWorld(e));
-      userView = true;
-      if (n) { drag = n; alpha = Math.max(alpha, 0.3); } else pan = { x: e.clientX - view.x, y: e.clientY - view.y };
+      if (n) { drag = n; alpha = Math.max(alpha, 0.25); } else pan = { x: e.clientX - view.x, y: e.clientY - view.y };
     });
     canvas.addEventListener("pointermove", (e) => {
       const p = toWorld(e);
-      if (drag) { drag.x = p.x; drag.y = p.y; moved = true; return; }
-      if (pan) { view.x = e.clientX - pan.x; view.y = e.clientY - pan.y; moved = true; return; }
+      if (drag) { drag.x = p.x; drag.y = p.y; moved = true; userView = true; return; }
+      if (pan) { view.x = e.clientX - pan.x; view.y = e.clientY - pan.y; goal = null; moved = true; userView = true; return; }
       hover = hit(p) || null;
       canvas.style.cursor = hover ? "pointer" : "grab";
     });
     canvas.addEventListener("pointerup", (e) => {
       const n = hit(toWorld(e));
-      if (!moved) { selected = n || null; if (n) showNode(n.id); else $("#gside").hidden = true; }
+      if (!moved) {
+        if (linking && n && n.id !== linking.id) connect(linking, n);
+        else select(n ? n.id : null);
+      }
       drag = null; pan = null;
     });
     canvas.addEventListener("wheel", (e) => {
       e.preventDefault();
-      userView = true;
-      const r = canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
-      const k = Math.min(4, Math.max(0.3, view.k * (e.deltaY < 0 ? 1.1 : 0.9)));
-      view.x = mx - ((mx - view.x) * k) / view.k; view.y = my - ((my - view.y) * k) / view.k; view.k = k;
+      const r = canvas.getBoundingClientRect();
+      zoom(e.deltaY < 0 ? 1.1 : 0.9, e.clientX - r.left, e.clientY - r.top);
     }, { passive: false });
+    function zoom(f, mx = W / 2, my = H / 2) {
+      userView = true; goal = null;
+      const k = Math.min(5, Math.max(0.25, view.k * f));
+      view.x = mx - ((mx - view.x) * k) / view.k; view.y = my - ((my - view.y) * k) / view.k; view.k = k;
+    }
+    function select(id) {
+      path = null; linking = null; $("#ghint").hidden = true;
+      selected = id ? byId[id] || null : null;
+      if (selected) showNode(selected.id, { focus: () => focusOn(selected), link: () => startLink(selected) });
+      else $("#gside").hidden = true;
+    }
+    function focusOn(n) {
+      userView = false;
+      const keep = new Set([n.id]);
+      allEdges.forEach((e) => { if (e.src === n.id) keep.add(e.dst); if (e.dst === n.id) keep.add(e.src); });
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      nodes.filter((m) => keep.has(m.id)).forEach((m) => { x0 = Math.min(x0, m.x - 40); y0 = Math.min(y0, m.y - 40); x1 = Math.max(x1, m.x + 120); y1 = Math.max(y1, m.y + 40); });
+      const side = Math.min(340, W * 0.4), k = Math.min(2.2, Math.min((W - side - 40) / (x1 - x0), (H - 40) / (y1 - y0)));
+      goal = { k, x: 20 - x0 * k + (W - side - 40 - (x1 - x0) * k) / 2, y: 20 - y0 * k + (H - 40 - (y1 - y0) * k) / 2 };
+      userView = true;
+    }
+    function startLink(n) {
+      linking = n;
+      const hint = $("#ghint");
+      hint.hidden = false;
+      hint.textContent = `Now click another thing to see how it connects to “${nodeName(n)}”. Press Esc to stop.`;
+    }
+    function connect(a, b) {
+      // shortest path over all links, both directions
+      const adj = {};
+      allEdges.forEach((e) => { (adj[e.src] = adj[e.src] || []).push(e.dst); (adj[e.dst] = adj[e.dst] || []).push(e.src); });
+      const prev = { [a.id]: null }, q = [a.id];
+      while (q.length && !(b.id in prev)) { const c = q.shift(); (adj[c] || []).forEach((d) => { if (!(d in prev)) { prev[d] = c; q.push(d); } }); }
+      linking = null;
+      const hint = $("#ghint");
+      if (!(b.id in prev)) { path = null; hint.hidden = false; hint.textContent = `“${nodeName(a)}” and “${nodeName(b)}” are not connected in this view.`; return; }
+      const ids = [];
+      for (let c = b.id; c; c = prev[c]) ids.unshift(c);
+      path = ids;
+      selected = null;
+      const steps = ids.map((id) => nodeName(byId[id]));
+      hint.hidden = false;
+      hint.innerHTML = `${h(steps.join(" → "))} <button type="button" class="linkish" data-ask="${h(`How is ${steps[0]} connected to ${steps[steps.length - 1]}? Explain the link in plain words.`)}">Explain it</button>`;
+      $("#gside").hidden = true;
+    }
+    document.addEventListener("keydown", function esc(e) {
+      if (!canvas.isConnected) { document.removeEventListener("keydown", esc); return; }
+      if (e.key === "Escape") { linking = null; path = null; $("#ghint").hidden = true; }
+    });
+    return { refilter, fit, zoom, select };
   }
 
-  async function showNode(id) {
+  async function showNode(id, act) {
     const side = $("#gside");
     side.hidden = false;
     side.innerHTML = `<p class="muted">Loading…</p>`;
     try {
       const d = await api(`/graph/node?id=${enc(id)}`);
-      const lbl = (k) => d.labels[k] || k;
+      const n = d.node, p = n.props || {}, lbl = (k) => { const x = d.labels[k] || k; return /·/.test(x) ? x.split(" · ").pop() : x; };
+      const ev = d.edges.find((e) => e.dst === id && e.job_id) || d.edges.find((e) => e.job_id);
+      const props = Object.assign({}, ...d.edges.filter((e) => e.dst === id).map((e) => { try { return JSON.parse(e.props || "{}"); } catch { return {}; } }), p);
+      const groups = {};
+      d.edges.forEach((e) => { const out = e.src === id; const k = `${out ? "" : "← "}${e.rel.replace(/_/g, " ")}`; (groups[k] = groups[k] || []).push({ id: out ? e.dst : e.src, e }); });
       side.innerHTML = `
-        <div class="row"><span class="chip">${h(d.node.type)}</span><span class="spacer"></span><button class="btn ghost sm" type="button" id="gclose" aria-label="Close">✕</button></div>
-        <h3>${h(d.node.label)}</h3>
-        <ul class="small">${d.edges.slice(0, 40).map((e) => `<li>${h(lbl(e.src))} <span class="muted">${h(e.rel.replace(/_/g, " "))}</span> ${h(lbl(e.dst))}${e.file ? `<br><span class="muted">${h(e.file)}${e.loc ? ", " + h(e.loc) : ""}</span>` : ""}</li>`).join("")}</ul>
-        <button class="chip" type="button" data-ask="${h(`Tell me about ${d.node.label}`)}">Ask about it</button>`;
+        <div class="row"><span class="g-kind"><i style="background:${colorOf(n.type)}"></i>${h(kindName(n.type).replace(/s$/, ""))}</span><span class="spacer"></span><button class="btn ghost sm" type="button" id="gclose" aria-label="Close">✕</button></div>
+        <h3>${h(nodeName(n))}</h3>
+        ${props.caption ? `<p class="small">${h(props.caption)}</p>` : ""}
+        ${props.latex ? `<p class="g-latex mono small">${h(props.latex)}</p>` : ""}
+        ${props.full ? `<p class="small muted">${h(props.full)}</p>` : ""}
+        ${ev ? `<p class="small"><a href="#/job/${enc(ev.job_id)}">${h(docTitle(ev.file || "Open the file"))}${ev.loc ? ` · ${h(ev.loc)}` : ""}</a></p>` : ""}
+        ${Object.entries(groups).slice(0, 12).map(([rel, xs]) => `<p class="g-rel">${h(rel)}</p><ul class="g-links">${xs.slice(0, 12).map((x) => `<li><button type="button" class="linkish" data-gnode="${h(x.id)}">${h(lbl(x.id))}</button></li>`).join("")}${xs.length > 12 ? `<li class="muted">and ${xs.length - 12} more</li>` : ""}</ul>`).join("")}
+        <div class="g-acts">
+          <button class="btn sm" type="button" data-ask="${h(`Tell me about ${nodeName(n)}${ev ? ` in ${docTitle(ev.file)}` : ""}. Cite where it appears.`)}">Ask about it</button>
+          <button class="btn sm ghost" type="button" id="gfocus">Focus</button>
+          <button class="btn sm ghost" type="button" id="glink" title="Pick another thing to see the path between them">How is it connected to…</button>
+        </div>`;
       $("#gclose").addEventListener("click", () => { side.hidden = true; });
-    } catch (e) { side.innerHTML = `<p>${h(e.message)}</p>`; }
+      $("#gfocus").addEventListener("click", () => act && act.focus());
+      $("#glink").addEventListener("click", () => act && act.link());
+      $$("[data-gnode]", side).forEach((b) => b.addEventListener("click", () => showNode(b.dataset.gnode, act)));
+    } catch (e) { side.innerHTML = `<p class="muted">${h(e.message)}</p>`; }
   }
 
   // ── recipes ───────────────────────────────────────────────────────────────

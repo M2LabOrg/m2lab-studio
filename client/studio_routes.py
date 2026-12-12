@@ -1457,12 +1457,28 @@ def ask():
 
 @bp.route("/api/studio/graph")
 def graph():
-    g = GraphStore(S().graph_db)
+    s = S()
+    g = GraphStore(s.graph_db)
+    try:  # once per install: fill in documents read before the graph knew their structure
+        from m2lab import graph_build
+
+        graph_build.backfill(s, g, ledger(), projects())
+    except Exception:
+        log.exception("graph backfill failed")
+    pid = request.args.get("project", "all")
+    jobs = None
+    if pid and pid != "all":
+        rows = ledger().list_jobs(limit=5000)
+        jobs = {r["id"] for r, p in zip(rows, projects().projects_for_paths([r.get("source", "") for r in rows])) if p == pid}
     q = request.args.get("q", "").strip()
     if q:
         res = g.search(q, hops=2)
+        if jobs is not None:
+            res["edges"] = [e for e in res["edges"] if e.get("job_id") in jobs]
+            keep = {e["src"] for e in res["edges"]} | {e["dst"] for e in res["edges"]}
+            res["nodes"] = [n for n in res["nodes"] if n["id"] in keep]
         return jsonify({"nodes": res["nodes"], "edges": res["edges"], "facts": res["facts"]})
-    return jsonify(g.export(limit=min(max(request.args.get("limit", 400, type=int), 1), 2000)))
+    return jsonify(g.export(limit=min(max(request.args.get("limit", 400, type=int), 1), 2000), job_ids=jobs))
 
 
 @bp.route("/api/studio/graph/node")
