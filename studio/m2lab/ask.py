@@ -33,7 +33,7 @@ Question: {question}
 
 def _kb_passages(question: str, s: Settings, k: int = 6) -> list[dict]:
     try:
-        raw = mcp_bridge.call("indexer", "query", {"session_id": s.kb_session, "question": question, "top_k": k,
+        raw = mcp_bridge.pooled_call("indexer", "query", {"session_id": s.kb_session, "question": question, "top_k": k,
                                                    "synthesize": False}, s, timeout=30)
     except Exception:
         return []

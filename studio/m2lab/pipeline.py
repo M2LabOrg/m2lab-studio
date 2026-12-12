@@ -603,7 +603,7 @@ class Pipeline:
     # ── knowledge base (existing indexer MCP server → cited chat) ───────────
     def _index_kb(self, job: dict) -> int:
         calls: list[tuple[str, dict]] = []
-        sessions = mcp_bridge.parse_json(mcp_bridge.call("indexer", "list_sessions", {}, self.s))
+        sessions = mcp_bridge.parse_json(mcp_bridge.pooled_call("indexer", "list_sessions", {}, self.s))
         known = {s.get("session_id") for s in (sessions.get("sessions") or sessions.get("data", {}).get("sessions") or [])} \
             if isinstance(sessions, dict) else set()
         if self.s.kb_session not in known:
@@ -640,7 +640,7 @@ class Pipeline:
             calls.append(("index_chunks", {"session_id": self.s.kb_session, "file_path": f["path"], "chunks": chunks,
                                            "replace": True}))
             total += len(chunks)
-        mcp_bridge.call_many("indexer", calls, self.s)
+        mcp_bridge.pooled_call_many("indexer", calls, self.s)
         _register_kb_session(self.s, total)
         return total
 
