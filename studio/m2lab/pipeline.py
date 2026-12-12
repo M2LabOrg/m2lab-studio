@@ -97,12 +97,20 @@ class Pipeline:
 
     def graph_for(self, recipe: dict):
         """Compile (and cache) the LangGraph for a recipe's step order."""
-        key = json.dumps([st["id"] for st in recipe["steps"]])
+        ids = [st["id"] for st in recipe["steps"]]
+        implicit_gate = "approval" not in ids
+        if implicit_gate:
+            # Every recipe can still stop a file that tries to instruct an AI before anything is published,
+            # even one without an approval step (the gate then holds only for that; see review_gate).
+            cut = next((i for i, sid in enumerate(ids) if sid in {"export", "knowledge", "graph"}), len(ids))
+            ids = ids[:cut] + ["approval"] + ids[cut:]
+        key = json.dumps(ids)
         if key not in self._graphs:
             g = StateGraph(JobState)
-            order = [self.NODE_FOR_STEP[st["id"]] for st in recipe["steps"]] + ["finalize"]
-            for step_id, node in zip([st["id"] for st in recipe["steps"]] + ["finalize"], order):
-                g.add_node(node, self._step(step_id, getattr(self, node)))
+            order = [self.NODE_FOR_STEP[sid] for sid in ids] + ["finalize"]
+            for step_id, node in zip(ids + ["finalize"], order):
+                silent = implicit_gate and step_id == "approval"  # not a recipe step: no progress events
+                g.add_node(node, getattr(self, node) if silent else self._step(step_id, getattr(self, node)))
             g.add_edge(START, order[0])
             for a, b in zip(order, order[1:]):
                 g.add_edge(a, b)
@@ -144,6 +152,8 @@ class Pipeline:
             fx.update({"doc_type": t, "doc_type_confidence": round(conf, 2), "doc_type_rationale": why,
                        "skill": rules.SKILL_FOR_TYPE[t]})
             _receipt_fields(fx)
+            # checked here, not only in the privacy step, so every recipe sees it
+            fx["injection_signals"] = pol.injection_signals("\n".join(e["text"] for e in fx["evidence"]))
             files.append(fx)
             self.ledger.event(job_id, "extract", f"Read {fx['name']}", {
                 "file_id": fid, "kind": fx["kind"], "pages": fx["page_count"],
@@ -289,13 +299,17 @@ class Pipeline:
         uncertain = [f["name"] for f in state["files"] if (f.get("doc_type_confidence") or 0) < 0.6]
         if uncertain:
             reasons.append(f"Not sure what {', '.join(uncertain[:3])} is")
-        if state.get("guard", {}).get("injection"):
+        injection = any(f.get("injection_signals") for f in state["files"])
+        if injection:
             reasons.append("A file contains text that tries to instruct an AI")
         plans = state.get("forecast_plans") or {}
         if plans:
             reasons.append("Approve the forecast plan")
         when = self._params(state, "approval").get("when", "auto")
-        if self.s.hitl == "always" or when == "always":
+        if not any(st["id"] == "approval" for st in state.get("recipe", {}).get("steps", [])):
+            when = "flagged"  # the recipe has no approval step: hold only a file that tries to instruct an AI
+            reasons = [r for r in reasons if r.startswith("A file contains text")]
+        if when != "flagged" and (self.s.hitl == "always" or when == "always"):
             if any(f.get("doc_type") == "receipt" for f in state["files"]):
                 reasons.append("Check what was read before it goes into the expense report")
             else:

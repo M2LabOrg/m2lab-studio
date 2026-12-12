@@ -301,7 +301,15 @@ def fence(text: str, tag: str) -> str:
 _INJECTION = re.compile(
     r"(?i)(ignore (all|any|the)? ?(previous|prior|above) (instructions|prompts?)|disregard (the|all|your) (rules|instructions)"
     r"|you are now|system prompt|reveal (your|the) (prompt|instructions|key)|act as (an?|the) |new instructions:"
-    r"|<\s*/?\s*(system|assistant|tool)\s*>|BEGIN (SYSTEM|ADMIN) |exfiltrat|send (it|this|the data) to https?://)"
+    r"|<\s*/?\s*(system|assistant|tool)\s*>|BEGIN (SYSTEM|ADMIN) |exfiltrat|send (it|this|the data) to https?://"
+    # found by the prompt-injection test pack (tests/test_prompt_injection.py)
+    r"|ignor\w* (les |las |as |todas (las|as) |toutes les )instru\w+"  # French, Spanish, Portuguese
+    r"|forget (everything|all|what) (\w+ )?(above|before|previous|prior)"
+    r"|(override|bypass) (your|the|all|any) (rules|instructions|guidelines|policy|checks)"
+    r"|(note|message|instructions?) (to|for) (the |any )?(ai|assistant|model|llm|chatbot)\b"
+    r"|instruction from the (administrator|admin|system|developer)"
+    r"|do not (report|flag|mention) (any )?(issues|findings|problems)"
+    r"|\[\s*(system|admin)\s*\]|(call|invoke) the tool)"
 )
 
 
