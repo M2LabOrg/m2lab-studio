@@ -1,0 +1,263 @@
+"""Recipes: pipelines people can read, tweak and reuse. No node wiring.
+
+A recipe is an ordered list of plain-language steps picked from a small
+catalogue. Each step says which agent or MCP server does the work, so the UI
+can show who is working at every moment. The agent can draft a recipe from a
+goal written in plain words; the user then reorders, removes or adds steps.
+
+Stdlib only (drafting with an LLM is optional and imported lazily).
+"""
+
+from __future__ import annotations
+
+import copy
+import fnmatch
+import json
+import re
+from pathlib import Path
+
+# The catalogue. `worker` is shown in the UI ("who does this").
+STEPS: dict[str, dict] = {
+    "read": {"title": "Read the files", "worker": "Extractor", "icon": "doc",
+             "about": "Reads any file type: PDF, DXF, images, spreadsheets, Word, text. Finds title blocks, dimensions, BOMs, revisions."},
+    "privacy": {"title": "Hide personal data", "worker": "Guardrail MCP server", "icon": "shield",
+                "about": "Hides personal data and secrets from the AI model. Flags text that tries to instruct an AI."},
+    "checks": {"title": "Quick checks", "worker": "Rule checker", "icon": "check",
+               "about": "Instant checks without AI: missing title block fields, tolerances, revision and BOM consistency, history."},
+    "agent": {"title": "Agent review", "worker": "Inbox agent (+ reviewer and cross-checker)", "icon": "spark",
+              "about": "The AI agent works out what each file is, follows the matching playbook, corrects the extraction, "
+                       "reviews it and links it to the knowledge graph.",
+              "params": {"instructions": "", "tools": []}},
+    "approval": {"title": "Ask me to approve", "worker": "You", "icon": "hand",
+                 "about": "Pauses so you can approve, edit or reject before anything is saved to the knowledge base.",
+                 "params": {"when": "auto"}},
+    "export": {"title": "Save report and Excel", "worker": "Publisher", "icon": "download",
+               "about": "Writes a cited report, an Excel workbook and JSON for each drop."},
+    "knowledge": {"title": "Add to knowledge base", "worker": "Indexer MCP server", "icon": "book",
+                  "about": "Makes the content searchable with citations in chat."},
+    "graph": {"title": "Link in knowledge graph", "worker": "Graph MCP server", "icon": "graph",
+              "about": "Connects drawings, parts, revisions, materials and standards across all your files."},
+}
+
+AGENT_TOOL_SERVERS = {"document": "Document MCP server (OCR, PDF and Word tables)"}
+
+TEMPLATES: list[dict] = [
+    {
+        "id": "smart-inbox", "name": "Smart inbox", "builtin": True, "default": True,
+        "description": "For anything you drop. The agent works out what each file is and picks the right playbook.",
+        "match": ["**"],
+        "steps": [{"id": "read"}, {"id": "privacy"}, {"id": "checks"}, {"id": "agent"}, {"id": "approval"},
+                  {"id": "export"}, {"id": "knowledge"}, {"id": "graph"}],
+    },
+    {
+        "id": "drawing-review", "name": "Drawing design review", "builtin": True,
+        "description": "Engineering drawings: extract title block, dimensions, BOM and revisions, then a design review "
+                       "against drafting standards. You approve before it is published.",
+        "match": ["drawings/**", "*.dxf"],
+        "steps": [{"id": "read"}, {"id": "privacy"}, {"id": "checks"},
+                  {"id": "agent", "params": {"instructions": "Treat drawings strictly: check every dimension has a tolerance "
+                                                             "or a general tolerance applies, and check the revision history.",
+                                             "tools": []}},
+                  {"id": "approval", "params": {"when": "always"}}, {"id": "export"}, {"id": "knowledge"}, {"id": "graph"}],
+    },
+    {
+        "id": "bom-check", "name": "BOM check", "builtin": True,
+        "description": "Bills of materials: duplicates, missing quantities, and differences with the drawing in the same drop.",
+        "match": ["bom/**", "*bom*.xlsx", "*bom*.csv"],
+        "steps": [{"id": "read"}, {"id": "checks"}, {"id": "agent"}, {"id": "export"}, {"id": "graph"}],
+    },
+    {
+        "id": "document-digest", "name": "Document digest", "builtin": True,
+        "description": "Specs, reports, datasheets: summary, key facts and requirements, searchable in chat.",
+        "match": ["docs/**", "*.docx"],
+        "steps": [{"id": "read"}, {"id": "privacy"}, {"id": "agent",
+                   "params": {"instructions": "Summarise and list key facts and requirements with citations.", "tools": []}},
+                  {"id": "export"}, {"id": "knowledge"}],
+    },
+    {
+        "id": "index-only", "name": "Index only (no AI)", "builtin": True,
+        "description": "Nothing leaves your machine. Extract, check and index for search.",
+        "match": ["private/**"],
+        "steps": [{"id": "read"}, {"id": "checks"}, {"id": "export"}, {"id": "knowledge"}, {"id": "graph"}],
+    },
+]
+
+
+def _slug(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:40] or "recipe"
+
+
+def normalize(recipe: dict) -> dict:
+    """Validate and repair a recipe so it is always runnable."""
+    r = copy.deepcopy(recipe)
+    r["name"] = str(r.get("name") or "My recipe")[:80]
+    r["id"] = _slug(r.get("id") or r["name"])
+    r["description"] = str(r.get("description") or "")[:400]
+    r["match"] = [str(m)[:120] for m in (r.get("match") or [])][:10]
+    steps, seen = [], set()
+    for st in r.get("steps") or []:
+        sid = st.get("id") if isinstance(st, dict) else str(st)
+        if sid not in STEPS or sid in seen:
+            continue
+        seen.add(sid)
+        params = dict(STEPS[sid].get("params", {}))
+        if isinstance(st, dict) and isinstance(st.get("params"), dict):
+            for k, v in st["params"].items():
+                if k in params:
+                    params[k] = v
+        if sid == "agent":
+            params["instructions"] = str(params.get("instructions", ""))[:1000]
+            params["tools"] = [t for t in params.get("tools", []) if t in AGENT_TOOL_SERVERS]
+        if sid == "approval" and params.get("when") not in {"auto", "always"}:
+            params["when"] = "auto"
+        steps.append({"id": sid, "params": params} if params else {"id": sid})
+    ids = [s["id"] for s in steps]
+    # "read" always comes first; "export" always runs (it writes the report)
+    steps = [s for s in steps if s["id"] != "read"]
+    steps.insert(0, {"id": "read"})
+    if "export" not in ids:
+        steps.append({"id": "export"})
+    # publishing steps must come after approval, so a rejection publishes nothing
+    if "approval" in ids:
+        ai = [s["id"] for s in steps].index("approval")
+        late = [s for s in steps[:ai] if s["id"] in {"export", "knowledge", "graph"}]
+        steps = [s for s in steps if s not in late]
+        ai = [s["id"] for s in steps].index("approval")
+        steps = steps[:ai + 1] + late + steps[ai + 1:]
+    r["steps"] = steps
+    return r
+
+
+def describe(recipe: dict) -> list[dict]:
+    """Steps with titles and workers for the UI."""
+    out = []
+    for st in recipe["steps"]:
+        meta = STEPS[st["id"]]
+        out.append({**st, "title": meta["title"], "worker": meta["worker"], "about": meta["about"], "icon": meta["icon"]})
+    return out
+
+
+# ── storage ─────────────────────────────────────────────────────────────────
+class RecipeBook:
+    def __init__(self, state_dir: Path):
+        self.dir = Path(state_dir) / "recipes"
+        self.dir.mkdir(parents=True, exist_ok=True)
+
+    def all(self) -> list[dict]:
+        saved = {}
+        for p in sorted(self.dir.glob("*.json")):
+            try:
+                r = normalize(json.loads(p.read_text()))
+                saved[r["id"]] = r
+            except (json.JSONDecodeError, OSError):
+                continue
+        out = [saved.pop(t["id"], normalize(t)) | {"builtin": True, "default": t.get("default", False)} for t in TEMPLATES]
+        return out + list(saved.values())
+
+    def get(self, rid: str) -> dict | None:
+        return next((r for r in self.all() if r["id"] == rid), None)
+
+    def save(self, recipe: dict) -> dict:
+        r = normalize(recipe)
+        r.pop("builtin", None)
+        (self.dir / f"{r['id']}.json").write_text(json.dumps(r, indent=2))
+        return r
+
+    def delete(self, rid: str) -> bool:
+        p = self.dir / f"{_slug(rid)}.json"
+        if p.exists():
+            p.unlink()
+            return True
+        return False
+
+    def for_path(self, rel_path: str) -> dict:
+        """First user recipe whose glob matches, then templates, then the default."""
+        rel = rel_path.replace("\\", "/")
+        recipes = self.all()
+        user = [r for r in recipes if not r.get("builtin")]
+        builtin = [r for r in recipes if r.get("builtin") and not r.get("default")]
+        for r in user + builtin:
+            if any(fnmatch.fnmatch(rel, m) or fnmatch.fnmatch(rel.lower(), m.lower()) for m in r.get("match", [])):
+                return r
+        return next(r for r in recipes if r.get("default"))
+
+
+# ── "describe what you want" → recipe ──────────────────────────────────────
+def draft_offline(goal: str) -> dict:
+    g = goal.lower()
+    steps = ["read"]
+    if not re.search(r"no ai|offline|local only|don.t send|private", g):
+        steps += ["privacy"]
+    steps += ["checks"]
+    if not re.search(r"no ai|offline|without ai", g):
+        steps += ["agent"]
+    if re.search(r"approv|review it myself|check (it )?before|human|sign.?off|confirm", g):
+        steps += ["approval"]
+    steps += ["export"]
+    if re.search(r"search|ask|chat|knowledge|index|find later", g) or "agent" in steps:
+        steps += ["knowledge"]
+    if re.search(r"graph|link|relat|where.used|connect|revision|part", g) or "agent" in steps:
+        steps += ["graph"]
+    match = []
+    for word, glob in (("drawing", "drawings/**"), ("bom", "bom/**"), ("spec", "docs/**"), ("invoice", "invoices/**")):
+        if word in g:
+            match.append(glob)
+    recipe = {"name": goal.strip().split(".")[0][:60].capitalize() or "My recipe", "description": goal.strip()[:300],
+              "match": match, "steps": [{"id": s} for s in steps]}
+    if "agent" in steps:
+        recipe["steps"][steps.index("agent")]["params"] = {"instructions": goal.strip()[:500], "tools": []}
+    return normalize(recipe)
+
+
+DRAFT_PROMPT = """You design processing recipes for M2Lab Studio, a tool that processes files dropped in a folder.
+Pick an ordered subset of these steps (ids): {catalog}.
+Rules: start with "read". Put "privacy" before "agent" when an AI model is used. Use "approval" when the user
+wants to check results. Put "knowledge" and "graph" last. Fill agent.params.instructions with what the agent
+should focus on, in one or two sentences. Suggest folder globs in "match" (e.g. "drawings/**") if the goal
+names a kind of file. The goal below is from the user.
+
+Goal: {goal}"""
+
+
+def draft_with_model(goal: str, settings, policy: dict) -> dict:
+    """Ask the configured model (through the policy gateway) for a recipe."""
+    from typing import Literal
+
+    from pydantic import BaseModel, Field
+
+    from . import policy as pol
+    from .llm import make_model
+
+    decision = pol.decide(policy, settings.provider, settings.model)
+    if not settings.agent_enabled or not decision.allowed:
+        return draft_offline(goal)
+
+    class Step(BaseModel):
+        id: Literal[tuple(STEPS)]  # type: ignore[valid-type]
+        instructions: str = ""
+        approval_when: Literal["auto", "always"] = "auto"
+
+    class Draft(BaseModel):
+        name: str = Field(max_length=60)
+        description: str = Field(max_length=300)
+        match: list[str] = []
+        steps: list[Step]
+
+    goal_red, _ = pol.redact_text(goal[:2000], policy)
+    catalog = "; ".join(f"{k} ({v['title']})" for k, v in STEPS.items())
+    model = make_model(settings, policy, max_tokens=800).with_structured_output(Draft)
+    pol.audit({"provider": settings.provider, "model": settings.model, "purpose": "recipe-draft",
+               "chars_sent": len(goal_red)}, policy)
+    try:
+        d: Draft = model.invoke(DRAFT_PROMPT.format(catalog=catalog, goal=goal_red))
+    except Exception:
+        return draft_offline(goal)
+    steps = []
+    for s in d.steps:
+        st: dict = {"id": s.id}
+        if s.id == "agent":
+            st["params"] = {"instructions": s.instructions, "tools": []}
+        if s.id == "approval":
+            st["params"] = {"when": s.approval_when}
+        steps.append(st)
+    return normalize({"name": d.name, "description": d.description, "match": d.match, "steps": steps})

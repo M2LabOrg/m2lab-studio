@@ -1,0 +1,479 @@
+"""The inbox pipeline as a LangGraph state graph, with human-in-the-loop.
+
+The graph is built from a *recipe* (see ``recipes.py``): an ordered list of
+steps the user can read and tweak. The default "Smart inbox" recipe is:
+
+    read ─► privacy ─► checks ─► agent ─► approval ─► export ─► knowledge ─► graph
+                                              │ interrupt()
+                                              ▼
+                                   waits for Approve / Edit / Reject
+                                   (state saved in a SQLite checkpointer,
+                                    so it survives restarts)
+
+* **extract**   universal deterministic extraction (any file type)
+* **guard**     the guardrail MCP server redacts PII and secrets from the text the
+                model will see; prompt-injection heuristics flag suspicious files
+* **triage**    deterministic type guess, rule-based findings, cross-file and
+                history checks against the knowledge graph
+* **agent**     the Deep Agent classifies, corrects, reviews and links (skipped in
+                offline mode or when the policy gateway blocks the call)
+* **review_gate** ``interrupt()`` when a human should look: critical findings,
+                uncertain classification, injection signals, or HITL=always
+* **publish**   JSON + Excel + cited report, index into the knowledge base (indexer
+                MCP) and the knowledge graph. Nothing is published if rejected.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+import traceback
+from pathlib import Path
+from typing import Any, TypedDict
+
+from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, interrupt
+
+from . import mcp_bridge, outputs, recipes, rules
+from . import policy as pol
+from .extract import extract_file
+from .graph_store import GraphStore
+from .ledger import Ledger
+from .settings import REPO_ROOT, Settings
+
+
+class JobState(TypedDict, total=False):
+    job_id: str
+    name: str
+    rel_root: str
+    sources: list[list[str]]        # [[abs_path, rel_path], ...]
+    job_dir: str
+    files: list[dict]
+    findings: list[dict]
+    corrections: list[dict]
+    agent_facts: list[dict]
+    summary: str
+    mode: str
+    mode_label: str
+    agent_stats: dict
+    guard: dict
+    review_reasons: list[str]
+    review: dict
+    status: str
+    outputs: dict
+    recipe: dict
+
+
+class Pipeline:
+    def __init__(self, settings: Settings, ledger: Ledger | None = None, graph: GraphStore | None = None,
+                 model=None):
+        self.s = settings
+        self.ledger = ledger or Ledger(settings.ledger_db)
+        self.graph = graph or GraphStore(settings.graph_db)
+        self.model = model  # injectable for tests
+        settings.state_dir.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(settings.checkpoint_db, check_same_thread=False)
+        self.checkpointer = SqliteSaver(self._conn)
+        self._graphs: dict[str, Any] = {}
+        self.book = recipes.RecipeBook(settings.state_dir)
+
+    # ── helpers ─────────────────────────────────────────────────────────────
+    def ev(self, job_id: str):
+        def emit(kind: str, title: str, detail: dict | None = None):
+            self.ledger.event(job_id, kind, title, detail or {})
+        return emit
+
+    NODE_FOR_STEP = {"read": "extract", "privacy": "guard", "checks": "triage", "agent": "agent",
+                     "approval": "review_gate", "export": "export", "knowledge": "knowledge", "graph": "graph_link"}
+
+    def graph_for(self, recipe: dict):
+        """Compile (and cache) the LangGraph for a recipe's step order."""
+        key = json.dumps([st["id"] for st in recipe["steps"]])
+        if key not in self._graphs:
+            g = StateGraph(JobState)
+            order = [self.NODE_FOR_STEP[st["id"]] for st in recipe["steps"]] + ["finalize"]
+            for step_id, node in zip([st["id"] for st in recipe["steps"]] + ["finalize"], order):
+                g.add_node(node, self._step(step_id, getattr(self, node)))
+            g.add_edge(START, order[0])
+            for a, b in zip(order, order[1:]):
+                g.add_edge(a, b)
+            g.add_edge(order[-1], END)
+            self._graphs[key] = g.compile(checkpointer=self.checkpointer)
+        return self._graphs[key]
+
+    def _step(self, step_id: str, fn):
+        """Wrap a node so the UI sees which worker is busy."""
+        meta = recipes.STEPS.get(step_id, {"title": "Finishing", "worker": "Publisher"})
+
+        def run(state: JobState):
+            self.ledger.event(state["job_id"], "step", meta["title"], {"step": step_id, "worker": meta["worker"], "state": "running"})
+            out = fn(state)
+            self.ledger.event(state["job_id"], "step", meta["title"], {"step": step_id, "worker": meta["worker"], "state": "done"})
+            return out
+
+        run.__name__ = f"step_{step_id}"
+        return run
+
+    def _params(self, state: JobState, step_id: str) -> dict:
+        for st in state.get("recipe", {}).get("steps", []):
+            if st["id"] == step_id:
+                return st.get("params", {})
+        return {}
+
+    # ── nodes ───────────────────────────────────────────────────────────────
+    def extract(self, state: JobState) -> dict:
+        job_id = state["job_id"]
+        self.ledger.set_status(job_id, "extracting")
+        job_dir = Path(state["job_dir"])
+        job_dir.mkdir(parents=True, exist_ok=True)
+        files = []
+        for i, (abs_path, rel) in enumerate(state["sources"], start=1):
+            fid = f"F{i}"
+            fx = extract_file(Path(abs_path), fid, job_dir, rel_path=rel)
+            fx["previews_abs"] = [str(job_dir / p) for p in fx["previews"]]
+            t, conf, why = rules.guess_type(fx)
+            fx.update({"doc_type": t, "doc_type_confidence": round(conf, 2), "doc_type_rationale": why,
+                       "skill": rules.SKILL_FOR_TYPE[t]})
+            files.append(fx)
+            self.ledger.event(job_id, "extract", f"Read {fx['name']}", {
+                "file_id": fid, "kind": fx["kind"], "pages": fx["page_count"],
+                "title_block": len(fx["title_block"]), "dimensions": len(fx["dimensions"]), "bom": len(fx["bom"]),
+                "revisions": len(fx["revisions"]), "tables": len(fx["tables"]), "warnings": fx["warnings"][:3],
+                "previews": fx["previews"]})
+        return {"files": files}
+
+    def guard(self, state: JobState) -> dict:
+        job_id = state["job_id"]
+        self.ledger.set_status(job_id, "checking")
+        policy = pol.load_policy()
+        files = state["files"]
+        total: dict[str, int] = {}
+        via = "local patterns"
+        sep = "\n␞\n"  # record separator, never in normal text
+        for fx in files:
+            texts = [e["text"] for e in fx["evidence"]]
+            injection = pol.injection_signals("\n".join(texts))
+            fx["injection_signals"] = injection
+            if not self.s.redact or not texts:
+                continue
+            redacted = None
+            if mcp_bridge.available("guardrail"):
+                try:
+                    out = mcp_bridge.call("guardrail", "redact_sensitive_data",
+                                          {"text": sep.join(texts), "redact_pii": True, "redact_secrets": True}, self.s)
+                    body = out.split("─" * 50)[-1].split("\n", 1)[-1] if "─" * 50 in out else out
+                    parts = body.split(sep)
+                    if len(parts) == len(texts):
+                        redacted = parts
+                        via = "guardrail MCP server"
+                except Exception as exc:
+                    self.ledger.event(job_id, "warning", "Guardrail server unavailable, using local patterns", {"error": str(exc)[:200]})
+            for i, e in enumerate(fx["evidence"]):
+                base = redacted[i] if redacted else e["text"]
+                text, counts = pol.redact_text(base, policy)  # policy extras (custom patterns) on top
+                if text != e["text"]:
+                    e["llm_text"] = text
+                    n = max(sum(counts.values()), 1)
+                    total["values"] = total.get("values", 0) + n
+        guard = {"redacted_values": total.get("values", 0), "via": via,
+                 "injection": {f["file_id"]: f["injection_signals"] for f in files if f["injection_signals"]}}
+        msg = (f"{guard['redacted_values']} sensitive value(s) will be hidden from the model ({via})"
+               if guard["redacted_values"] else "No personal data or secrets found")
+        self.ledger.event(job_id, "guard", msg, guard)
+        if guard["injection"]:
+            self.ledger.event(job_id, "warning", "Text that looks like instructions to an AI was found in a file", guard["injection"])
+        return {"files": files, "guard": guard}
+
+    def triage(self, state: JobState) -> dict:
+        files, findings = state["files"], []
+        for fx in files:
+            t, conf, why = fx["doc_type"], fx["doc_type_confidence"], fx["doc_type_rationale"]
+            if t in {"engineering_drawing", "cad_model"}:
+                findings += rules.drawing_findings(fx)
+                findings += rules.history_findings(fx, self.graph, start=100)
+            elif fx["bom"]:
+                findings += rules.bom_findings(fx)
+            if fx["tables"]:
+                findings += rules.data_findings(fx, start=200)
+            if fx.get("injection_signals"):
+                findings.append({"id": f"{fx['file_id']}:S1", "severity": "major", "category": "security",
+                                 "title": "File contains text that tries to instruct an AI",
+                                 "detail": "Possible prompt injection: " + "; ".join(fx["injection_signals"][:3]) +
+                                           ". The agent treats it as data, but a human should check this file.",
+                                 "evidence": [fx["evidence"][0]["id"]] if fx["evidence"] else [],
+                                 "recommendation": "Check where this file came from.", "origin": "rules"})
+            self.ledger.event(state["job_id"], "classify", f"{fx['name']} looks like a {rules.DOC_TYPES[t].lower()}",
+                              {"file_id": fx["file_id"], "doc_type": t, "confidence": round(conf, 2), "rationale": why, "by": "rules"})
+        findings += rules.cross_file_findings(files)
+        findings = list(state.get("findings", [])) + findings
+        for x in findings:
+            self.ledger.event(state["job_id"], "finding", f"[{x['severity']}] {x['title']}", {"origin": "rules"})
+        return {"files": files, "findings": findings}
+
+    def agent(self, state: JobState) -> dict:
+        job_id = state["job_id"]
+        policy = pol.load_policy()
+        if not self.s.agent_enabled and self.model is None:
+            self.ledger.event(job_id, "mode", "Offline mode: rules only. Connect a model in Settings for the full agent.", {})
+            return {"mode": "offline", "mode_label": "Offline (rules only)"}
+        decision = pol.decide(policy, self.s.provider, self.s.model, state.get("rel_root"))
+        if not decision.allowed and self.model is None:
+            self.ledger.event(job_id, "gateway", f"Policy gateway: {decision.reason}", {"rule": decision.rule})
+            pol.audit({"job": job_id, "provider": self.s.provider, "model": self.s.model, "blocked": True,
+                       "reason": decision.reason}, policy)
+            return {"mode": "blocked", "mode_label": f"Agent blocked by policy ({decision.rule})"}
+        self.ledger.set_status(job_id, "thinking", self.s.describe_model())
+        from .agent import JobContext, run_agent
+
+        files, findings = state["files"], list(state["findings"])
+        ctx = JobContext(job_id, files, findings, self.graph, self.ev(job_id))
+        extra_tools = []
+        params = self._params(state, "agent")
+        ctx.instructions = params.get("instructions", "")
+        if (self.s.use_document_mcp or "document" in params.get("tools", [])) and mcp_bridge.available("document"):
+            import asyncio
+
+            try:
+                extra_tools = asyncio.run(mcp_bridge.aload_tools(
+                    ["document"], self.s, allow={"extract_pdf_tables", "analyze_pdf_structure", "extract_word_tables"}))
+            except Exception:
+                extra_tools = []
+        try:
+            result = run_agent(ctx, self.s, policy, Path(state["job_dir"]) / "workspace", state.get("rel_root"),
+                               model=self.model, extra_tools=extra_tools)
+        except pol.PolicyViolation as exc:
+            self.ledger.event(job_id, "gateway", f"Policy gateway stopped the agent: {exc}", {})
+            return {"mode": "blocked", "mode_label": "Agent stopped by policy", "findings": findings, "files": files}
+        except Exception as exc:  # model/network failure: keep the rule-based results
+            self.ledger.event(job_id, "warning", f"The agent could not finish: {type(exc).__name__}", {"error": str(exc)[:500]})
+            return {"mode": "degraded", "mode_label": "Rules only (agent error)", "findings": findings, "files": files}
+        for fid, c in result["classifications"].items():
+            for fx in files:
+                if fx["file_id"] == fid:
+                    fx.update({"doc_type": c["doc_type"], "doc_type_confidence": round(c["confidence"], 2),
+                               "doc_type_rationale": c["rationale"], "skill": c["skill"], "classified_by": "agent"})
+        return {"files": files, "findings": ctx.findings, "corrections": result["corrections"],
+                "agent_facts": result["facts"], "summary": result["summary"], "mode": "agent",
+                "mode_label": self.s.describe_model(),
+                "agent_stats": {k: result[k] for k in ("calls", "tokens_in", "tokens_out")}}
+
+    def review_gate(self, state: JobState) -> dict:
+        reasons = []
+        if any(x["severity"] == "critical" for x in state["findings"]):
+            reasons.append("Critical issues were found")
+        uncertain = [f["name"] for f in state["files"] if (f.get("doc_type_confidence") or 0) < 0.6]
+        if uncertain:
+            reasons.append(f"Not sure what {', '.join(uncertain[:3])} is")
+        if state.get("guard", {}).get("injection"):
+            reasons.append("A file contains text that tries to instruct an AI")
+        when = self._params(state, "approval").get("when", "auto")
+        if self.s.hitl == "always" or when == "always":
+            reasons.append("This recipe asks you to approve every drop")
+        if self.s.hitl == "off" or not reasons:
+            return {"review": {"action": "auto", "note": ""}, "review_reasons": reasons}
+        payload = {
+            "job_id": state["job_id"],
+            "reasons": reasons,
+            "files": [{"file_id": f["file_id"], "name": f["name"], "doc_type": f.get("doc_type"),
+                       "confidence": f.get("doc_type_confidence"),
+                       "title_block": {k: v["value"] for k, v in f["title_block"].items()}} for f in state["files"]],
+            "critical": [x["title"] for x in state["findings"] if x["severity"] == "critical"],
+        }
+        self.ledger.update(state["job_id"], review=payload)
+        self.ledger.set_status(state["job_id"], "needs_review", "; ".join(reasons))
+        decision = interrupt(payload)  # ← pauses here until a human answers
+        decision = decision if isinstance(decision, dict) else {"action": str(decision)}
+        files = state["files"]
+        for edit in decision.get("edits", []) or []:
+            for f in files:
+                if f["file_id"] == edit.get("file_id"):
+                    if edit.get("doc_type") in rules.DOC_TYPES:
+                        f["doc_type"], f["doc_type_confidence"], f["classified_by"] = edit["doc_type"], 1.0, "human"
+                    for k, v in (edit.get("title_block") or {}).items():
+                        k = str(k)[:40]
+                        if v in (None, ""):
+                            continue
+                        prev = f["title_block"].get(k, {})
+                        f["title_block"][k] = {"value": str(v)[:200], "evidence": prev.get("evidence", ""),
+                                               "loc": prev.get("loc", ""), "by": "human"}
+        self.ledger.event(state["job_id"], "review", f"You chose: {decision.get('action', 'approve')}",
+                          {"note": decision.get("note", "")[:500]})
+        return {"files": files, "review": {"action": decision.get("action", "approve"), "note": decision.get("note", "")[:500]},
+                "review_reasons": reasons}
+
+    def _job(self, state: JobState) -> dict:
+        files = state["files"]
+        rejected = state.get("review", {}).get("action") == "reject"
+        return {
+            "job_id": state["job_id"], "name": state["name"], "processed_at": time.strftime("%Y-%m-%d %H:%M"),
+            "status": "rejected" if rejected else "done", "mode": state.get("mode", "offline"),
+            "mode_label": state.get("mode_label", "Rules only"), "files": files, "findings": state.get("findings", []),
+            "corrections": state.get("corrections", []),
+            "summary": state.get("summary") or _fallback_summary(files, state.get("findings", [])),
+            "review": state.get("review"), "guard": state.get("guard"), "agent_stats": state.get("agent_stats", {}),
+            "recipe": {"id": state.get("recipe", {}).get("id"), "name": state.get("recipe", {}).get("name")},
+        }
+
+    def _rejected(self, state: JobState) -> bool:
+        return state.get("review", {}).get("action") == "reject"
+
+    def export(self, state: JobState) -> dict:
+        self.ledger.set_status(state["job_id"], "publishing")
+        job_dir = Path(state["job_dir"])
+        job = self._job(state)
+        outputs.write_json(job, job_dir / "result.json")
+        outputs.write_excel(job, job_dir / "extraction.xlsx")
+        outputs.write_report(job, job_dir / "report.md")
+        out = dict(state.get("outputs") or {})
+        out.update({"report": "report.md", "excel": "extraction.xlsx", "json": "result.json"})
+        return {"outputs": out}
+
+    def knowledge(self, state: JobState) -> dict:
+        out = dict(state.get("outputs") or {})
+        if self._rejected(state):
+            return {"outputs": out}
+        try:
+            out["kb_chunks"] = self._index_kb(self._job(state))
+            self.ledger.event(state["job_id"], "index", f"Added {out['kb_chunks']} passage(s) to the knowledge base",
+                              {"session": self.s.kb_session})
+        except Exception as exc:
+            self.ledger.event(state["job_id"], "warning", "Could not add to the knowledge base", {"error": str(exc)[:300]})
+        return {"outputs": out}
+
+    def graph_link(self, state: JobState) -> dict:
+        out = dict(state.get("outputs") or {})
+        if self._rejected(state):
+            return {"outputs": out}
+        facts = []
+        for fx in state["files"]:
+            facts += rules.graph_facts(fx)
+        facts += state.get("agent_facts", [])
+        n = self.graph.add_facts(facts, job_id=state["job_id"])
+        out["graph_facts"] = n
+        self.ledger.event(state["job_id"], "graph", f"Linked {n} fact(s) in the knowledge graph", {"facts": n})
+        return {"outputs": out}
+
+    def finalize(self, state: JobState) -> dict:
+        job = self._job(state)
+        job_dir = Path(state["job_dir"])
+        if (job_dir / "result.json").exists():  # refresh with final outputs info
+            job["outputs"] = state.get("outputs", {})
+            outputs.write_json(job, job_dir / "result.json")
+        counts = {s: sum(1 for x in job["findings"] if x["severity"] == s) for s in ("critical", "major", "minor", "info")}
+        counts["files"] = len(job["files"])
+        self.ledger.update(state["job_id"], summary=job["summary"], counts=counts, mode=job["mode_label"],
+                           doc_types=[f.get("doc_type") for f in job["files"]])
+        self.ledger.set_status(state["job_id"], job["status"])
+        return {"status": job["status"]}
+
+    # ── knowledge base (existing indexer MCP server → cited chat) ───────────
+    def _index_kb(self, job: dict) -> int:
+        calls: list[tuple[str, dict]] = []
+        sessions = mcp_bridge.parse_json(mcp_bridge.call("indexer", "list_sessions", {}, self.s))
+        known = {s.get("session_id") for s in (sessions.get("sessions") or sessions.get("data", {}).get("sessions") or [])} \
+            if isinstance(sessions, dict) else set()
+        if self.s.kb_session not in known:
+            calls.append(("create_session", {"session_id": self.s.kb_session,
+                                              "metadata": json.dumps({"source": "m2lab-inbox"})}))
+        total = 0
+        for f in job["files"]:
+            chunks = []
+            tb = "; ".join(f"{k.replace('_', ' ')}: {v['value']}" for k, v in f["title_block"].items())
+            head = f"{f['name']} — {rules.DOC_TYPES.get(f.get('doc_type'), '')}. {tb}"
+            chunks.append({"content": head, "source_ref": "summary", "metadata": {"job": job["job_id"]}})
+            if f["bom"]:
+                chunks.append({"content": f"Bill of materials of {f['name']}:\n" + "\n".join(
+                    f"item {r.get('item')}: {r.get('part_number')} {r.get('description')} qty {r.get('qty')}" for r in f["bom"][:200]),
+                    "source_ref": f["bom"][0].get("loc", "BOM")})
+            if f["revisions"]:
+                chunks.append({"content": f"Revision history of {f['name']}:\n" + "\n".join(
+                    f"rev {r['rev']} {r['date']}: {r['description']}" for r in f["revisions"]),
+                    "source_ref": f["revisions"][0].get("loc", "revisions")})
+            mine = [x for x in job["findings"] if any(e.startswith(f["file_id"] + ":") for e in x["evidence"])]
+            if mine:
+                chunks.append({"content": f"Review findings for {f['name']}:\n" + "\n".join(
+                    f"[{x['severity']}] {x['title']}. {x['detail']}" for x in mine), "source_ref": "review report"})
+            for e in f["evidence"]:
+                if e["kind"] == "text":
+                    chunks.append({"content": e["text"], "source_ref": e.get("loc", "")})
+            calls.append(("index_chunks", {"session_id": self.s.kb_session, "file_path": f["path"], "chunks": chunks}))
+            total += len(chunks)
+        mcp_bridge.call_many("indexer", calls, self.s)
+        _register_kb_session(self.s, total)
+        return total
+
+    # ── running ─────────────────────────────────────────────────────────────
+    def run(self, job_id: str, name: str, sources: list[tuple[str, str]], rel_root: str | None = None,
+            recipe: dict | None = None) -> dict:
+        recipe = recipes.normalize(recipe or self.book.for_path(rel_root or name))
+        self.ledger.update(job_id, recipe=recipe)
+        self.ledger.event(job_id, "recipe", f"Using recipe “{recipe['name']}”", {"steps": recipes.describe(recipe)})
+        state: JobState = {"job_id": job_id, "name": name, "rel_root": rel_root or name,
+                           "sources": [list(s) for s in sources], "job_dir": str(self.s.outbox / job_id),
+                           "findings": [], "corrections": [], "agent_facts": [], "recipe": recipe, "outputs": {}}
+        return self._invoke(job_id, recipe, state)
+
+    def resume(self, job_id: str, decision: dict) -> dict:
+        job = self.ledger.get_job(job_id) or {}
+        recipe = recipes.normalize(job.get("recipe") or recipes.TEMPLATES[0])
+        return self._invoke(job_id, recipe, Command(resume=decision))
+
+    def _invoke(self, job_id: str, recipe: dict, payload) -> dict:
+        config = {"configurable": {"thread_id": job_id}}
+        try:
+            result = self.graph_for(recipe).invoke(payload, config=config)
+        except Exception as exc:
+            self.ledger.set_status(job_id, "failed", f"{type(exc).__name__}: {exc}"[:300])
+            self.ledger.event(job_id, "error", "Processing failed", {"trace": traceback.format_exc()[-1500:]})
+            return {"status": "failed", "error": str(exc)}
+        if "__interrupt__" in result:
+            return {"status": "needs_review", "interrupt": result["__interrupt__"][0].value}
+        return result
+
+    def pending_review(self, job_id: str) -> dict | None:
+        job = self.ledger.get_job(job_id) or {}
+        app = self.graph_for(recipes.normalize(job.get("recipe") or recipes.TEMPLATES[0]))
+        snap = app.get_state({"configurable": {"thread_id": job_id}})
+        for task in snap.tasks or []:
+            for intr in task.interrupts or []:
+                return intr.value
+        return None
+
+
+def _fallback_summary(files: list[dict], findings: list[dict]) -> str:
+    parts = []
+    for f in files:
+        label = rules.DOC_TYPES.get(f.get("doc_type"), "file").lower()
+        tb = f["title_block"]
+        ident = tb.get("drawing_number", tb.get("title", {})).get("value") if tb else None
+        article = "an" if label[:1] in "aeiou" else "a"
+        parts.append(f"{f['name']} is {article} {label}" + (f" ({ident})" if ident else ""))
+    crit = sum(1 for x in findings if x["severity"] == "critical")
+    major = sum(1 for x in findings if x["severity"] == "major")
+    s = "; ".join(parts) + "."
+    if crit or major:
+        s += f" Review found {crit} critical and {major} major issue(s)."
+    else:
+        s += " No major issues found by the rule checks."
+    return s
+
+
+def _register_kb_session(s: Settings, chunks: int) -> None:
+    """Make the inbox knowledge base selectable in the existing chat UI."""
+    reg = REPO_ROOT / "client" / "kb_data" / "sessions.json"
+    if s.indexer_db.parent != reg.parent:
+        reg = s.indexer_db.parent / "sessions.json"
+    try:
+        sessions = json.loads(reg.read_text()) if reg.exists() else []
+    except (json.JSONDecodeError, OSError):
+        sessions = []
+    prev = next((x for x in sessions if x.get("session_id") == s.kb_session), {})
+    sessions = [x for x in sessions if x.get("session_id") != s.kb_session]
+    sessions.insert(0, {"folder_path": str(s.inbox), "host_path": str(s.inbox), "session_id": s.kb_session,
+                        "files_indexed": prev.get("files_indexed", 0) + 1,
+                        "total_chunks": prev.get("total_chunks", 0) + chunks,
+                        "indexed_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "label": "Inbox (agent)"})
+    reg.parent.mkdir(parents=True, exist_ok=True)
+    reg.write_text(json.dumps(sessions[:20], indent=2))

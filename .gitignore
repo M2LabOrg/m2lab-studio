@@ -214,3 +214,11 @@ benchmark/data/
 benchmark/results.json
 benchmark_results.json
 benchmark_indexer.db
+
+# M2Lab Studio (watched folder, results, local policy and secrets)
+/inbox/
+/outbox/
+/m2lab-policy.yaml
+client/kb_data/graph.db
+client/kb_data/sessions.json
+**/.state/
