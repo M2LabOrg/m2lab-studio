@@ -1,0 +1,44 @@
+# Privacy
+
+M2Lab Studio runs on your own computer. **M2Lab collects nothing**: there is no
+account, no analytics, no telemetry, and no server of ours that your files or
+usage pass through. You are in control of your data.
+
+## What leaves your computer, and when
+
+Only what you choose to send:
+
+- **Cloud AI models (OpenRouter by default).** When a job or a question uses a
+  cloud model, the text of the files involved goes to that provider. Before it
+  does, Studio hides personal data and secrets it can detect (you can add your
+  own patterns), and OpenRouter routing is limited to zero-data-retention
+  providers that don't train on your data. Detection is never perfect, so don't
+  send anything you would not want a provider to see. The provider's own terms
+  and privacy policy apply.
+- **A local model, or no-AI mode, keeps everything on your machine.** Choose this
+  in Settings, or per folder, for sensitive files.
+- **Model lists and optional model downloads.** Studio asks OpenRouter for its
+  list of models, and the optional forecasting foundation models are downloaded
+  from Hugging Face the first time you use them. These requests carry none of
+  your files.
+
+## What stays on your computer
+
+Your inbox and outbox folders, reports, the knowledge base and graph, settings,
+pairing codes and the audit log. The audit log records where each AI call went,
+its cost and what was hidden, never the content. Delete these folders to remove
+everything.
+
+## Phone access
+
+Off by default. When you pair a phone, it talks only to your computer over your
+local network, and it can only scan documents.
+
+## Who is responsible for what
+
+If you use Studio to process other people's personal data (for example, at
+work), you decide what is processed and which AI provider sees it, so the data
+protection duties for that processing (such as GDPR) are yours or your
+organisation's.
+
+Questions: see [SECURITY.md](SECURITY.md) for how to contact the maintainer.
