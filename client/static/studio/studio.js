@@ -3298,7 +3298,7 @@
   const nodeName = (n) => (/^(figure|table|formula)$/.test(n.type) && String(n.label).includes(" · ") ? String(n.label).split(" · ").pop() : String(n.label));
   const HUBS = new Set(["project", "document", "drawing"]);
 
-  /* ── graph looks: Glow (2D, force-graph) and 3D space (3d-force-graph), both MIT, served from this computer ── */
+  /* ── graph look: Glow (force-graph, MIT), served from this computer ── */
   const GLOW = {
     project: "#ffb547", document: "#5ee08a", file: "#a8b0bf", person: "#5cc8ff", journal: "#c6e06a", section: "#e8c98a",
     figure: "#3ff0e0", table: "#f0d24a", formula: "#c58cff", reference: "#ff7ab8", concept: "#8fe0b0", drawing: "#ff9d4a",
@@ -3466,89 +3466,13 @@
     };
   }
 
-  async function draw3D(data, scope) {
-    await loadScript(VENDOR + "graph3d.js");
-    const { ForceGraph3D, SpriteText, UnrealBloomPass, THREE } = window.M2Graph3D;
-    const box = $("#gbox"), host = document.createElement("div");
-    host.className = "g-live";
-    box.prepend(host);
-    const m = lookModel(data, scope);
-    let v = m.view();
-    const size = (n) => (n.type === "project" ? 7 : HUBS.has(n.type) ? 5 : 2 + Math.min(3, n.deg * 0.5));
-    const fg = ForceGraph3D({ controlType: "orbit" })(host)
-      .width(box.clientWidth).height(box.clientHeight)
-      .backgroundColor("#020309")
-      .showNavInfo(false)
-      .graphData(v)
-      .nodeId("id").nodeLabel(() => "")
-      .nodeThreeObject((n) => {
-        const g = new THREE.Group();
-        const dim = (m.focus || m.path) && !m.near.has(n.id);
-        const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(glowOf(n.type)).multiplyScalar(0.8), transparent: true, opacity: dim ? 0.15 : 0.95 });
-        g.add(new THREE.Mesh(new THREE.SphereGeometry(size(n), 20, 20), mat));
-        if (!dim && (HUBS.has(n.type) || n.type === "person" || m.near.has(n.id))) {
-          const t = new SpriteText(nodeName(n).slice(0, 40), HUBS.has(n.type) ? 5 : 3.4, "#9fb0c8");
-          t.fontFace = "system-ui, sans-serif"; t.fontWeight = HUBS.has(n.type) ? "600" : "400";
-          t.material.depthWrite = false;
-          t.position.set(0, size(n) + 4, 0);
-          g.add(t);
-        }
-        return g;
-      })
-      .linkColor((l) => (m.lit(l) ? "#ffffff" : "#5a78b0"))
-      .linkOpacity(0.35)
-      .linkWidth((l) => (m.lit(l) ? 1.2 : 0))
-      .linkDirectionalParticles((l) => (m.lit(l) ? 5 : 2))
-      .linkDirectionalParticleWidth((l) => (m.lit(l) ? 2.4 : 1.3))
-      .linkDirectionalParticleSpeed(0.006)
-      .linkDirectionalParticleColor((l) => glowOf((m.byId[(l.target && l.target.id) || l.target] || {}).type))
-      .onNodeHover((n) => { host.style.cursor = n ? "pointer" : "grab"; })
-      .onNodeClick((n) => {
-        if (m.linking && n.id !== m.linking.id) { m.connect(m.linking, n); refresh(); return; }
-        select(n.id);
-      })
-      .onBackgroundClick(() => { m.clear(); m.setFocus(null, v.links); $("#gside").hidden = true; refresh(); });
-    fg.d3Force("charge").strength((n) => (HUBS.has(n.type) ? -220 : -35)).distanceMax(300);
-    fg.d3Force("gravity", gravity(0.05));
-    const bloom = new UnrealBloomPass(new THREE.Vector2(box.clientWidth, box.clientHeight), 1.1, 0.5, 0.42);
-    fg.postProcessingComposer().addPass(bloom);
-    // a slow drift until the person touches it
-    // a slow turn around the graph until the person takes over
-    const controls = fg.controls();
-    controls.autoRotateSpeed = 0.7;
-    controls.addEventListener("start", () => { controls.autoRotate = false; });
-    let fitted = false;
-    const firstFit = () => { if (fitted || !host.isConnected) return; fitted = true; fg.zoomToFit(900, 70); setTimeout(() => { if (!m.focus) controls.autoRotate = true; }, 1000); };
-    fg.cooldownTime(3500).onEngineStop(firstFit);
-    setTimeout(firstFit, 4000);
-    const t = 0;
-    const refresh = () => fg.nodeThreeObject(fg.nodeThreeObject()).linkWidth(fg.linkWidth()).linkDirectionalParticles(fg.linkDirectionalParticles());
-    function select(id) {
-      m.clear();
-      const n = id && m.byId[id];
-      if (!n) return;
-      controls.autoRotate = false;
-      m.setFocus(n, v.links); refresh();
-      const d = 90, r = 1 + d / Math.max(1, Math.hypot(n.x, n.y, n.z));
-      fg.cameraPosition({ x: n.x * r, y: n.y * r, z: n.z * r }, n, 1400);  // fly to it
-      showNode(n.id, { focus: () => fg.zoomToFit(1000, 60, (x) => m.near.has(x.id)), link: () => m.startLink(n) });
-    }
-    m.watch(box, () => fg._destructor());
-    return {
-      refilter: () => { v = m.view(); fg.graphData(v); },
-      fit: () => fg.zoomToFit(800, 70),
-      zoom: (f) => { const c = fg.camera().position; fg.cameraPosition({ x: c.x / f, y: c.y / f, z: c.z / f }, undefined, 400); },
-      select,
-    };
-  }
-
   async function viewGraph(r) {
     await loadProjects();
     const scope = { project: proj.id, hidden: new Set(JSON.parse(localStorage.getItem("m2lab.graph.hidden") || "[]")) };
-    const LOOKS = [["map", "Map"], ["glow", "Glow"], ["3d", "3D space"]];
+    const LOOKS = [["glow", "Glow"], ["map", "Map"]];
     let look = localStorage.getItem("m2lab.graph.look") || "glow";
-    scope.dark = localStorage.getItem("m2lab.graph.dark") === "1";
-    if (!LOOKS.some(([k]) => k === look)) look = "map";
+    scope.dark = false;
+    if (!LOOKS.some(([k]) => k === look)) look = "glow";
     main.innerHTML = `
       <div class="row g-head"><h1>Knowledge graph</h1>
         <div class="seg g-looks" role="group" aria-label="Look">${LOOKS.map(([k, l]) => `<button type="button" data-look="${k}" aria-pressed="${k === look}">${l}</button>`).join("")}</div>
@@ -3559,7 +3483,7 @@
         <span class="spacer"></span><span class="small muted" id="gstat"></span></form>
       <div class="g-chips" id="gchips" role="group" aria-label="Show these kinds"></div>
       <div class="graph-box" id="gbox"><canvas id="gc" role="img" aria-label="Knowledge graph"></canvas>
-        <div class="g-ctl"><button type="button" class="btn sm ghost" id="gfit" title="Fit everything in view">Fit</button><button type="button" class="btn sm ghost" id="gplus" aria-label="Zoom in">+</button><button type="button" class="btn sm ghost" id="gminus" aria-label="Zoom out">−</button><button type="button" class="btn sm ghost" id="gdark" aria-pressed="false" title="Dark or white background">Dark</button></div>
+        <div class="g-ctl"><button type="button" class="btn sm ghost" id="gfit" title="Fit everything in view">Fit</button><button type="button" class="btn sm ghost" id="gplus" aria-label="Zoom in">+</button><button type="button" class="btn sm ghost" id="gminus" aria-label="Zoom out">−</button></div>
         <p class="g-hint small" id="ghint" hidden></p>
         <div class="side card" id="gside" hidden></div></div>`;
     let data = { nodes: [], edges: [] }, g = null;
@@ -3577,24 +3501,16 @@
       const box = $("#gbox");
       $$(".g-live", box).forEach((x) => x.remove());
       $("#gside").hidden = true; $("#ghint").hidden = true;
-      box.classList.toggle("dark", look === "3d" || (look === "glow" && scope.dark));
-      box.classList.toggle("glow-light", look === "glow" && !scope.dark);
-      $("#gdark").hidden = look !== "glow";
-      $("#gdark").textContent = scope.dark ? "White" : "Dark";
+      box.classList.toggle("glow-light", look === "glow");
       $("#gc").hidden = look !== "map" || false;
       if (look === "map" || !data.nodes.length) { $("#gc").hidden = false; g = drawGraph(data, scope); return; }
       // the map's own animation stops once its canvas is replaced
       const fresh = $("#gc").cloneNode(false);
       $("#gc").replaceWith(fresh);
       fresh.hidden = true;
-      try { g = await (look === "glow" ? drawGlow : draw3D)(data, scope); }
-      catch (e) { toast(e.message); look = "map"; box.classList.remove("dark"); fresh.hidden = false; g = drawGraph(data, scope); }
+      try { g = await drawGlow(data, scope); }
+      catch (e) { toast(e.message); look = "map"; box.classList.remove("glow-light"); fresh.hidden = false; g = drawGraph(data, scope); }
     }
-    $("#gdark").addEventListener("click", () => {
-      scope.dark = !scope.dark;
-      localStorage.setItem("m2lab.graph.dark", scope.dark ? "1" : "0");
-      draw();
-    });
     $$("[data-look]").forEach((b) => b.addEventListener("click", () => {
       look = b.dataset.look;
       localStorage.setItem("m2lab.graph.look", look);

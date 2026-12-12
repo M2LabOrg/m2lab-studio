@@ -1112,42 +1112,8 @@ ul.lessons li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .ans-graph { display: flex; align-items: center; gap: 6px; color: var(--muted); margin: 6px 0 0; }
 .ans-graph svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; flex: none; }
 
-/* graph looks: Glow and 3D space */
+/* graph look: Glow */
 .g-looks { margin-left: auto; }
 .g-live { position: absolute; inset: 0; }
-.graph-box.dark { background: radial-gradient(ellipse at 50% 35%, #142038 0%, #070b16 60%, #03050a 100%); border-color: #1b2640; }
-.graph-box.dark .g-ctl .btn { background: rgba(20,30,52,.85); color: #dfe8f7; border-color: #2a3a5c; }
-.graph-box.dark .g-hint { background: rgba(14,22,40,.92); color: #e6eefb; border-color: #2a3a5c; }
-.graph-box.dark .side.card { background: rgba(12,18,34,.88); color: #e6eefb; border: 1px solid #2a3a5c; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: 0 10px 40px rgba(0,0,0,.5); }
-.graph-box.dark .side .muted, .graph-box.dark .g-rel, .graph-box.dark .g-kind { color: #9fb0cc; }
-.graph-box.dark .side a, .graph-box.dark .side .linkish { color: #7fd4ff; }
-.graph-box.dark .g-latex { background: rgba(255,255,255,.06); }
-.graph-box.dark .side .btn { background: rgba(255,255,255,.06); color: #e6eefb; border-color: #33466e; }
-.graph-box.dark .side .btn:hover { background: rgba(255,255,255,.12); }
 .g-head .g-scope { margin-left: 0; }
-.graph-box.dark .scene-tooltip, .graph-box.dark .float-tooltip-kap { display: none; }
-/* use your phone (QR pairing) */
-.pair-link { display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; padding: 2px 4px; margin-left: 2px; font: inherit; font-size: 14px; color: var(--accent, #c9861f); cursor: pointer; border-radius: 6px; white-space: nowrap; }
-.pair-link:hover { background: var(--sunk); }
-.pair-link svg, .ws-phone svg, .pair-phones svg, .btn[data-pair] svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
-.ws-phone { border: 0; background: none; padding: 0; }
-.btn[data-pair] { display: inline-flex; align-items: center; gap: 6px; }
-.pair-addr .btn { margin-top: 6px; }
-.pair-qr { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; padding: 14px; border-radius: 14px; background: var(--sunk); }
-.pair-code { background: #fff; border-radius: 12px; padding: 6px; line-height: 0; transition: opacity .3s; }
-.pair-code svg { width: 210px; height: 210px; display: block; }
-.pair-code.gone { opacity: .15; }
-.pair-how { flex: 1 1 200px; }
-.pair-how p { margin: 0; }
-.pair-left { font-variant-numeric: tabular-nums; color: var(--muted); }
-.pair-done { display: flex; align-items: center; gap: 12px; }
-.pair-done p { margin: 0; }
-.pair-tick { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 99px; background: #3d7a3d; color: #fff; font-weight: 700; flex: none; }
-.pair-h { margin: 14px 0 4px; font-size: 15px; }
-.pair-phones { list-style: none; margin: 0; padding: 0; }
-.pair-phones li { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid var(--line); }
-.pair-phones li:first-child { border-top: 0; }
-.pair-phones li span { flex: 1; display: flex; flex-direction: column; }
-.pair-phones small { color: var(--muted); }
-.pair-off ol { margin: 0; padding-left: 20px; }
 .graph-box.glow-light { background: #ffffff; }

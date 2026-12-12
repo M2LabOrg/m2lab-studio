@@ -54,12 +54,10 @@ Studio uses four servers: guardrail, indexer, graph and document. Indexer and gr
 | Package | Version | License | Compatible? |
 |---|---|---|---|
 | force-graph (Glow look of the graph) | 1.52.1 | MIT | ✅ |
-| 3d-force-graph (3D look of the graph) | 1.80.3 | MIT | ✅ |
-| three, three-spritetext | 0.187, 1.x | MIT | ✅ |
 | d3 modules, kapsule and other bundled helpers | various | ISC / MIT / BSD-3-Clause | ✅ |
 | dompurify (inside force-graph) | 3.5.1 | MPL-2.0 OR Apache-2.0, used under Apache-2.0 | ✅ |
 
-The full list is in `client/static/studio/vendor/THIRD-PARTY.md`. Considered and left out: Cosmograph
+The full list is in `client/static/studio/vendor/THIRD-PARTY.md`. Considered and left out: 3d-force-graph (MIT, tried and dropped for a white background), Cosmograph
 (CC-BY-NC-4.0, non-commercial) and Reagraph (Apache-2.0, but needs React, which Studio does not use).
 
 The older classic chat and its Socket.IO, requests, httpx and python-docx dependencies were removed.
