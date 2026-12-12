@@ -22,12 +22,16 @@ from . import policy as pol
 from .settings import PRODUCT_NAME, Settings
 
 
-def make_model(settings: Settings, policy: dict, max_tokens: int | None = None):
+def make_model(settings: Settings, policy: dict, max_tokens: int | None = None, reasoning: dict | None = None):
+    """``reasoning`` (OpenRouter only), e.g. {"effort": "low"}: thinking models spend output tokens
+    on reasoning first, so a short budget can leave no room for the answer itself."""
     max_tokens = max_tokens or int(policy.get("limits", {}).get("max_output_tokens_per_call", 4096))
     if settings.provider == "openrouter":
         from langchain_openrouter import ChatOpenRouter
 
+        extra = {"reasoning": reasoning} if reasoning else {}
         return ChatOpenRouter(
+            **extra,
             model=settings.model,
             openrouter_api_key=settings.api_key,
             app_url="https://github.com/M2LabOrg/m2lab-studio",

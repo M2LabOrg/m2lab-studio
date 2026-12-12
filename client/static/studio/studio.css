@@ -188,7 +188,7 @@ th { font-weight: 600; color: var(--muted); font-size: 12px; text-transform: upp
 
 /* ── ask ────────────────────────────────────────────────── */
 .ask-wrap { max-width: 760px; margin: 0 auto; }
-.thread { display: grid; gap: 22px; margin-bottom: 120px; }
+.thread { display: grid; gap: 22px; margin-bottom: 120px; align-content: start; }
 .msg.user { justify-self: end; background: var(--sunk); padding: 10px 16px; border-radius: 18px; max-width: 85%; }
 .msg.bot { line-height: 1.65; }
 .msg.bot p { margin: 0 0 10px; }
