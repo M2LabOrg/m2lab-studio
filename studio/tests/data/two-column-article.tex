@@ -1,0 +1,49 @@
+\documentclass[10pt,twocolumn]{article}
+\usepackage{amsmath,graphicx,fancyhdr,framed}
+\usepackage[margin=2cm]{geometry}
+\pagestyle{fancy}\fancyhf{}\fancyhead[L]{\small Significance}\fancyhead[R]{\small Seabird demography}\fancyfoot[C]{\thepage}
+\title{Cold winters and the collapse of a seabird colony}
+\author{A. Researcher and B. Colleague}
+\date{}
+\begin{document}
+\maketitle
+\begin{abstract}
+We revisit the sudden collapse of a sea\-bird colony in a cold winter and ask whether atmospheric circulation offers a sufficient explanation. Using correlation maps, composite analysis and three sea-level-pressure indices, we find that an anomalous high-pressure system was the most influential factor.
+\end{abstract}
+\section{Introduction}
+In the winter of 1986--7 the breeding population of common guillemots at a well-known colony fell by roughly eighty per cent. Field workers found thousands of starved birds on the shoreline, and the official explanation pointed to the collapse of the capelin stock. Yet the coincidence of an extremely cold winter suggested that the atmosphere might have played a significant role in the die-off as well. The effect of offshore winds on the fitness of the birds has been discussed repeatedly in the literature, although it has rarely been quantified with a formal statistical model of the population dynamics.
+\section{Data and methods}
+We used annual counts from monitoring plots together with gridded reanalysis fields of sea-level pressure. Counts were log-transformed before analysis, and the covariates were detrended to remove the effect of slow changes in the observing system. The population model is given in Box~1.
+\begin{framed}
+\noindent\textbf{Box 1: Population model}\par
+The log population size evolves as
+\begin{equation}
+\ln N_{t+1} = \ln N_t + r - \frac{\sigma_d^2}{2} + \sum_{i=1}^{2} \beta_i X_{i,t} + \varepsilon_t ,
+\end{equation}
+where $r$ is the intrinsic growth rate, $\sigma_d^2$ is the demographic variance, $X_{i,t}$ are the climate covariates and $\varepsilon_t \sim N(0, \sigma_e^2)$.
+\end{framed}
+Parameters were estimated by maximum likelihood, and the significance of each coefficient was assessed with a likelihood-ratio test. Model selection used the Akaike information criterion,
+\begin{equation}
+\mathrm{AIC} = 2k - 2\ln \hat{L},
+\end{equation}
+where $k$ is the number of estimated parameters.
+\subsection{Pressure indices}
+Three indices were derived from the difference in pressure between pairs of grid points. Table~\ref{tab:coef} lists the estimated coefficients. The first index captures the strength of the westerly flow, while the second and third describe the position of the high-pressure ridge over the sea.
+\begin{table}[h]\centering
+\caption{Estimated coefficients for the climate covariates.}\label{tab:coef}
+\begin{tabular}{lrrr}\hline
+Covariate & Estimate & SE & $p$ \\\hline
+NAO & 0.02 & 0.05 & 0.71 \\
+IDX2 & $-0.31$ & 0.09 & 0.002 \\
+IDX3 & $-0.24$ & 0.08 & 0.006 \\\hline
+\end{tabular}
+\end{table}
+\section{Results}
+The composite of sea-level pressure for the five worst years shows a persistent high-pressure anomaly over the region, with cold northerly winds over the colony. Figure~\ref{fig:map} shows the correlation map. Birds affected by the cold spell would have needed to increase their foraging effort at a time when food was scarce, and the combined effect of cold and starvation is consistent with the observed mortality. The North Atlantic Oscillation, in contrast, had no significant effect on the population once the two regional indices were included in the model.
+\begin{figure}[h]\centering
+\fbox{\rule{0pt}{2cm}\rule{4cm}{0pt}}
+\caption{Point correlation map between the population growth rate and winter sea-level pressure. Shaded areas are significant at the 5\% level.}\label{fig:map}
+\end{figure}
+\section{Discussion}
+Our results suggest that the collapse was partially driven by an anomalous atmospheric circulation pattern. Future work should combine the climate indices with direct measurements of prey availability, so that the relative contributions of food shortage and cold stress can be separated. Such an approach would also make it possible to forecast the effects of extreme winters on other colonies in the region, which is of considerable importance for conservation management.
+\end{document}
