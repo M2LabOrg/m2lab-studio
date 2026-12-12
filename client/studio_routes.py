@@ -45,6 +45,10 @@ bp = Blueprint("studio", __name__)
 JOB_ID = re.compile(r"^[\w.-]{1,120}$")
 PREVIEW = re.compile(r"^previews/F\d+_?-?p\d+\.png$|^previews/F\d+-p\d+\.png$")
 RESULT_FILES = {"report.md", "extraction.xlsx", "result.json"}
+# Originals the browser may show inline in the review viewer (never html/svg/xml: they can carry scripts)
+INLINE_TYPES = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                ".webp": "image/webp", ".gif": "image/gif", ".bmp": "image/bmp"}
+VIEW_KIND = {"pdf", "image"}
 _watcher_started = False
 
 
@@ -259,7 +263,23 @@ def _slim_file(f: dict) -> dict:
         keep[sec] = f.get(sec, [])[:500]
     keep["tables"] = [{**t, "rows": t.get("rows", [])[:50]} for t in f.get("tables", [])]
     keep["evidence"] = {e["id"]: e.get("loc", "") for e in f.get("evidence", [])}
+    # the readable text of the file, line by line, so the viewer can highlight what a field came from
+    keep["evidence_lines"] = [{"id": e["id"], "kind": e.get("kind"), "loc": e.get("loc", ""),
+                               "text": str(e.get("text", ""))[:1200]} for e in f.get("evidence", [])[:600]]
+    keep["viewable"] = f.get("kind") in VIEW_KIND or Path(f.get("name", "")).suffix.lower() in INLINE_TYPES
     return keep
+
+
+def _job_files(d: Path) -> tuple[list[dict], dict | None]:
+    """Full file records: final results, or what was read so far while waiting for review."""
+    for name in ("result.json", "pending.json"):
+        if (d / name).exists():
+            try:
+                data = json.loads((d / name).read_text())
+                return data.get("files", []), data
+            except (OSError, ValueError):
+                continue
+    return [], None
 
 
 @bp.route("/api/studio/jobs/<job_id>")
@@ -275,7 +295,9 @@ def job(job_id):
         r["files"] = [_slim_file(f) for f in r.get("files", [])]
         result = r
     if result is None and row["status"] == "needs_review":
-        result = {"files": [], "findings": (row.get("review") or {}).get("findings", []), "pending": True}
+        files, _ = _job_files(d)
+        result = {"files": [_slim_file(f) for f in files],
+                  "findings": (row.get("review") or {}).get("findings", []), "pending": True}
     return jsonify({"job": row, "result": result, "events": lg.events(job_id)})
 
 
@@ -294,6 +316,53 @@ def job_file(job_id, name):
         abort(404)
     as_attachment = request.args.get("download") == "1"
     return send_from_directory(d, name, as_attachment=as_attachment)
+
+
+@bp.route("/api/studio/jobs/<job_id>/source/<file_id>")
+def job_source(job_id, file_id):
+    """The original file, so a reviewer can look at it before approving.
+
+    Only files of this job, only from inside the inbox, never through a symlink.
+    PDFs and images are shown inline; everything else is a download (or plain
+    text with ?as=text), so nothing a dropped file contains can run in the page.
+    """
+    if not re.fullmatch(r"F\d{1,4}", file_id):
+        abort(404)
+    files, _ = _job_files(_job_dir(job_id))
+    rec_ = next((f for f in files if f.get("file_id") == file_id), None)
+    if not rec_ or not rec_.get("path"):
+        abort(404)
+    raw = Path(rec_["path"])
+    inbox = S().inbox.resolve()
+    try:
+        real = raw.resolve(strict=True)
+    except (OSError, RuntimeError):
+        abort(404)
+    if raw.is_symlink() or not real.is_relative_to(inbox) or not real.is_file():
+        abort(404)
+    ext = real.suffix.lower()
+    want_text = request.args.get("as") == "text"
+    if want_text:
+        if real.stat().st_size > 2 * 1024 * 1024:
+            abort(413)
+        resp = make_response(real.read_bytes().decode("utf-8", "replace"))
+        resp.headers["Content-Type"] = "text/plain; charset=utf-8"
+        resp.headers["Content-Disposition"] = "inline"
+    elif ext in INLINE_TYPES and request.args.get("download") != "1":
+        resp = make_response(send_from_directory(real.parent, real.name, mimetype=INLINE_TYPES[ext]))
+        resp.headers["Content-Disposition"] = "inline"
+    else:
+        resp = make_response(send_from_directory(real.parent, real.name, as_attachment=True,
+                                                 mimetype="application/octet-stream"))
+    # the file can be framed by the Studio page itself, and nothing in it may run scripts
+    resp.headers["X-Frame-Options"] = "SAMEORIGIN"
+    if ext == ".pdf" and not want_text:
+        # browsers refuse to render a PDF in a sandboxed document; their PDF viewers do not run page scripts
+        resp.headers["Content-Security-Policy"] = "frame-ancestors 'self'"
+    else:
+        resp.headers["Content-Security-Policy"] = "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'"
+    resp.headers["Cache-Control"] = "private, max-age=300"
+    return resp
 
 
 @bp.route("/api/studio/jobs/<job_id>/review")

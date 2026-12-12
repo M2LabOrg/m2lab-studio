@@ -26,6 +26,7 @@ steps the user can read and tweak. The default "Smart inbox" recipe is:
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import time
 import traceback
@@ -42,6 +43,8 @@ from .extract import extract_file
 from .graph_store import GraphStore
 from .ledger import Ledger
 from .settings import REPO_ROOT, Settings
+
+log = logging.getLogger("m2lab.pipeline")
 
 
 class JobState(TypedDict, total=False):
@@ -279,7 +282,8 @@ class Pipeline:
         payload = {
             "job_id": state["job_id"],
             "reasons": reasons,
-            "files": [{"file_id": f["file_id"], "name": f["name"], "doc_type": f.get("doc_type"),
+            "files": [{"file_id": f["file_id"], "name": f["name"], "rel_path": f.get("rel_path"), "kind": f.get("kind"),
+                       "doc_type": f.get("doc_type"),
                        "confidence": f.get("doc_type_confidence"),
                        "title_block": {k: v["value"] for k, v in f["title_block"].items()},
                        # where each cited value came from, so evidence chips work before approval
@@ -291,6 +295,15 @@ class Pipeline:
                                                 "recommendation", "origin")} for x in state["findings"][:100]],
         }
         self.ledger.update(state["job_id"], review=payload)
+        # Keep what was read so far, so the reviewer can see each file next to the fields
+        try:
+            job_dir = Path(state["job_dir"])
+            job_dir.mkdir(parents=True, exist_ok=True)
+            (job_dir / "pending.json").write_text(json.dumps({
+                "files": [{k: v for k, v in f.items() if k != "previews_abs"} for f in state["files"]],
+                "findings": payload["findings"]}, default=str))
+        except OSError as exc:  # the review still works without the viewer
+            log.warning("Could not save review data: %s", exc)
         self.ledger.set_status(state["job_id"], "needs_review", "; ".join(reasons))
         decision = interrupt(payload)  # ← pauses here until a human answers
         decision = decision if isinstance(decision, dict) else {"action": str(decision)}

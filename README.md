@@ -15,7 +15,7 @@
 ## Try it in one command
 
 ```bash
-git clone https://github.com/M2LabOrg/devan.git && cd devan
+git clone https://github.com/M2LabOrg/m2lab-studio.git && cd m2lab-studio
 make demo            # Docker: builds, starts, adds sample files
 ```
 

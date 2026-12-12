@@ -381,27 +381,47 @@
       <details${open}><summary>Activity (${evs.length})</summary><ul class="feed">${feed}</ul></details>`;
   }
 
+  const TB_FIELDS = ["drawing_number", "title", "revision", "material", "scale", "drawn_by", "date"];
+  const DOC_TYPES = ["engineering_drawing", "bill_of_materials", "technical_document", "general_document", "data_file", "image", "unknown"];
+
   function reviewCard(rv, result) {
     const files = rv.files || [];
-    const types = ["engineering_drawing", "bill_of_materials", "technical_document", "general_document", "data_file", "image", "unknown"];
-    const fileForms = files.map((f) => {
+    const full = (result && result.files) || [];
+    const fileForms = files.map((f, i) => {
       const tb = f.title_block || {};
-      const fields = ["drawing_number", "title", "revision", "material", "scale", "drawn_by", "date"]
-        .filter((k) => k in tb || f.doc_type === "engineering_drawing");
+      const rich = (full.find((x) => x.file_id === f.file_id) || {}).title_block || {};
+      const fields = TB_FIELDS.filter((k) => k in tb || f.doc_type === "engineering_drawing");
+      Object.keys(tb).forEach((k) => { if (!fields.includes(k)) fields.push(k); });
       return `
-        <fieldset class="stack" data-file="${h(f.file_id)}">
+        <fieldset class="stack" data-file="${h(f.file_id)}"${i ? " hidden" : ""}>
           <legend><strong>${h(f.name)}</strong> <span class="muted small">looks like</span>
-            <select data-k="doc_type" aria-label="File type for ${h(f.name)}">${types.map((t) => `<option value="${t}"${t === f.doc_type ? " selected" : ""}>${t.replace(/_/g, " ")}</option>`).join("")}</select>
+            <select data-k="doc_type" aria-label="File type for ${h(f.name)}">${DOC_TYPES.map((t) => `<option value="${t}"${t === f.doc_type ? " selected" : ""}>${t.replace(/_/g, " ")}</option>`).join("")}</select>
           </legend>
-          ${fields.length ? `<div class="tb-grid">${fields.map((k) => `<label class="field small">${h(k.replace(/_/g, " "))}<input type="text" data-k="${h(k)}" value="${h(tb[k] || "")}"></label>`).join("")}</div>` : ""}
+          ${fields.length ? `<div class="rv-fields">${fields.map((k) => `
+            <div class="rv-field">
+              <label class="field small">${h(k.replace(/_/g, " "))}<input type="text" data-k="${h(k)}" value="${h(tb[k] || "")}"></label>
+              ${tb[k] ? `<button class="btn sm ghost where" type="button" data-where="${h(k)}" data-fid="${h(f.file_id)}" aria-label="Show where ${h(k.replace(/_/g, " "))} was read">Show in file</button>` : ""}
+              ${rich[k] && rich[k].loc ? `<span class="tiny muted">${h(rich[k].loc)}</span>` : ""}
+            </div>`).join("")}</div>`
+            : `<p class="small muted">No fields to confirm for this file. Check the file on the left, then approve or reject.</p>`}
         </fieldset>`;
     }).join("");
+    const picker = files.length > 1
+      ? `<div class="seg" role="group" aria-label="File to review">${files.map((x, i) => `<button type="button" data-vfi="${i}" aria-pressed="${i === 0}">${h(x.name)}</button>`).join("")}</div>` : "";
     return `
       <section class="card review stack" aria-labelledby="rv-h">
         <h2 id="rv-h">Your review is needed</h2>
         <ul class="reasons">${(rv.reasons || []).map((x) => `<li>${h(x)}</li>`).join("")}</ul>
         ${(rv.critical || []).length ? `<p class="small"><span class="sev critical">Critical</span> ${rv.critical.map(h).join(" · ")}</p>` : ""}
-        <details><summary>Check or correct what was read</summary><div class="stack">${fileForms}</div></details>
+        ${picker}
+        <div class="rv-split">
+          <div class="viewer" id="viewer" aria-label="The file"></div>
+          <div class="stack rv-form">
+            <h3>What was read</h3>
+            <p class="small muted">Correct anything that is wrong. “Show in file” highlights where each value came from.</p>
+            ${fileForms}
+          </div>
+        </div>
         <label class="field">Note for the record (optional)<input type="text" id="rv-note" maxlength="500"></label>
         <div class="row">
           <button class="btn primary" id="approve" type="button">Approve and publish</button>
@@ -409,6 +429,147 @@
           <span class="small muted">Nothing is added to the knowledge base until you approve.</span>
         </div>
       </section>`;
+  }
+
+  /* ── review viewer: the file itself next to what was read ───────────────── */
+  function viewerFile(js) {
+    const rv = js.data.job.review || {};
+    const ids = (rv.files || []).map((f) => f.file_id);
+    const files = (js.data.result && js.data.result.files) || [];
+    const id = ids[js.vfi || 0];
+    return files.find((x) => x.file_id === id) || files[js.vfi || 0] || null;
+  }
+  function viewerTabs(f) {
+    const tabs = [];
+    if ((f.previews || []).length) tabs.push(["pages", "Preview"]);
+    if (f.viewable) tabs.push(["original", "Original file"]);
+    // spreadsheets open on their table, documents on their text
+    if ((f.tables || []).length && /spreadsheet|csv|bill_of_materials|data_file/.test(`${f.kind} ${f.doc_type}`)) tabs.push(["table", "Table"]);
+    if ((f.evidence_lines || []).length) tabs.push(["text", "Text"]);
+    if ((f.tables || []).length && !tabs.find(([k]) => k === "table")) tabs.push(["table", "Table"]);
+    if (!f.viewable) tabs.push(["original", "Original file"]);
+    return tabs;
+  }
+  function drawViewer(js) {
+    const box = $("#viewer");
+    if (!box) return;
+    const f = viewerFile(js);
+    if (!f) {
+      box.innerHTML = `<p class="muted small">The file preview is not available for this job. Its fields are on the right.</p>`;
+      return;
+    }
+    const tabs = viewerTabs(f);
+    if (!js.vtab || !tabs.find(([k]) => k === js.vtab)) js.vtab = tabs[0][0];
+    const src = `/api/studio/jobs/${enc(js.id)}/source/${enc(f.file_id)}`;
+    box.innerHTML = `
+      <div class="row viewer-bar">
+        <div class="tabs" role="tablist" aria-label="How to view ${h(f.name)}">${tabs.map(([k, l]) => `<button role="tab" type="button" data-vtab="${k}" aria-selected="${k === js.vtab}">${l}</button>`).join("")}</div>
+        <span class="spacer"></span>
+        ${f.viewable ? `<a class="btn sm ghost" href="${src}" target="_blank" rel="noopener">Open in new tab</a>` : ""}
+        <a class="btn sm ghost" href="${src}?download=1">Download</a>
+      </div>
+      <p class="small muted viewer-status" id="viewer-status" aria-live="polite"></p>
+      <div class="viewer-body" role="tabpanel">${viewerBody(js, f, src)}</div>`;
+    $$("[data-vtab]", box).forEach((b) => b.addEventListener("click", () => { js.vtab = b.dataset.vtab; drawViewer(js); }));
+    applyHighlight(js, f);
+  }
+  function viewerBody(js, f, src) {
+    switch (js.vtab) {
+      case "pages":
+        return f.previews.map((p, i) => { const u = `/api/studio/jobs/${enc(js.id)}/files/${p.split("/").map(enc).join("/")}`;
+          return `<figure><a href="${u}" target="_blank" rel="noopener" title="Open full size"><img class="preview" alt="Page ${i + 1} of ${h(f.name)}" loading="lazy" src="${u}"></a><figcaption class="tiny muted">Page ${i + 1} · click to open full size</figcaption></figure>`; }).join("");
+      case "original":
+        if (f.viewable && f.kind === "pdf") return `<iframe class="doc-frame" src="${src}#view=FitH" title="${h(f.name)}"></iframe>
+          <p class="tiny muted">Blank? Some browsers can't show PDFs inside a page: use “Open in new tab”${(f.previews || []).length ? " or the Preview tab" : ""}.</p>`;
+        if (f.viewable) return `<img class="preview" alt="${h(f.name)}" src="${src}">`;
+        if (f.kind === "text") return `<iframe class="doc-frame" sandbox src="${src}?as=text" title="${h(f.name)} as plain text"></iframe>`;
+        return `<div class="empty small"><p><strong>${h(f.name)}</strong> (${h(f.kind)}, ${h(bytes(f.size || 0))}) can't be shown safely inside the browser.</p>
+          <p class="muted">Use ${(f.evidence_lines || []).length ? "the Text tab" : ""}${(f.evidence_lines || []).length && (f.tables || []).length ? " or " : ""}${(f.tables || []).length ? "the Table tab" : ""}${!(f.evidence_lines || []).length && !(f.tables || []).length ? "Download" : ""} to check what's inside.</p></div>`;
+      case "table":
+        return f.tables.map((t) => `<p class="small muted">${h(t.name || t.sheet || "Table")} · ${h(t.row_count ?? t.rows.length)} rows${t.rows.length < (t.row_count || 0) ? ` (first ${t.rows.length} shown)` : ""}</p>${table(t.rows.map((r) => (Array.isArray(r) ? Object.fromEntries(r.map((v, i) => [t.columns?.[i] ?? `c${i + 1}`, v])) : r)), t.columns || Object.keys(t.rows[0] || {}))}`).join("");
+      default: {
+        const lines = f.evidence_lines || [];
+        const text = lines.filter((e) => e.kind === "text");
+        const other = lines.filter((e) => e.kind !== "text");
+        return `${text.length ? `<div class="doc-text">${text.map((e) => `<div class="doc-chunk" data-evl="${h(e.id)}"><span class="tiny muted">${h(e.loc)}</span><pre>${h(e.text)}</pre></div>`).join("")}</div>` : ""}
+          ${other.length ? `<details${text.length ? "" : " open"} class="ev-list"><summary class="small">Everything that was picked out (${other.length})</summary><ul class="plain">${other.map((e) => `<li data-evl="${h(e.id)}"><span class="chip">${h(e.id)}</span> ${h(e.text)} <span class="tiny muted">${h(e.loc)}</span></li>`).join("")}</ul></details>` : ""}`;
+      }
+    }
+  }
+  /* Highlight a value (or one evidence line) in the shown text, without innerHTML. */
+  function markText(root, needle) {
+    const n = needle.trim().toLowerCase();
+    if (n.length < 2) return [];
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) if (!walker.currentNode.parentElement.closest("summary")) nodes.push(walker.currentNode);
+    const marks = [];
+    nodes.forEach((node) => {
+      let cur = node;
+      let i = cur.data.toLowerCase().indexOf(n);
+      while (i >= 0 && marks.length < 50) {
+        const hit = cur.splitText(i);
+        cur = hit.splitText(n.length);
+        const m = document.createElement("mark");
+        hit.parentNode.replaceChild(m, hit);
+        m.appendChild(hit);
+        marks.push(m);
+        i = cur.data.toLowerCase().indexOf(n);
+      }
+    });
+    return marks;
+  }
+  function applyHighlight(js, f) {
+    const status = $("#viewer-status");
+    const body = $("#viewer .viewer-body");
+    if (!js.hl || !body || !status || js.hl.fid !== f.file_id) { if (status) status.textContent = ""; return; }
+    const { value, ev, label, loc } = js.hl;
+    let first = null;
+    if (ev) {
+      const row = $(`[data-evl="${CSS.escape(ev)}"]`, body);
+      if (row) { row.classList.add("hl"); row.closest("details")?.setAttribute("open", ""); first = row; }
+    }
+    const marks = value && js.vtab !== "pages" && js.vtab !== "original" ? markText(body, value) : [];
+    first = marks[0] || first;
+    if (first) first.scrollIntoView({ block: "center", behavior: "smooth" });
+    const where = loc ? ` Read from ${loc}.` : "";
+    status.textContent = marks.length ? `${label}: “${value}” is highlighted (${marks.length} place${marks.length > 1 ? "s" : ""}).${where}`
+      : first ? `${label} is highlighted.${where}` : `${label}${value ? `: “${value}”` : ""}.${where || " Its exact place in the file is not known."}`;
+  }
+  function showInViewer(js, fid, hl) {
+    const rv = js.data.job.review || {};
+    const idx = (rv.files || []).findIndex((x) => x.file_id === fid);
+    if (idx >= 0 && idx !== (js.vfi || 0)) selectReviewFile(js, idx);
+    const f = viewerFile(js);
+    if (!f) return false;
+    js.hl = { fid, ...hl };
+    const tabs = viewerTabs(f).map(([k]) => k);
+    js.vtab = tabs.includes("text") ? "text" : tabs.includes("table") ? "table" : js.vtab;
+    drawViewer(js);
+    $("#viewer")?.scrollIntoView({ block: "nearest" });
+    return true;
+  }
+  function selectReviewFile(js, idx) {
+    js.vfi = idx;
+    js.hl = null;
+    js.vtab = null;
+    $$("[data-vfi]").forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.vfi === idx)));
+    $$("fieldset[data-file]").forEach((fs, i) => { fs.hidden = i !== idx; });
+    drawViewer(js);
+  }
+  function bindReview(js) {
+    if (!$("#viewer")) return;
+    js.vfi = js.vfi || 0;
+    drawViewer(js);
+    $$("[data-vfi]").forEach((b) => b.addEventListener("click", () => selectReviewFile(js, +b.dataset.vfi)));
+    $$("[data-where]").forEach((b) => b.addEventListener("click", () => {
+      const fs = b.closest("fieldset");
+      const k = b.dataset.where;
+      const input = $(`input[data-k="${CSS.escape(k)}"]`, fs);
+      const f = (js.data.result.files || []).find((x) => x.file_id === b.dataset.fid) || {};
+      const tb = (f.title_block || {})[k] || {};
+      showInViewer(js, b.dataset.fid, { value: tb.value || (input && input.defaultValue) || "", ev: tb.evidence, loc: tb.loc, label: k.replace(/_/g, " ") });
+    }));
   }
 
   function findingsCard(result) {
@@ -466,7 +627,8 @@
           <dt class="muted">Type</dt><dd>${h((f.doc_type || "unknown").replace(/_/g, " "))} ${f.doc_type_confidence != null ? `(${Math.round(f.doc_type_confidence * 100)}% sure, by ${h(f.classified_by || "rules")})` : ""}</dd>
           ${f.doc_type_rationale ? `<dt class="muted">Why</dt><dd>${h(f.doc_type_rationale)}</dd>` : ""}
           ${f.skill ? `<dt class="muted">Playbook</dt><dd>${h(f.skill)}</dd>` : ""}
-          <dt class="muted">File</dt><dd>${h(f.kind)} · ${h(bytes(f.size || 0))}${f.page_count ? ` · ${h(f.page_count)} page(s)` : ""}</dd>
+          <dt class="muted">File</dt><dd>${h(f.kind)} · ${h(bytes(f.size || 0))}${f.page_count ? ` · ${h(f.page_count)} page(s)` : ""}
+            · ${f.viewable ? `<a href="/api/studio/jobs/${enc(js.id)}/source/${enc(f.file_id)}" target="_blank" rel="noopener">Open the original</a> · ` : ""}<a href="/api/studio/jobs/${enc(js.id)}/source/${enc(f.file_id)}?download=1">Download</a></dd>
           ${(f.warnings || []).length ? `<dt class="muted">Notes</dt><dd>${f.warnings.map(h).join("<br>")}</dd>` : ""}
         </dl>`;
     }
@@ -497,6 +659,7 @@
     $$("[data-tab]").forEach((b) => b.addEventListener("click", () => { js.tab = b.dataset.tab; refreshExtract(js); }));
     $$("[data-fi]").forEach((b) => b.addEventListener("click", () => { js.fileIdx = +b.dataset.fi; refreshExtract(js); }));
     main.addEventListener("click", evidenceClick(js));
+    bindReview(js);
     $("#approve")?.addEventListener("click", () => decide(js, "approve"));
     $("#reject")?.addEventListener("click", () => decide(js, "reject"));
     $("#rerun")?.addEventListener("click", async () => {
@@ -523,6 +686,7 @@
       const files = done.length ? done : ((js.data.job.review && js.data.job.review.files) || []).map((x) => ({ ...x, evidence: x.evidence || {} }));
       const f = files.find((x) => id.startsWith(x.file_id + ":"));
       const loc = f && f.evidence[id];
+      if (f && $("#viewer") && showInViewer(js, f.file_id, { ev: id, loc, label: id })) return;
       toast(loc ? `${id}: ${f.name}, ${loc}` : `${id}: source location not available`);
     };
     return evidenceHandler;

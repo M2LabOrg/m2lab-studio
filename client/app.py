@@ -1246,7 +1246,7 @@ def _send_llm_request(provider: dict, model: str, messages: List[dict], tools=No
     if provider.get('type') == 'openrouter':
         url = f"{llm_gateway.OPENROUTER_URL}/chat/completions"
         headers["Authorization"] = f"Bearer {llm_gateway.openrouter_key(provider)}"
-        headers["HTTP-Referer"] = "https://github.com/M2LabOrg/devan"
+        headers["HTTP-Referer"] = "https://github.com/M2LabOrg/m2lab-studio"
         headers["X-Title"] = "M2Lab Studio"
         if extra.get("provider"):
             payload["provider"] = extra["provider"]
