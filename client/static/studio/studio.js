@@ -315,6 +315,7 @@
           <div class="row inbox-head"><h1>Inbox</h1><span class="spacer"></span>${projectSelect("inbox-proj")}</div>
           <p class="lede">Drop anything here. The agent works out what each file is, checks it, and tells you what it found.</p>
           <div class="drop" id="drop">
+            <svg class="drop-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 14v5h14v-5"/></svg>
             <div class="big">Drop files or a folder</div>
             <div class="muted small">PDF, DXF, images, Excel, CSV, Word, text · up to ${h(app.state.settings.max_file_mb)} MB each</div>
             <div class="actions">
@@ -371,6 +372,7 @@
     const b = $("#badge-review");
     b.hidden = !nReview; b.textContent = nReview;
     if (!jobs.length) {
+      $("#drop")?.classList.remove("compact");
       box.innerHTML = `
         <div class="empty card">
           <h2>Nothing here yet</h2>
@@ -384,6 +386,7 @@
       });
       return;
     }
+    $("#drop")?.classList.add("compact");
     const groups = collapseRepeats(jobs);
     const review = groups.filter((g) => g.job.status === "needs_review");
     const rest = groups.filter((g) => g.job.status !== "needs_review");
@@ -405,9 +408,40 @@
 
   /* Files from the phone scanner are named receipt--lisbon-trip--20261212-084100.jpg; show them as people would say it. */
   const SCAN_LABEL = { receipt: "Receipt", book: "Book pages", note: "Notes", document: "Scanned document" };
+  /* A file's name as a person would say it. "Significance_-_2016_-_Mesquita_-_Cold_case_The_death….pdf" becomes
+     the title "Cold case The death…" (or the PDF's own title when it has one) with "Significance 2016, Mesquita"
+     as where it is from. The raw file name stays available, small, for people who need it. */
+  function docParts(name, title) {
+    const raw = String(name || "");
+    if (SCAN_RE.test(raw)) return { title: niceName(raw), by: "", file: raw };
+    const clean = (x) => x.replace(/_+/g, " ").replace(/([a-z])-(?=[a-z])/g, "$1 ").replace(/\s+/g, " ").trim();
+    let stem = raw.replace(/\.[a-z0-9]{1,5}$/i, "").replace(/\s*\(\d+\)$/, "");
+    stem = stem.replace(/[\s_-]+(?:final|copy|v\d+)(?=$|[\s_-])/gi, "");
+    const parts = stem.split(/\s*_-_\s*|\s+-\s+|\s+–\s+/).map(clean).filter(Boolean);
+    const by = [];
+    (parts.length > 1 ? parts.slice(0, -1) : []).forEach((x) => {
+      if (/^(19|20)\d\d$/.test(x) && by.length) by[by.length - 1] += " " + x; else by.push(x);
+    });
+    let t = String(title || "").trim() || (parts.length ? parts[parts.length - 1] : clean(stem)) || raw;
+    t = t.charAt(0).toUpperCase() + t.slice(1);
+    return { title: t, by: by.join(", "), file: raw };
+  }
+  const docTitle = (name, title) => docParts(name, title).title;
+  const fileMetaTitle = (f) => {
+    const t = String((f && f.metadata && f.metadata.Title) || "").trim();
+    return t.length >= 4 && t.length <= 160 && !/\.(pdf|docx?|tex|dvi|xlsx?)$|^untitled|^microsoft word/i.test(t) ? t : "";
+  };
+  const jobDoc = (job, result) => {
+    const files = (result && result.files) || [];
+    return docParts(job.name, (job.doc && job.doc.title) || (files.length === 1 ? fileMetaTitle(files[0]) : ""));
+  };
+  /* summaries written before titles existed name the raw file; say the title instead */
+  const withTitle = (text, job, d) => String(text || "").split(job.name).join(d.title);
+
+  const SCAN_RE = /^(receipt|book|note|document)--([a-z0-9-]+)--(?:sample-)?([\w-]*?)(?:\.\w+)?$/;
   function niceName(name) {
-    const m = /^(receipt|book|note|document)--([a-z0-9-]+)--(?:sample-)?([\w-]*?)(?:\.\w+)?$/.exec(name || "");
-    if (!m) return name;
+    const m = SCAN_RE.exec(name || "");
+    if (!m) return docTitle(name);
     let group = m[2] === "unfiled" || m[2] === m[1] ? "" : m[2].replace(/-/g, " ");
     group = group.charAt(0).toUpperCase() + group.slice(1);
     const t = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})/.exec(m[3]);
@@ -416,23 +450,38 @@
   }
 
   const askable = (j) => j.status === "done";
+  const EXT_TINT = { pdf: "pdf", dxf: "cad", dwg: "cad", xlsx: "sheet", xls: "sheet", csv: "sheet", docx: "doc", doc: "doc", txt: "doc", md: "doc", jpg: "img", jpeg: "img", png: "img", webp: "img", heic: "img" };
+  /* first page as a little sheet of paper, or a tile with the file type when there is no picture */
+  function docThumb(j) {
+    const ext = (/\.([a-z0-9]{1,5})$/i.exec(j.name || "") || [, ""])[1].toLowerCase();
+    const doc = j.doc || {};
+    if (doc.thumb) return `<span class="rj-thumb" aria-hidden="true"><img alt="" loading="lazy" src="/api/studio/jobs/${enc(j.id)}/files/${doc.thumb.split("/").map(enc).join("/")}"></span>`;
+    return `<span class="rj-thumb tile ${EXT_TINT[ext] || "doc"}" aria-hidden="true">${h((ext || "file").slice(0, 4))}</span>`;
+  }
   function jobRow(g) {
     const j = g.job || g;
     const older = g.older || [];
     const c = j.counts || {};
-    const sev = [["critical", "critical"], ["major", "major"]].filter(([k]) => c[k]).map(([k, l]) => `<span class="sev ${k}">${c[k]} ${l}</span>`).join("");
-    const dotCls = RUNNING.has(j.status) ? "running" : j.status;
+    const d = docParts(j.name, j.doc && j.doc.title);
     const review = j.status === "needs_review";
-    const reason = review && j.status_detail ? j.status_detail : j.status_text;
+    const running = RUNNING.has(j.status);
+    const issues = [["critical", "critical"], ["major", "major"]].filter(([k]) => c[k]).map(([k, l]) => `<span class="sev ${k}">${c[k]} ${l} ${c[k] > 1 ? "issues" : "issue"}</span>`).join(" ");
+    const pages = (j.doc && j.doc.pages) > 1 ? `${j.doc.pages} pages` : "";
+    const files = (j.doc && j.doc.files) > 1 ? `${j.doc.files} files` : "";
+    const state = review ? withTitle(j.status_detail || "Waiting for you", j, d) : running ? j.status_text : j.status === "done" ? "" : j.status_text;
+    const meta = [d.by, files || pages].filter(Boolean).map(h).join(", ");
     const again = older.length ? `<a class="rj-again" href="#/job/${enc(older[0].id)}" title="Open the earlier run">dropped ${older.length + 1} times</a>` : "";
     return `
-      <li class="rj${review ? " attention" : ""}">
-        <a class="rj-main" href="#/job/${enc(j.id)}">
-          <span class="dot ${h(dotCls)}" aria-hidden="true"></span>
-          <span class="rj-name">${h(niceName(j.name))}</span>
-          <span class="rj-why">${h(reason)}${sev ? " " + sev : ""}</span>
+      <li class="rj${review ? " attention" : ""}${running ? " busy" : ""}">
+        <a class="rj-main" href="#/job/${enc(j.id)}" title="${h(d.file)}">
+          ${docThumb(j)}
+          <span class="rj-text">
+            <span class="rj-name">${h(d.title)}</span>
+            <span class="rj-why">${state ? `<span class="rj-state"><span class="dot ${h(running ? "running" : j.status)}" aria-hidden="true"></span>${h(state)}</span>` : ""}${meta ? `<span class="rj-meta">${meta}</span>` : ""}${issues ? `<span class="rj-sev">${issues}</span>` : ""}</span>
+          </span>
           <span class="rj-time">${h(ago(j.updated_at))}</span>
-        </a>${again}${review ? `<button class="btn sm ghost rj-x" type="button" data-dismiss="${h(j.id)}" title="Reject without publishing anything">Dismiss</button><a class="btn sm primary rj-go" href="#/job/${enc(j.id)}">Review now</a>` : ""}${askable(j) ? `<a class="btn sm ghost rj-ask" href="#/ask?job=${enc(j.id)}" aria-label="Ask about ${h(niceName(j.name))}">Ask</a>` : ""}
+        </a>
+        <span class="rj-acts">${again}${review ? `<button class="btn sm ghost rj-x" type="button" data-dismiss="${h(j.id)}" title="Reject without publishing anything">Dismiss</button><a class="btn sm primary rj-go" href="#/job/${enc(j.id)}">Review</a>` : ""}${askable(j) ? `<a class="btn sm ghost rj-ask" href="#/ask?job=${enc(j.id)}" aria-label="Ask about ${h(d.title)}" title="Ask about this file"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v10H9l-4 4z"/></svg><span>Ask</span></a>` : ""}</span>
       </li>`;
   }
 
@@ -746,7 +795,8 @@
     pageJs = js;
     const { job, result } = js.data;
     const dotCls = RUNNING.has(job.status) ? "running" : job.status;
-    const summary = (result && result.summary) || job.summary || "";
+    const dp = jobDoc(job, result);
+    const summary = withTitle((result && result.summary) || job.summary || "", job, dp);
     const showReview = job.status === "needs_review" && job.review;
     const done = TERMINAL.has(job.status);
     // a finished job with files to read opens as a reader (forecasts keep their chart page)
@@ -762,7 +812,8 @@
     }
     main.innerHTML = `
       <a class="back" href="#/inbox">← Inbox</a>
-      <h1>${h(niceName(job.name))}</h1>
+      <h1 class="job-title">${h(dp.title)}</h1>
+      <p class="job-file small muted">${dp.by ? `${h(dp.by)}, ` : ""}<span class="mono" title="${h(dp.file)}">${h(dp.file)}</span></p>
       <p class="row muted"><span class="dot ${h(dotCls)}" aria-hidden="true"></span><span>${h(job.status_text)}</span>${job.mode ? `<span class="chip">${h(job.mode)}</span>` : ""}${RUNNING.has(job.status) && job.status !== "stopping" ? `<button class="btn sm ghost" type="button" data-stop="${h(job.id)}">Stop</button>` : ""}</p>
       ${summary && !(result && result.forecasts && Object.keys(result.forecasts).length) ? `<p class="summary">${h(summary)}</p>` : ""}
       ${forecastCard(job, result)}
@@ -851,6 +902,7 @@
   }
 
   function reviewStudio(js) {
+    const dp = jobDoc(js.data.job, js.data.result);
     const rv = js.data.job.review;
     const job = js.data.job;
     const files = rv.files || [];
@@ -870,7 +922,7 @@
             const label = k.replace(/_/g, " ");
             return `
             <div class="st-field" data-field="${h(k)}" data-fid="${h(f.file_id)}"${r.evidence ? ` data-evid="${h(r.evidence)}"` : ""}>
-              <label class="st-flabel" for="fld-${h(f.file_id)}-${h(k)}">${h(label)}${r.by === "agent" ? ' <span class="st-by">agent</span>' : ""}</label>
+              <label class="st-flabel" for="fld-${h(f.file_id)}-${h(k)}">${h(label)}${r.by === "agent" ? ' <span class="st-src">agent</span>' : ""}</label>
               <div class="st-frow">
                 <input type="text" id="fld-${h(f.file_id)}-${h(k)}" data-k="${h(k)}" value="${h(tb[k] || "")}" autocomplete="off" spellcheck="false">
                 <button class="st-ic" type="button" data-locate="${h(k)}" aria-label="Show where ${h(label)} was read"${tb[k] ? "" : " disabled"}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
@@ -888,8 +940,8 @@
         <header class="st-top">
           <a class="st-back" href="#/inbox" aria-label="Back to the inbox">←</a>
           <div class="st-name">
-            <h1 id="st-h">${h(niceName(job.name))}</h1>
-            <span class="st-state"><span class="dot needs_review" aria-hidden="true"></span>Waiting for your review</span>
+            <h1 id="st-h" title="${h(dp.title)}">${h(dp.title)}</h1>
+            <p class="st-sub"><span class="st-state"><span class="dot needs_review" aria-hidden="true"></span>Waiting for your review</span>${dp.by ? `<span class="st-src">${h(dp.by)}</span>` : ""}<span class="st-file" title="${h(dp.file)}">${h(dp.file)}</span></p>
           </div>
           ${picker}
           <span class="spacer"></span>
@@ -957,6 +1009,7 @@
   const docChats = new Map();
   const RD_TABS = [["overview", "Overview"], ["ask", "Ask"], ["details", "Details"]];
   function readerStudio(js) {
+    const dp = jobDoc(js.data.job, js.data.result);
     const { job, result } = js.data;
     const files = result.files || [];
     const nFind = (result.findings || []).length;
@@ -969,8 +1022,8 @@
         <header class="st-top">
           <a class="st-back" href="#/inbox" aria-label="Back to the inbox">←</a>
           <div class="st-name">
-            <h1 id="st-h">${h(niceName(job.name))}</h1>
-            <span class="st-state"><span class="dot ${h(job.status)}" aria-hidden="true"></span>${h(job.status_text || job.status)}</span>
+            <h1 id="st-h" title="${h(dp.title)}">${h(dp.title)}</h1>
+            <p class="st-sub"><span class="st-state"><span class="dot ${h(job.status)}" aria-hidden="true"></span>${h(job.status_text || job.status)}</span>${dp.by ? `<span class="st-src">${h(dp.by)}</span>` : ""}<span class="st-file" title="${h(dp.file)}">${h(dp.file)}</span></p>
           </div>
           ${picker}
           <span class="spacer"></span>
@@ -1019,7 +1072,7 @@
     const box = $("#rdp-overview");
     if (!box) return;
     const { job, result } = js.data;
-    const summary = result.summary || job.summary || "";
+    const summary = withTitle(result.summary || job.summary || "", job, jobDoc(job, result));
     const f = viewerFile(js);
     const items = f ? fileFindings(js, f.file_id) : [];
     js.issues = items;
@@ -1876,12 +1929,12 @@
     const f0 = result && result.files && result.files[0];
     const dn = f0 && f0.title_block && f0.title_block.drawing_number && f0.title_block.drawing_number.value;
     if (dn) out.push(`What changed between revisions of ${dn}?`);
-    if (result && (result.findings || []).some((f) => f.severity === "critical")) out.push(`Explain the critical issues in ${job.name}`);
+    if (result && (result.findings || []).some((f) => f.severity === "critical")) out.push(`Explain the critical issues in ${docTitle(job.name, job.doc && job.doc.title)}`);
     const part = f0 && (f0.bom || [])[0];
     if (part && part.part_number) out.push(`Where is ${part.part_number} used?`);
     const fc0 = result && result.forecasts && Object.values(result.forecasts)[0];
     if (fc0) out.unshift(`What drives the ${fc0.target} forecast for ${fc0.first_period} to ${fc0.last_period}?`);
-    out.push(`Summarise ${job.name}`);
+    out.push(`Summarise ${docTitle(job.name, job.doc && job.doc.title)}`);
     return `<div class="next" aria-label="Suggested next steps">${out.slice(0, 3).map((q) => `<button class="chip" type="button" data-ask="${h(q)}">${h(q)}</button>`).join("")}</div>`;
   }
 
@@ -1997,7 +2050,7 @@
     let data;
     try { data = await api(`/jobs/${enc(id)}`); } catch (e) { toast(e.message); return; }
     if (!data.result || !(data.result.files || []).length) { toast("That file has nothing to ask about yet. Wait until it is done."); return; }
-    chat.focus = { id, name: niceName(data.job.name), js: { id, data } };
+    chat.focus = { id, name: jobDoc(data.job, data.result).title, js: { id, data } };
     drawScope();
     $("#q")?.focus();
     announce(`Asking about ${chat.focus.name}`);
@@ -2011,7 +2064,7 @@
       <button type="button" class="ws-scope-x" id="ws-unscope" aria-label="Stop asking about ${h(f.name)}, ask all files">×</button>` : "";
     $("#ws-unscope")?.addEventListener("click", () => { chat.focus = null; drawScope(); $("#q").focus(); });
     const q = $("#q");
-    if (q) q.placeholder = f ? "Ask about this file…" : `Ask about ${curProject().builtin ? "your files" : curProject().name}… Type @ to pick one file`;
+    if (q) q.placeholder = f ? "Ask about this file…" : `Ask about ${curProject().builtin ? "your files" : curProject().name}, or type @ for one file`;
   }
   async function viewAsk(r) {
     await loadProjects();
@@ -2039,7 +2092,7 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/></svg>
               <input type="file" id="ws-files" multiple accept="${h(exts)}" class="sr-only"></label>
             <label for="q" class="sr-only">Ask a question</label>
-            <textarea id="q" rows="1" placeholder="Ask about ${h(curProject().builtin ? "your files" : curProject().name)}… Type @ to pick one file" title="Ask a question. Drop a file from the list on the right to ask about it, or drop new files to add them" aria-autocomplete="list" aria-controls="ws-mention"></textarea>
+            <textarea id="q" rows="1" placeholder="Ask about ${h(curProject().builtin ? "your files" : curProject().name)}, or type @ for one file" title="Ask a question. Drop a file from the list on the right to ask about it, or drop new files to add them" aria-autocomplete="list" aria-controls="ws-mention"></textarea>
             <button class="btn primary" type="submit" aria-label="Send">Ask</button>
           </form>
         </section>
@@ -2118,9 +2171,9 @@
     const menu = $("#ws-mention");
     if (!menu) return;
     const mq = mentionQuery();
-    const list = mq ? wsJobs.filter((j) => askable(j) && niceName(j.name).toLowerCase().includes(mq.text)).slice(0, 8) : [];
+    const list = mq ? wsJobs.filter((j) => askable(j) && docTitle(j.name, j.doc && j.doc.title).toLowerCase().includes(mq.text)).slice(0, 8) : [];
     menu.hidden = !list.length;
-    menu.innerHTML = list.map((j, i) => `<li role="option" data-mj="${h(j.id)}" aria-selected="${i === 0}"><span class="dot done" aria-hidden="true"></span>${h(niceName(j.name))}<small>${h(ago(j.updated_at))}</small></li>`).join("");
+    menu.innerHTML = list.map((j, i) => `<li role="option" data-mj="${h(j.id)}" aria-selected="${i === 0}"><span class="dot done" aria-hidden="true"></span>${h(docTitle(j.name, j.doc && j.doc.title))}<small>${h(ago(j.updated_at))}</small></li>`).join("");
     $$("[data-mj]", menu).forEach((li) => li.addEventListener("mousedown", (e) => { e.preventDefault(); pickMention(li.dataset.mj); }));
   }
   function pickMention(id) {
@@ -2214,6 +2267,7 @@
     const running = jobs.filter((j) => RUNNING.has(j.status) || j.status === "needs_review");
     if (opts.activeOnly) jobs = jobs.filter((j) => RUNNING.has(j.status));  // reviews are already listed on the left
     $("#ws-count").textContent = opts.activeOnly ? (jobs.length || "") : running.length ? `${running.length} active` : jobs.length ? `${jobs.length}` : "";
+    box.closest(".ibx")?.classList.toggle("quiet", !!opts.activeOnly && !jobs.length);
     if (!jobs.length) {
       box.innerHTML = opts.activeOnly
         ? `<li class="small muted ws-none">Nothing is being processed right now. Drop a file and you can follow each step here while the agent works.</li>`
@@ -2237,11 +2291,11 @@
       return `<li class="ws-job${j.status === "needs_review" ? " attention" : ""}${wsOpen.has(j.id) ? " open" : ""}${ask ? " askable" : ""}"${ask ? ` draggable="true" data-dragjob="${h(j.id)}" title="Drag onto the chat to ask about it"` : ""}>
         <button type="button" class="ws-jhead" data-wsj="${h(j.id)}" aria-expanded="${wsOpen.has(j.id)}">
           <span class="dot ${h(dot)}" aria-hidden="true"></span>
-          <span class="ws-jname">${h(niceName(j.name))}</span>
+          <span class="ws-jname">${h(docTitle(j.name, j.doc && j.doc.title))}</span>
           <span class="ws-jtime">${h(ago(j.updated_at))}</span>
           <span class="ws-jstat">${h(j.status_text)}${sev ? " " + sev : ""}</span>
           <span class="ws-bar" aria-hidden="true"><i class="w${Math.round(pct / 5) * 5}"></i></span>
-        </button>${RUNNING.has(j.status) && j.status !== "stopping" ? `<button class="ws-stop" type="button" data-stop="${h(j.id)}" title="Stop processing this file">Stop</button>` : ""}${ask ? `<button type="button" class="ws-ask" data-wsask="${h(j.id)}" aria-label="Ask about ${h(niceName(j.name))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v10H9l-4 4z"/></svg>Ask</button>` : ""}${detail}</li>`;
+        </button>${RUNNING.has(j.status) && j.status !== "stopping" ? `<button class="ws-stop" type="button" data-stop="${h(j.id)}" title="Stop processing this file">Stop</button>` : ""}${ask ? `<button type="button" class="ws-ask" data-wsask="${h(j.id)}" aria-label="Ask about ${h(docTitle(j.name, j.doc && j.doc.title))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v10H9l-4 4z"/></svg>Ask</button>` : ""}${detail}</li>`;
     }));
     if (!box.isConnected) return;
     box.innerHTML = html.join("");
@@ -2284,7 +2338,7 @@
     }
     t.innerHTML = chat.turns.map((x, i) => x.role === "user"
       ? `<div class="msg user">${h(x.text)}</div>`
-      : x.job ? `<div class="msg bot md" data-turn="${i}"><p class="tiny muted">About ${h(niceName(x.job.data.job.name))}</p>${x.pending ? '<p class="muted">Reading the document…</p>' : md(x.text, citeText(x.job))}
+      : x.job ? `<div class="msg bot md" data-turn="${i}"><p class="tiny muted">About ${h(jobDoc(x.job.data.job, x.job.data.result).title)}</p>${x.pending ? '<p class="muted">Reading the document…</p>' : md(x.text, citeText(x.job))}
           ${x.note ? `<p class="small muted">${h(x.note)}</p>` : ""}
           ${(x.sources || []).length ? `<div class="rd-cites"><span class="tiny muted">Sources</span> ${citeChips(x.job, x.sources.map((s2) => s2.id))}</div>` : ""}</div>`
       : `<div class="msg bot md" data-turn="${i}">${x.pending ? '<p class="muted">Looking through your files…</p>' : md(x.text)}

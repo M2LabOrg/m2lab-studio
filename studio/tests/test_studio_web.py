@@ -347,6 +347,9 @@ def test_ask_about_one_finished_file(web, env, samples):
     web.post(f"/api/studio/jobs/{job}/decision", headers=H, json={"action": "approve"})
     inbox.poll_decisions()
     inbox.work_once()
+    row = next(r for r in web.get("/api/studio/jobs").get_json() if r["id"] == job)
+    assert row["doc"]["files"] == 1 and row["doc"]["pages"] >= 1  # what the inbox shows for the file
+    assert row["doc"]["thumb"].startswith("previews/") and web.get(f"/api/studio/jobs/{job}/files/{row['doc']['thumb']}").status_code == 200
     assert web.post(f"/api/studio/jobs/{job}/ask", json={"question": "x"}).status_code in {400, 403}  # CSRF guard
     assert web.post(f"/api/studio/jobs/{job}/ask", headers=H, json={"question": " "}).status_code == 400
     assert web.post("/api/studio/jobs/20990101-000000-nope-abc123/ask", headers=H, json={"question": "x"}).status_code == 404

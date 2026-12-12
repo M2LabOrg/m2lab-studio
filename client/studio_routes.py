@@ -316,7 +316,47 @@ def jobs():
     pid = request.args.get("project")
     if pid and pid != "all":
         rows = [r for r in rows if r["project"] == pid]
+    for r in rows:
+        r["doc"] = _doc_card(r["id"])
     return jsonify(rows)
+
+
+_DOC_CARDS: dict[str, tuple[float, dict]] = {}
+
+
+def _doc_card(job_id: str) -> dict:
+    """What the inbox shows for a job's file: its own title, page count and a first-page thumbnail.
+
+    Read from the job's result (or what was read while waiting for review), cached until that file changes."""
+    if not JOB_ID.match(job_id):
+        return {}
+    d = S().outbox / job_id
+    src = next((d / n for n in ("result.json", "pending.json") if (d / n).exists()), None)
+    if src is None:
+        return {}
+    try:
+        mtime = src.stat().st_mtime
+    except OSError:
+        return {}
+    hit = _DOC_CARDS.get(job_id)
+    if hit and hit[0] == mtime:
+        return hit[1]
+    files, _ = _job_files(d)
+    card: dict = {"files": len(files)}
+    if files:
+        f = files[0]
+        title = str((f.get("metadata") or {}).get("Title") or "").strip()
+        if len(files) == 1 and 4 <= len(title) <= 160 and not re.search(r"\.(pdf|docx?|tex|dvi|xlsx?)$|^untitled|^microsoft word", title, re.I):
+            card["title"] = title
+        card["kind"] = f.get("kind") or ""
+        card["pages"] = f.get("page_count") or 0
+        prev = (f.get("previews") or [None])[0]
+        if prev and not str(prev).startswith(("/", "..")):
+            card["thumb"] = prev
+    if len(_DOC_CARDS) > 2000:
+        _DOC_CARDS.clear()
+    _DOC_CARDS[job_id] = (mtime, card)
+    return card
 
 
 # ── projects, chats and their history (kept on this computer only) ───────────
