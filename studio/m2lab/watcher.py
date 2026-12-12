@@ -240,6 +240,9 @@ class Inbox:
         try:
             if item[0] == "run":
                 _, job_id, name, sources, rel_root, recipe = item
+                if (self.ledger.get_job(job_id) or {}).get("status") in {"cancelled", "stopping"}:
+                    self.ledger.set_status(job_id, "cancelled")
+                    return True
                 log.info("Processing %s (%d file(s))", name, len(sources))
                 res = self.pipeline.run(job_id, name, sources, rel_root, recipe=recipe)
             else:

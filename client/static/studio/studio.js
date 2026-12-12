@@ -269,8 +269,41 @@
   }
 
   // ── inbox ─────────────────────────────────────────────────────────────────
-  const TERMINAL = new Set(["done", "rejected", "skipped", "failed"]);
-  const RUNNING = new Set(["queued", "extracting", "checking", "thinking", "publishing"]);
+  const TERMINAL = new Set(["done", "rejected", "skipped", "failed", "cancelled"]);
+  const RUNNING = new Set(["queued", "extracting", "checking", "planning", "thinking", "forecasting", "publishing", "stopping"]);
+
+  /* Side panels fold away on narrow screens. On wide screens they have no toggle, so they must
+     always be open: a window that starts narrow and is then widened would otherwise show an empty panel. */
+  const NARROW = matchMedia("(max-width: 1100px)");
+  NARROW.addEventListener("change", () => { if (!NARROW.matches) $$("#ws-right, #ws-hist").forEach((d) => { d.open = true; }); });
+
+  /* Stop a queued or running file, and dismiss one waiting for review (a reject: nothing is published). */
+  async function stopJob(id) {
+    try { const r = await api(`/jobs/${enc(id)}/stop`, { method: "POST" }); toast(r.status === "cancelled" ? "Stopped. Nothing was published." : "Stopping after the current step…"); }
+    catch (e) { toast(e.message); }
+  }
+  function armConfirm(btn, label, action) {
+    if (btn.dataset.armed) { action(); return; }
+    btn.dataset.armed = "1";
+    const was = btn.textContent;
+    btn.textContent = label;
+    setTimeout(() => { if (btn.isConnected) { btn.textContent = was; delete btn.dataset.armed; } }, 3500);
+  }
+  function bindStopButtons(root, redraw) {
+    $$("[data-stop]", root).forEach((b) => b.addEventListener("click", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      armConfirm(b, "Stop it?", async () => { b.disabled = true; await stopJob(b.dataset.stop); redraw && redraw(); });
+    }));
+    $$("[data-dismiss]", root).forEach((b) => b.addEventListener("click", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      armConfirm(b, "Dismiss it?", async () => {
+        b.disabled = true;
+        try { await api(`/jobs/${enc(b.dataset.dismiss)}/decision`, { method: "POST", body: { action: "reject" } }); toast("Dismissed. Nothing was published."); }
+        catch (err) { toast(err.message); }
+        redraw && redraw();
+      });
+    }));
+  }
 
   async function viewInbox() {
     const exts = app.state.allowed_extensions.join(",");
@@ -296,7 +329,7 @@
           <ol class="ws-jobs" id="ws-jobs" aria-live="polite"></ol>
         </details>
       </div>`;
-    if (matchMedia("(max-width: 1100px)").matches) $("#ws-right").open = false;
+    if (NARROW.matches) $("#ws-right").open = false;
     const drop = $("#drop");
     ["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
     ["dragleave", "drop"].forEach((t) => drop.addEventListener(t, () => drop.classList.remove("over")));
@@ -356,6 +389,7 @@
     const rest = groups.filter((g) => g.job.status !== "needs_review");
     box.innerHTML = (review.length ? `<h2 class="ibx-h">Needs your review <span class="ws-count">${review.length}</span></h2><ol class="rows">${review.map(jobRow).join("")}</ol>` : "")
       + (rest.length ? `<h2 class="ibx-h">${review.length ? "Everything else" : "Recent files"}</h2><ol class="rows">${rest.map(jobRow).join("")}</ol>` : "");
+    bindStopButtons(box, drawJobs);
   }
 
   /* The same file dropped again shows once: the newest run, with the earlier ones behind it. */
@@ -397,7 +431,7 @@
           <span class="rj-name">${h(niceName(j.name))}</span>
           <span class="rj-why">${h(reason)}${sev ? " " + sev : ""}</span>
           <span class="rj-time">${h(ago(j.updated_at))}</span>
-        </a>${again}${review ? `<a class="btn sm primary rj-go" href="#/job/${enc(j.id)}">Review now</a>` : ""}
+        </a>${again}${review ? `<button class="btn sm ghost rj-x" type="button" data-dismiss="${h(j.id)}" title="Reject without publishing anything">Dismiss</button><a class="btn sm primary rj-go" href="#/job/${enc(j.id)}">Review now</a>` : ""}
       </li>`;
   }
 
@@ -721,7 +755,7 @@
     main.innerHTML = `
       <a class="back" href="#/inbox">← Inbox</a>
       <h1>${h(niceName(job.name))}</h1>
-      <p class="row muted"><span class="dot ${h(dotCls)}" aria-hidden="true"></span><span>${h(job.status_text)}</span>${job.mode ? `<span class="chip">${h(job.mode)}</span>` : ""}</p>
+      <p class="row muted"><span class="dot ${h(dotCls)}" aria-hidden="true"></span><span>${h(job.status_text)}</span>${job.mode ? `<span class="chip">${h(job.mode)}</span>` : ""}${RUNNING.has(job.status) && job.status !== "stopping" ? `<button class="btn sm ghost" type="button" data-stop="${h(job.id)}">Stop</button>` : ""}</p>
       ${summary && !(result && result.forecasts && Object.keys(result.forecasts).length) ? `<p class="summary">${h(summary)}</p>` : ""}
       ${forecastCard(job, result)}
       ${done && job.status !== "skipped" ? nextPrompts(job, result) : ""}
@@ -737,6 +771,7 @@
       </div>`;
     drawLive(js);
     bindJob(js);
+    bindStopButtons(main);
     mountForecastCharts(js);
   }
 
@@ -1744,7 +1779,7 @@
           <ol class="ws-jobs" id="ws-jobs" aria-live="polite"></ol>
         </details>
       </div>`;
-    if (matchMedia("(max-width: 1100px)").matches) { $("#ws-right").open = false; if (!chat.turns.length) $("#ws-hist").open = false; }
+    if (NARROW.matches) { $("#ws-right").open = false; if (!chat.turns.length) $("#ws-hist").open = false; }
     bindProjectSelect($("#ws-proj"), () => { newChatState(); chat.project = proj.id; viewAsk(r); });
     $("#ws-new").addEventListener("click", () => { newChatState(); $("#ws-temp").checked = !chat.saved; drawThread(); drawChats(); $("#q").focus(); });
     $("#ws-temp").addEventListener("change", async (e) => {
@@ -1845,7 +1880,7 @@
   }
 
   /* The work in this project, as a list of slim threads with live progress. */
-  const STAGE = { queued: 5, extracting: 20, checking: 40, planning: 45, thinking: 60, forecasting: 70, needs_review: 75, publishing: 90, done: 100, failed: 100, rejected: 100, skipped: 100 };
+  const STAGE = { stopping: 95, cancelled: 100, queued: 5, extracting: 20, checking: 40, planning: 45, thinking: 60, forecasting: 70, needs_review: 75, publishing: 90, done: 100, failed: 100, rejected: 100, skipped: 100 };
   const wsOpen = new Set();
   async function drawWork(opts = {}) {
     const box = $("#ws-jobs");
@@ -1883,7 +1918,7 @@
           <span class="ws-jtime">${h(ago(j.updated_at))}</span>
           <span class="ws-jstat">${h(j.status_text)}${sev ? " " + sev : ""}</span>
           <span class="ws-bar" aria-hidden="true"><i class="w${Math.round(pct / 5) * 5}"></i></span>
-        </button>${detail}</li>`;
+        </button>${RUNNING.has(j.status) && j.status !== "stopping" ? `<button class="ws-stop" type="button" data-stop="${h(j.id)}" title="Stop processing this file">Stop</button>` : ""}${detail}</li>`;
     }));
     if (!box.isConnected) return;
     box.innerHTML = html.join("");
@@ -1892,6 +1927,7 @@
       wsOpen.has(id) ? wsOpen.delete(id) : wsOpen.add(id);
       drawWork(opts);
     }));
+    bindStopButtons(box, () => drawWork(opts));
   }
 
   function drawThread() {
