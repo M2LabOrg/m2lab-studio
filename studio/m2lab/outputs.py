@@ -23,6 +23,16 @@ def _cell(v):
     return v
 
 
+def shown(x: dict) -> dict:
+    """An issue as the reviewer left it: their edit, where they made one, over the agent's wording."""
+    return {**x, **(x.get("user_edit") or {})}
+
+
+def corrected_text(files: list[dict]) -> list[tuple[dict, dict]]:
+    """(file, passage) for every passage the reviewer retyped because it was read wrongly."""
+    return [(f, e) for f in files for e in f.get("evidence", []) if e.get("user_text")]
+
+
 def write_excel(job: dict, path: Path) -> None:
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
@@ -61,8 +71,9 @@ def write_excel(job: dict, path: Path) -> None:
           [[f["name"], r["id"], r.get("rev"), r.get("description"), r.get("date"), r.get("by"), r.get("loc")]
            for f in files for r in f["revisions"]])
     ws = sheet("Findings", ["Severity", "Category", "Title", "Detail", "Recommendation", "Evidence", "Source"],
-               [[x["severity"], x["category"], x["title"], x["detail"], x.get("recommendation", ""),
-                 ", ".join(x["evidence"]), x["origin"]] for x in sorted(job["findings"], key=lambda x: SEV_ORDER.get(x["severity"], 9))])
+               [[y["severity"], y["category"], y["title"], y["detail"], y.get("recommendation", ""),
+                 ", ".join(y["evidence"]), y["origin"] + (" · edited by you" if y.get("user_edit") else "")]
+                for y in sorted(map(shown, job["findings"]), key=lambda x: SEV_ORDER.get(x["severity"], 9))])
     for row in ws.iter_rows(min_row=2):
         for c in row:
             c.alignment = Alignment(wrap_text=True, vertical="top")
@@ -70,13 +81,20 @@ def write_excel(job: dict, path: Path) -> None:
     verdict_of = {x.get("id"): x.get("review") or {} for x in job["findings"]}
     if review.get("verdicts") or review.get("markups"):
         names = {f["file_id"]: f["name"] for f in files}
-        titles = {x.get("id"): x["title"] for x in job["findings"]}
+        titles = {x.get("id"): shown(x)["title"] for x in job["findings"]}
         rows = [["Issue", "", "", "", titles.get(fid, fid), v.get("verdict", ""), v.get("reason", "")]
                 for fid, v in verdict_of.items() if v]
         rows += [["Note" if m.get("kind") == "pin" else "Box", names.get(m.get("file_id"), m.get("file_id")), m.get("page"),
                   f"{round(m.get('x', 0) * 100)}%, {round(m.get('y', 0) * 100)}%", titles.get(m.get("finding_id"), ""), "", m.get("text", "")]
                  for m in review.get("markups") or []]
         sheet("Review", ["Kind", "File", "Page", "Position (across, down)", "Issue", "Verdict", "Text"], rows)
+    fixed = corrected_text(files)
+    if fixed:
+        ws = sheet("Corrected text", ["File", "Where", "Your text", "What Studio read"],
+                   [[f["name"], e.get("label") or e.get("loc", ""), e["user_text"], e.get("text", "")] for f, e in fixed])
+        for row in ws.iter_rows(min_row=2):
+            for c in row:
+                c.alignment = Alignment(wrap_text=True, vertical="top")
     del wb["Sheet"]
     wb.save(path)
 
@@ -98,7 +116,8 @@ def write_report(job: dict, path: Path) -> str:
         for sec in ("dimensions", "bom", "revisions", "notes"):
             for r in f.get(sec, []):
                 ev.setdefault(r["id"], f"{f['name']}, {r.get('loc', '')}")
-    sev_counts = {s: sum(1 for x in job["findings"] if x["severity"] == s) for s in SEV_ORDER}
+    findings = [shown(x) for x in job["findings"]]
+    sev_counts = {s: sum(1 for x in findings if x["severity"] == s) for s in SEV_ORDER}
     L = [f"# {job['name']}", ""]
     L.append(f"*Processed {job.get('processed_at', '')} · {job.get('mode_label', '')} · status: {job.get('status', '')}*")
     L.append("")
@@ -117,9 +136,9 @@ def write_report(job: dict, path: Path) -> str:
                  f"{'<br>'.join(facts)} |")
     L += ["", f"## Review findings ({sev_counts['critical']} critical, {sev_counts['major']} major, "
                f"{sev_counts['minor']} minor, {sev_counts['info']} info)", ""]
-    if not job["findings"]:
+    if not findings:
         L.append("No issues found.")
-    for x in sorted(job["findings"], key=lambda x: SEV_ORDER.get(x["severity"], 9)):
+    for x in sorted(findings, key=lambda x: SEV_ORDER.get(x["severity"], 9)):
         L.append(f"### {SEV_ICON.get(x['severity'], '')} {x['title']}")
         L.append("")
         L.append(f"**{x['severity'].title()}** · {x['category'].replace('_', ' ')} · found by {x['origin']}")
@@ -129,6 +148,9 @@ def write_report(job: dict, path: Path) -> str:
         if x.get("recommendation"):
             L += [f"**Recommendation:** {x['recommendation']}", ""]
         L += [f"Evidence: {_cite(x['evidence'], ev)}", ""]
+        if x.get("user_edit"):
+            orig = next((y for y in job["findings"] if y.get("id") == x.get("id")), x)
+            L += [f"*Edited by you. The agent said: {orig['title']} ({orig['severity']}).*", ""]
         if x.get("review"):
             rv = x["review"]
             L += [f"**Reviewer:** {'agreed' if rv.get('verdict') == 'agree' else 'dismissed'}"
@@ -165,6 +187,11 @@ def write_report(job: dict, path: Path) -> str:
                          f"{'box' if m.get('kind') == 'box' else 'note'} at {round(m.get('x', 0) * 100)}% across, "
                          f"{round(m.get('y', 0) * 100)}% down: {m.get('text') or '(no text)'}{about}")
         L.append("")
+    fixed = corrected_text(files)
+    if fixed:
+        L += ["## Text you corrected", ""]
+        for f, e in fixed:
+            L += [f"**{f['name']}, {e.get('label') or e.get('loc', '')}**", "", e["user_text"], ""]
     L += ["## Files", ""]
     for f in files:
         L.append(f"- `{f['file_id']}` {f['rel_path']} · {f['kind']} · sha256 `{f['sha256'][:12]}`")
