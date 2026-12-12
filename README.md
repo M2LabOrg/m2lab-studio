@@ -7,9 +7,11 @@
 [![MCP](https://img.shields.io/badge/protocol-MCP-purple)](https://modelcontextprotocol.io)
 [![LangGraph](https://img.shields.io/badge/agents-LangGraph%20%2B%20Deep%20Agents-1f5f53)](studio/)
 
-[![Watch the M2Lab Studio demo (4 minutes, with captions)](docs/assets/studio-demo-video.png)](https://www.m2lab.io/video/m2lab-studio-demo.mp4)
+[![Watch the M2Lab Studio demo (4 minutes, with captions)](docs/assets/studio-demo-video.png)](https://youtu.be/gWjVUtV1UTs)
 
 <sub>Watch the 4-minute demo, with captions: forecasting, engineering drawings, review and approval, then receipts and handwritten notes scanned from a phone. The sample files are fictitious.</sub>
+
+**[Try it live at m2lab.io/studio](https://www.m2lab.io/studio)**: a demo in your browser with sample files, nothing to install.
 
 ![M2Lab Studio: a dropped pump assembly package, with the agent's steps, cited findings and the BOM it read](docs/assets/studio-job.png)
 
