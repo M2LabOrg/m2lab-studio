@@ -299,6 +299,8 @@
   // ── inbox ─────────────────────────────────────────────────────────────────
   const TERMINAL = new Set(["done", "rejected", "skipped", "failed", "cancelled"]);
   const RUNNING = new Set(["queued", "extracting", "checking", "planning", "thinking", "forecasting", "publishing", "stopping"]);
+  // matches STOPPABLE in ledger.py: once results are being saved, a stop would leave them half written
+  const canStop = (status) => RUNNING.has(status) && status !== "stopping" && status !== "publishing";
 
   /* Side panels fold away on narrow screens. On wide screens they have no toggle, so they must
      always be open: a window that starts narrow and is then widened would otherwise show an empty panel. */
@@ -846,7 +848,7 @@
       <a class="back" href="#/inbox">← Inbox</a>
       <h1 class="job-title">${h(dp.title)}</h1>
       <p class="job-file small muted">${dp.by ? `${h(dp.by)}, ` : ""}<span class="mono" title="${h(dp.file)}">${h(dp.file)}</span></p>
-      <p class="row muted"><span class="dot ${h(dotCls)}" aria-hidden="true"></span><span>${h(job.status_text)}</span>${job.mode ? `<span class="chip">${h(job.mode)}</span>` : ""}${RUNNING.has(job.status) && job.status !== "stopping" ? `<button class="btn sm ghost" type="button" data-stop="${h(job.id)}">Stop</button>` : ""}</p>
+      <p class="row muted"><span class="dot ${h(dotCls)}" aria-hidden="true"></span><span>${h(job.status_text)}</span>${job.mode ? `<span class="chip">${h(job.mode)}</span>` : ""}${canStop(job.status) ? `<button class="btn sm ghost" type="button" data-stop="${h(job.id)}">Stop</button>` : ""}</p>
       ${summary && !(result && result.forecasts && Object.keys(result.forecasts).length) ? `<p class="summary">${h(summary)}</p>` : ""}
       ${forecastCard(job, result)}
       ${done && job.status !== "skipped" ? nextPrompts(job, result) : ""}
@@ -2561,7 +2563,7 @@
           <span class="ws-jtime">${h(ago(j.updated_at))}</span>
           <span class="ws-jstat">${h(j.status_text)}${sev ? " " + sev : ""}</span>
           <span class="ws-bar" aria-hidden="true"><i class="w${Math.round(pct / 5) * 5}"></i></span>
-        </button>${RUNNING.has(j.status) && j.status !== "stopping" ? `<button class="ws-stop" type="button" data-stop="${h(j.id)}" title="Stop processing this file">Stop</button>` : ""}${ask ? `<button type="button" class="ws-ask" data-wsask="${h(j.id)}" aria-label="Ask about ${h(docTitle(j.name, j.doc && j.doc.title))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v10H9l-4 4z"/></svg>Ask</button>` : ""}${detail}</li>`;
+        </button>${canStop(j.status) ? `<button class="ws-stop" type="button" data-stop="${h(j.id)}" title="Stop processing this file">Stop</button>` : ""}${ask ? `<button type="button" class="ws-ask" data-wsask="${h(j.id)}" aria-label="Ask about ${h(docTitle(j.name, j.doc && j.doc.title))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v10H9l-4 4z"/></svg>Ask</button>` : ""}${detail}</li>`;
     }));
     if (!box.isConnected) return;
     box.innerHTML = html.join("");

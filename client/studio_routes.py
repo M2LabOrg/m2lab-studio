@@ -624,6 +624,9 @@ def stop_job(job_id):
     """Stop a queued or running job. Nothing it made so far is published."""
     new = ledger().request_stop(job_id)
     if not new:
+        row = ledger().get_job(job_id) or {}
+        if row.get("status") == "publishing":
+            return jsonify({"error": "The results are being saved now and will be ready in a moment, so it can't be stopped."}), 409
         return jsonify({"error": "This file is not being processed, so there is nothing to stop."}), 409
     return jsonify({"ok": True, "status": new})
 
