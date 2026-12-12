@@ -67,6 +67,16 @@ retention and no training, and writes an audit log without content.
 - A saved API key is only used with the provider and server it was entered for:
   switching provider or server address without entering a key forgets it.
 
+**The repository**
+- `main` is protected: changes arrive only through pull requests, which need the
+  maintainer's approval as code owner. Force pushes and deleting `main` are blocked.
+- Nothing merges automatically: Dependabot opens pull requests, and a person merges them.
+  GitHub Actions cannot approve pull requests, workflows get a read-only token, only
+  actions by GitHub or verified creators may run, and workflows from outside
+  contributors wait for approval.
+- Secret scanning with push protection, Dependabot alerts and CodeQL are on. Report a
+  vulnerability privately through the repository's Security tab ([SECURITY.md](../../SECURITY.md)).
+
 ## Limits (please read)
 
 - Redaction is pattern-based. It catches common personal data and secret formats, not

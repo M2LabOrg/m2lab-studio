@@ -2,7 +2,8 @@
 
 ## Reporting a vulnerability
 
-Please report vulnerabilities privately to **mmeclimate@gmail.com**. Include steps
+Please report vulnerabilities privately, either with GitHub's **Report a vulnerability** button
+(Security tab of this repository) or by email to **mmeclimate@gmail.com**. Include steps
 to reproduce and the version or commit. Please do not open public issues for
 security problems.
 
