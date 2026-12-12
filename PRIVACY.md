@@ -25,9 +25,19 @@ Only what you choose to send:
 ## What stays on your computer
 
 Your inbox and outbox folders, reports, the knowledge base and graph, settings,
-pairing codes and the audit log. The audit log records where each AI call went,
+pairing codes, the audit log and your lessons. The audit log records where each AI call went,
 its cost and what was hidden, never the content. Delete these folders to remove
 everything.
+
+## Lessons from your edits
+
+When you dismiss or change an issue, Studio keeps a short lesson (for example
+"You dismissed 'Garbled text' issues on technical document PDFs") so its
+reviewer stops repeating it. Lessons can quote text from your documents, so they
+stay in your outbox on this computer and are only read by your own agent. They
+are never shared with M2Lab or anyone else. When a lesson goes to a cloud model
+as part of a review, it passes the same privacy gateway as your files. In
+Settings you can see and delete each lesson, or turn off "Learn from my edits".
 
 ## Phone access
 

@@ -747,7 +747,21 @@ def _change_finding(job_id: str, finding_id: str, change) -> dict:
         tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
         tmp.write_text(json.dumps(result, indent=2, ensure_ascii=False))
         os.replace(tmp, path)
+    _learn(job_id, finding, result.get("files") or [])
     return finding
+
+
+def _learn(job_id: str, finding: dict, files: list) -> None:
+    """Keep the lesson this verdict or edit teaches, on this computer only (Settings > Lessons)."""
+    s = S()
+    if not s.learn:
+        return
+    try:
+        from m2lab import lessons
+
+        lessons.observe(s.state_dir, job_id, finding, [f for f in files if isinstance(f, dict)])
+    except Exception as exc:  # a lesson is a nice-to-have: the verdict or edit is already saved
+        log.warning("Could not save a lesson: %s", exc)
 
 
 @bp.route("/api/studio/jobs/<job_id>/findings/<finding_id>/verdict", methods=["POST"])
@@ -802,6 +816,48 @@ def finding_edit(job_id, finding_id):
                    {"finding_id": finding_id, "title": str(finding.get("title", ""))[:120],
                     "changed": sorted((finding.get("user_edit") or {}).keys())})
     return jsonify({"ok": True, "user_edit": finding.get("user_edit")})
+
+
+@bp.route("/api/studio/lessons")
+def lessons_list():
+    from m2lab import lessons
+
+    s = S()
+    return jsonify({"enabled": s.learn, "lessons": lessons.public(lessons.load(s.state_dir)),
+                    "max": lessons.MAX_LESSONS})
+
+
+@bp.route("/api/studio/lessons", methods=["POST"])
+def lessons_switch():
+    """Turn "Learn from my edits" on or off. Off stops new lessons and the agent stops reading them;
+    ``delete: true`` also deletes the saved ones."""
+    from m2lab import lessons
+
+    data = request.get_json(force=True, silent=True) or {}
+    if not isinstance(data.get("enabled"), bool):
+        return jsonify({"error": "enabled must be true or false"}), 400
+    s = S()
+    save_setup(s.outbox, {"learn": data["enabled"]})
+    if _inbox_ref is not None:
+        _inbox_ref.reload_settings()
+    deleted = lessons.clear(s.state_dir) if data.get("delete") is True else 0
+    return jsonify({"ok": True, "enabled": data["enabled"], "deleted": deleted})
+
+
+@bp.route("/api/studio/lessons", methods=["DELETE"])
+def lessons_clear():
+    from m2lab import lessons
+
+    return jsonify({"ok": True, "deleted": lessons.clear(S().state_dir)})
+
+
+@bp.route("/api/studio/lessons/<lesson_id>", methods=["DELETE"])
+def lessons_delete(lesson_id):
+    from m2lab import lessons
+
+    if not re.fullmatch(r"[0-9a-f]{12}", lesson_id) or not lessons.delete(S().state_dir, lesson_id):
+        abort(404)
+    return jsonify({"ok": True})
 
 
 @bp.route("/api/studio/jobs/<job_id>/ask", methods=["POST"])
