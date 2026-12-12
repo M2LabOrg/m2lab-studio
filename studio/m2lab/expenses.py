@@ -147,7 +147,8 @@ class Expenses:
                "tax": parse_amount(v("tax")), "category": v("category")[:40] or "Other", "payment": v("payment")[:40],
                "reviewed": int(bool(reviewed)), "preview": preview, "added_at": time.time()}
         with _LOCK, self._db() as db:
-            db.execute(f"INSERT INTO items({','.join(row)}) VALUES ({','.join('?' * len(row))}) "
+            # column names are this function's own fixed keys; values are bound parameters
+            db.execute(f"INSERT INTO items({','.join(row)}) VALUES ({','.join('?' * len(row))}) "  # nosec B608
                        f"ON CONFLICT(sha256) DO UPDATE SET {','.join(f'{k}=excluded.{k}' for k in row if k != 'sha256')}",
                        list(row.values()))
         return row
@@ -186,8 +187,8 @@ class Expenses:
             vals.append(t)
         if not sets:
             return self.item(item_id)
-        with _LOCK, self._db() as db:
-            db.execute(f"UPDATE items SET {','.join(sets)}, reviewed=1 WHERE id=?", [*vals, item_id])
+        with _LOCK, self._db() as db:  # column names come from `allowed` above
+            db.execute(f"UPDATE items SET {','.join(sets)}, reviewed=1 WHERE id=?", [*vals, item_id])  # nosec B608
         return self.item(item_id)
 
     def item(self, item_id: int) -> dict | None:

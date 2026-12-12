@@ -4,7 +4,7 @@ USER_PATH := $(PATH)
 export M2LAB_USER_PATH := $(USER_PATH)
 export PATH := $(PATH):/usr/local/bin:/opt/homebrew/bin:$(HOME)/.docker/bin:/Applications/Docker.app/Contents/Resources/bin
 
-.PHONY: setup start stop restart logs shell build studio demo hooks check-data need-docker run-local demo-local
+.PHONY: setup start stop restart logs shell build studio demo hooks check-data security test need-docker run-local demo-local
 
 ## First-time setup: choose model, build image, pull model
 setup: hooks need-docker
@@ -29,6 +29,14 @@ demo-local: hooks
 ## Check the repository for tracked app data (also runs in CI)
 check-data:
 	@scripts/check-no-personal-data.sh
+
+## Security checks on this computer: data and secrets, bandit, pip-audit of every lock file
+security:
+	@scripts/security-check.sh
+
+## Run the Studio tests (needs: pip install -e "./studio[dev]" -r client/requirements.txt)
+test:
+	@cd studio && python -m pytest -q tests
 
 ## Start the application (and Ollama) in the background
 start: need-docker

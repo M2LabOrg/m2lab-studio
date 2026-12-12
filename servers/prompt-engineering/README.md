@@ -36,7 +36,7 @@ This demo illustrates how MCP servers can encapsulate **structured prompt engine
 
 ### PDF Processing
 - **list_pdf_files** - Discover PDF files in directory
-- **extract_pdf_content** - Extract text using docling or PyPDF2
+- **extract_pdf_content** - Extract text using docling or pypdf
 - **analyze_pdf_structure** - Analyze document pages, sections, word count
 
 ### Prompt Management

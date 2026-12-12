@@ -1,20 +1,20 @@
-# Contributing to DEVAN
+# Contributing to M2Lab Studio
 
-Thank you for your interest in contributing to DEVAN. This document outlines the process for reporting issues and submitting improvements.
+Thank you for your interest in contributing to M2Lab Studio. This document outlines the process for reporting issues and submitting improvements.
 
 ## Getting Started
 
 1. Fork the repository and clone it locally.
-2. Follow the quickstart in the README to get the client UI and at least one MCP server running.
+2. Follow the quickstart in the README to get Studio running (`make demo-local` works without Docker).
 3. Create a branch for your change: `git checkout -b feature/your-change`.
 
 ## Project Structure
 
 ```
+studio/            M2Lab Studio: LangGraph pipeline, Deep Agents agent, tests
+client/            Studio web app (Flask)
 servers/           MCP servers (each with an mcp_project/ subdirectory)
-client/            DEVAN Agent web UI (Flask + Socket.IO)
 hermes/            Hermes persistent-learning agent
-src-tauri/         Desktop app wrapper (Tauri)
 docs/              Architecture and integration guides
 ```
 

@@ -5,7 +5,7 @@ description = "MCP Server for automated React web design with design system gene
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    "mcp>=1.26.0",
+    "mcp>=1.27.0,<2",
 ]
 
 [project.optional-dependencies]

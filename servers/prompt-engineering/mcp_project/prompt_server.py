@@ -27,10 +27,10 @@ except ImportError:
     DOCLING_AVAILABLE = False
 
 try:
-    import PyPDF2
-    PYPDF2_AVAILABLE = True
+    import pypdf
+    PYPDF_AVAILABLE = True
 except ImportError:
-    PYPDF2_AVAILABLE = False
+    PYPDF_AVAILABLE = False
 
 # Default directory for PDF files
 PDF_DIR = os.environ.get("PDF_DIR", "../pdf_files")
@@ -147,7 +147,7 @@ def extract_pdf_content(file_path: str) -> str:
     """
     Extract text content from a PDF file.
     
-    Uses docling if available, falls back to PyPDF2.
+    Uses docling if available, falls back to pypdf.
     
     Args:
         file_path: Path to the PDF file
@@ -176,10 +176,10 @@ def extract_pdf_content(file_path: str) -> str:
             }
             return json.dumps(extracted_data, indent=2)
         
-        # Fallback to PyPDF2
-        elif PYPDF2_AVAILABLE:
+        # Fallback to pypdf
+        elif PYPDF_AVAILABLE:
             with open(file_path, 'rb') as f:
-                reader = PyPDF2.PdfReader(f)
+                reader = pypdf.PdfReader(f)
                 text = ""
                 for page in reader.pages:
                     text += page.extract_text() + "\n\n"
@@ -187,7 +187,7 @@ def extract_pdf_content(file_path: str) -> str:
                 extracted_data = {
                     "file_path": file_path,
                     "file_name": os.path.basename(file_path),
-                    "extraction_method": "PyPDF2",
+                    "extraction_method": "pypdf",
                     "pages": len(reader.pages),
                     "content": text
                 }
@@ -198,7 +198,7 @@ def extract_pdf_content(file_path: str) -> str:
                 "error": "No PDF extraction library installed",
                 "setup_instructions": [
                     "Install docling: uv add docling",
-                    "Or install PyPDF2: uv add PyPDF2"
+                    "Or install pypdf: uv add pypdf"
                 ]
             }, indent=2)
     
