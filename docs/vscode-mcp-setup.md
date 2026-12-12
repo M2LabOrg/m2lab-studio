@@ -24,22 +24,6 @@ If `uv` is not installed, follow the [official install instructions](https://doc
 
 ---
 
-## Quick Setup: Auto-generate via DEVAN Agent
-
-The fastest way is to use the **VS Code** button in the DEVAN Agent UI:
-
-1. Start the client app:
-   ```bash
-   cd /path/to/mcp-design-deploy/client
-   ./start.sh
-   ```
-2. Open the app at `http://localhost:5001`.
-3. Click the **VS Code** button in the top-right status bar.
-4. The app writes `.vscode/mcp.json` to the project root with correct absolute paths for your machine.
-5. Reopen VS Code in the project folder — Copilot will detect the config automatically.
-
----
-
 ## Manual Setup
 
 If you prefer to configure things by hand, create `.vscode/mcp.json` in the project root. VS Code 1.99+ reads this file automatically when the workspace is open.

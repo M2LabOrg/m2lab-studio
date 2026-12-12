@@ -68,7 +68,7 @@ def cmd_demo(args) -> int:
 
 
 def cmd_studio(args) -> int:
-    """Run the web app (classic chat at /, Studio at /studio) with the inbox worker."""
+    """Run the web app (the Studio at /studio) with the inbox worker."""
     import os
     import runpy
     import webbrowser

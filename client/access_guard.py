@@ -1,7 +1,6 @@
 """Who may talk to this app: host names, cross-site requests, and when pairing is needed.
 
-Stdlib and Flask only, so the classic chat keeps these checks even when the
-Studio (and its agent runtime) cannot be loaded.
+Stdlib only, so the checks can be tested without the agent runtime.
 
 * Host header: only localhost, IP literals, ``*.local`` or names in
   ``M2LAB_ALLOWED_HOSTS`` (defeats DNS rebinding).
@@ -136,34 +135,3 @@ class FailureLimiter:
     def reset(self) -> None:
         with self._lock:
             self._fails.clear()
-
-
-def install_minimal(app) -> None:
-    """Checks for the classic chat when the Studio could not be loaded.
-
-    Without the Studio there is no pairing, so other devices are refused
-    outright whenever the app can be reached from the network.
-    """
-    from flask import make_response, request
-
-    @app.before_request
-    def _minimal_guard():
-        if not host_allowed(request.host):
-            return make_response("Unknown host name. Add it to M2LAB_ALLOWED_HOSTS if you use one.", 403)
-        if pairing_required() and not is_local(request.remote_addr):
-            return make_response("This app only answers this computer.", 403)
-        if cross_site(request.method, request.headers, request.host):
-            return make_response("Requests from other websites are not allowed.", 403)
-        return None
-
-    inner = app.wsgi_app
-
-    def wsgi(environ, start_response):
-        if environ.get("PATH_INFO", "").startswith("/socket.io"):
-            if not host_allowed(environ.get("HTTP_HOST", "")) or (
-                    pairing_required() and not is_local(environ.get("REMOTE_ADDR"))):
-                start_response("403 Forbidden", [("Content-Type", "text/plain")])
-                return [b"Not allowed."]
-        return inner(environ, start_response)
-
-    app.wsgi_app = wsgi

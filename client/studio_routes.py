@@ -1,13 +1,14 @@
-"""M2Lab Studio web API and page, mounted on the existing Flask app.
+"""M2Lab Studio web API and page, mounted on the Flask app in app.py.
 
 The Studio is a calm, mobile-friendly workspace on top of the inbox agent:
 drop files, watch the agent work, approve, ask questions, explore the graph,
-tweak recipes and policies. The classic chat stays at ``/``.
+tweak recipes and policies. ``/`` redirects here.
 
 Security
 * Bound to localhost by default (see app.py). Whenever other devices can reach the
   app (phone access, or bound beyond loopback) every request that does not come
-  from this machine needs the pairing code, and wrong codes are rate limited.
+  from this machine needs pairing, and wrong codes are rate limited. A paired phone
+  can only scan (PHONE_GET, PHONE_POST); the owner code gives full access.
 * Writes from another website are refused (Origin / Sec-Fetch-Site, see
   access_guard), and Studio writes also need the ``X-M2Lab: 1`` header
   (browsers cannot send custom headers cross-site without CORS, which is off).
@@ -69,20 +70,31 @@ def ledger() -> Ledger:
 
 
 # ── access control ──────────────────────────────────────────────────────────
-# The checks themselves live in access_guard (also used by the classic chat on its own).
+# The checks themselves live in access_guard (stdlib only, tested on their own).
 from access_guard import FailureLimiter, cross_site, host_allowed as _host_allowed  # noqa: E402
 from access_guard import is_local as _is_local, pairing_required, phone_access_enabled  # noqa: E402,F401
 
 _pair_failures = FailureLimiter()
 
 
-def _pairing_code() -> str:
-    path = S().state_dir / "pairing-code"
+def _secret_file(name: str, nbytes: int) -> str:
+    path = S().state_dir / name
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(secrets.token_hex(4).upper())
+        path.write_text(secrets.token_hex(nbytes).upper())
         os.chmod(path, 0o600)
     return path.read_text().strip()
+
+
+def _pairing_code() -> str:
+    """For phones and tablets: scanning only (see PHONE_GET and PHONE_POST)."""
+    return _secret_file("pairing-code", 4)
+
+
+def _owner_code() -> str:
+    """For your own computer's browser when it arrives over the network (Docker with phone access):
+    full access, like localhost. Never shown to a phone."""
+    return _secret_file("owner-code", 8)
 
 
 def _same_secret(given: str | None, secret: str) -> bool:
@@ -90,8 +102,39 @@ def _same_secret(given: str | None, secret: str) -> bool:
     return bool(given) and hmac.compare_digest(given.encode("utf-8", "replace"), secret.encode("utf-8", "replace"))
 
 
+def _level_for(cookie: str | None, remote_addr: str | None) -> str:
+    """'owner' (this computer), 'phone' (a paired device: the Studio only) or '' (not paired)."""
+    if not pairing_required() or _is_local(remote_addr):
+        return "owner"
+    if _same_secret(cookie, _owner_code()):
+        return "owner"
+    if _same_secret(cookie, _pairing_code()):
+        return "phone"
+    return ""
+
+
 def _paired(cookie: str | None) -> bool:
-    return _same_secret(cookie, _pairing_code())
+    return _same_secret(cookie, _pairing_code()) or _same_secret(cookie, _owner_code())
+
+
+def access_level() -> str:
+    return _level_for(request.cookies.get("m2lab_pair"), request.remote_addr)
+
+
+# A paired phone is a scanner: it can send in pages and receipts, and nothing else. It cannot read
+# results, ask about files, approve, or change settings, so a lost phone or a leaked pairing link
+# exposes none of your documents and cannot change where they go.
+PHONE_GET = re.compile(r"^/(|studio/?|studio/manifest\.webmanifest|studio/sw\.js|favicon\.ico|pair|static/studio/.+"
+                       r"|api/studio/(state|pairing|scan/sample-photos/\d+))$")
+PHONE_POST = {"/api/studio/scan", "/api/studio/scan/clean"}
+PHONE_NOTE = ("A paired phone can only scan. Results, questions and settings are on the computer "
+              "that runs M2Lab Studio.")
+
+
+def _phone_may(path: str, method: str) -> bool:
+    if method in {"GET", "HEAD", "OPTIONS"}:
+        return bool(PHONE_GET.match(path))
+    return method == "POST" and path in PHONE_POST
 
 
 @bp.before_app_request
@@ -99,17 +142,21 @@ def _guard():
     if not _host_allowed(request.host):
         return make_response("Unknown host name. Add it to M2LAB_ALLOWED_HOSTS if you use one.", 403)
     # Reachable from the network (phone access, or bound beyond loopback): every request that is
-    # not from this machine must be paired, for the classic chat as much as for the Studio.
+    # not from this machine must be paired.
     if pairing_required() and not _is_local(request.remote_addr):
         if request.path.startswith("/pair") or request.path in {"/studio/manifest.webmanifest", "/studio/sw.js", "/favicon.ico"} \
                 or request.path.startswith("/static/studio/"):
             return None
-        if not _paired(request.cookies.get("m2lab_pair")):
+        level = access_level()
+        if not level:
             return make_response(
                 "This M2Lab Studio needs pairing. Open /pair?code=CODE. The code is in Settings → Phone on the "
                 "computer, in the app log, and in outbox/.state/pairing-code.", 401)
-    # Cross-site guard for every write (classic chat included): another website must not be able to
-    # make this app install software, run code or change settings.
+        if level == "phone" and not _phone_may(request.path, request.method):
+            if request.path.startswith("/api/"):
+                return make_response(jsonify({"error": PHONE_NOTE, "ok": False}), 403)
+            return make_response(PHONE_NOTE + " Open /studio#/scan.", 403)
+    # Cross-site guard for every write: another website must not be able to change anything here.
     if cross_site(request.method, request.headers, request.host):
         return make_response("Requests from other websites are not allowed.", 403)
     # CSRF guard for the Studio API
@@ -136,7 +183,7 @@ def pair():
     if _pair_failures.blocked(who):
         return make_response("Too many wrong pairing codes. Wait 15 minutes and try again.", 429)
     code = (request.args.get("code") or "").strip().upper()
-    if not _same_secret(code, _pairing_code()):
+    if not _paired(code):  # the phone code, or the owner code for this computer's own browser
         _pair_failures.fail(who)
         return make_response("Wrong pairing code.", 401)
     resp = redirect("/studio")
@@ -186,6 +233,9 @@ def service_worker():
 @bp.route("/api/studio/state")
 def state():
     s = S()
+    if access_level() == "phone":  # a scanner: no settings, counts or policy
+        return jsonify({"product": PRODUCT_NAME, "access": "phone", "setup_done": True,
+                        "phone_access": phone_access_enabled(), "scan": _scan_state(s)})
     lg = Ledger(s.ledger_db)
     p = pol.load_policy()
     setup_done = s.settings_file.exists() or bool(os.environ.get("OPENROUTER_API_KEY"))
@@ -198,6 +248,7 @@ def state():
         "policy": {"mode": p["mode"], "zdr": p["openrouter"].get("zdr"), "data_collection": p["openrouter"].get("data_collection")},
         "watcher": _watcher_started,
         "phone_access": phone_access_enabled(),
+        "access": access_level(),
         "allowed_extensions": sorted(ALLOWED_EXTENSIONS),
         "scan": _scan_state(s),
     })
@@ -1170,13 +1221,16 @@ def connections():
 
 @bp.route("/api/studio/pairing")
 def pairing():
-    # Only the code is secret. With phone access off there is none to show, so answer instead of a 403
-    # (under Docker the Mac's own browser arrives from the bridge address, not from loopback).
-    # A remote device only gets here paired (see _guard), so showing it the code reveals nothing new.
+    # With pairing off there is no code to show, so answer instead of a 403 (under Docker the Mac's
+    # own browser arrives from the bridge address, not from loopback). A remote device only gets here
+    # paired (see _guard). A phone sees the phone code it already has, never the owner code.
     needed = pairing_required()
-    if needed and not _is_local(request.remote_addr) and not _paired(request.cookies.get("m2lab_pair")):
+    level = access_level()
+    if not level:
         abort(403)
-    return jsonify({"enabled": needed, "code": _pairing_code() if needed else None,
+    return jsonify({"enabled": needed, "phone_access": phone_access_enabled(), "access": level,
+                    "code": _pairing_code() if needed else None,
+                    "owner_code": _owner_code() if needed and level == "owner" else None,
                     "hint": "Set M2LAB_PHONE_ACCESS=1 and HOST=0.0.0.0, then open http://<this-computer's-IP>:5001/pair?code=CODE on your phone."})
 
 
@@ -1203,34 +1257,14 @@ def start_watcher() -> bool:
     _watcher_started = True
     log.info("M2Lab Studio inbox: watching %s", s.inbox)
     if pairing_required():
-        print(f"\n📱 Other devices can reach this app, so they need pairing. Pairing code: {_pairing_code()}  "
-              "(open /pair?code=CODE on the device)\n")
+        print(f"\n📱 Other devices can reach this app, so they need pairing.\n"
+              f"   Phones (scanning only): open /pair?code={_pairing_code()}\n"
+              f"   This computer's own browser, if it is asked to pair (Docker): open /pair?code={_owner_code()}\n")
     return True
-
-
-def _socketio_guard(inner):
-    """The pairing check for Socket.IO (the classic chat), which bypasses Flask's hooks."""
-    from werkzeug.http import parse_cookie
-
-    def wsgi(environ, start_response):
-        path = environ.get("PATH_INFO", "")
-        if path.startswith("/socket.io"):
-            if not _host_allowed(environ.get("HTTP_HOST", "")):
-                start_response("403 Forbidden", [("Content-Type", "text/plain")])
-                return [b"Unknown host name."]
-            if pairing_required() and not _is_local(environ.get("REMOTE_ADDR")) \
-                    and not _paired(parse_cookie(environ.get("HTTP_COOKIE", "")).get("m2lab_pair")):
-                start_response("401 Unauthorized", [("Content-Type", "text/plain")])
-                return [b"Pairing required."]
-        return inner(environ, start_response)
-
-    return wsgi
 
 
 def register(app) -> None:
     app.register_blueprint(bp)
-    # Wrap outside Flask-SocketIO's middleware so websocket traffic is checked too
-    app.wsgi_app = _socketio_guard(app.wsgi_app)
     # With the debug reloader, only the child process (WERKZEUG_RUN_MAIN) runs the worker.
     if os.environ.get("FLASK_DEBUG", "0") == "1" and os.environ.get("WERKZEUG_RUN_MAIN") != "true":
         return

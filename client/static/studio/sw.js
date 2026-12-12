@@ -1,6 +1,6 @@
 // M2Lab Studio service worker: makes the Studio installable on phones and
 // keeps the app shell available offline. API calls always go to the network.
-const SHELL = "m2lab-shell-v7";
+const SHELL = "m2lab-shell-v8";
 const ASSETS = ["/studio", "/static/studio/studio.css", "/static/studio/fcchart.js", "/static/studio/studio.js", "/static/studio/theme.js", "/static/studio/icon.svg?v=20261212",
   "/static/studio/fonts/inter.woff2", "/static/studio/fonts/fraunces.woff2"];
 

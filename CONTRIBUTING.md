@@ -28,14 +28,12 @@ uv sync
 uv run <server_name>.py
 ```
 
-## Running the Client UI
+## Running the Studio
 
 ```bash
-cd client
-cp config.example.json config.json
-# Edit config.json: set "path" fields to your local clone, set "enabled": true
-./start.sh
-# Opens at http://localhost:5001
+pip install -e "./studio[dev]" -r client/requirements.txt
+m2lab studio
+# Opens at http://localhost:5001/studio
 ```
 
 ## Making Changes
