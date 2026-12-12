@@ -130,7 +130,7 @@ def answer(question: str, s: Settings, history: list[dict] | None = None, scope:
 
     from .llm import make_model
 
-    context, counts = pol.redact_text("\n\n".join(ctx_lines), policy)
+    context, counts = pol.redact_text(pol.fence("\n\n".join(ctx_lines), "context"), policy)
     msgs = []
     for h in (history or [])[-6:]:
         text, _ = pol.redact_text(str(h.get("content", ""))[:2000], policy)

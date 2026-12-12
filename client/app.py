@@ -1997,9 +1997,11 @@ def select_project():
 
     if not name:
         return jsonify({'error': 'Project name required'}), 400
+    if '/' in name or '\\' in name or '..' in name or name.startswith('.'):
+        return jsonify({'error': 'Invalid project name'}), 400
 
     project_path = PROJECTS_DIR / name
-    if not project_path.exists():
+    if not project_path.is_dir():
         return jsonify({'error': f'Project not found: {name}'}), 404
 
     file_count = len(list(project_path.glob('**/*')))
@@ -2028,7 +2030,7 @@ def rename_project(name):
 
     if not new_name:
         return jsonify({'error': 'new_name is required'}), 400
-    if '/' in new_name or '\\' in new_name or '..' in new_name:
+    if any('/' in n or '\\' in n or '..' in n or n.startswith('.') for n in (name, new_name)):
         return jsonify({'error': 'Invalid project name'}), 400
 
     old_path = PROJECTS_DIR / name
@@ -4015,6 +4017,9 @@ try:
     studio_routes.register(app)
 except Exception as _studio_exc:  # the classic app keeps working without it
     logging.getLogger(__name__).warning("M2Lab Studio not loaded: %s", _studio_exc)
+    # ...but never without its access checks (host names, other websites, other devices)
+    import access_guard
+    access_guard.install_minimal(app)
 
 
 if __name__ == '__main__':

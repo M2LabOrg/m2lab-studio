@@ -5,10 +5,12 @@ drop files, watch the agent work, approve, ask questions, explore the graph,
 tweak recipes and policies. The classic chat stays at ``/``.
 
 Security
-* Bound to localhost by default (see app.py). Optional phone access requires a
-  pairing code for every request that does not come from this machine.
-* State-changing requests need the ``X-M2Lab: 1`` header (a simple CSRF guard:
-  browsers cannot send custom headers cross-site without CORS, which is off).
+* Bound to localhost by default (see app.py). Whenever other devices can reach the
+  app (phone access, or bound beyond loopback) every request that does not come
+  from this machine needs the pairing code, and wrong codes are rate limited.
+* Writes from another website are refused (Origin / Sec-Fetch-Site, see
+  access_guard), and Studio writes also need the ``X-M2Lab: 1`` header
+  (browsers cannot send custom headers cross-site without CORS, which is off).
 * Uploads: safe file names, type allow-list, size limit, never executed.
 * Downloads: only known result files inside the job's own folder.
 * The API key is write-only: it is never sent back to the browser.
@@ -18,7 +20,6 @@ from __future__ import annotations
 
 import errno
 import hmac
-import ipaddress
 import json
 import logging
 import os
@@ -35,6 +36,7 @@ from werkzeug.utils import secure_filename
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "studio"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # access_guard, next to this file
 
 from m2lab import policy as pol  # noqa: E402  (stdlib-only modules)
 from m2lab import recipes as rec  # noqa: E402
@@ -67,6 +69,13 @@ def ledger() -> Ledger:
 
 
 # ── access control ──────────────────────────────────────────────────────────
+# The checks themselves live in access_guard (also used by the classic chat on its own).
+from access_guard import FailureLimiter, cross_site, host_allowed as _host_allowed  # noqa: E402
+from access_guard import is_local as _is_local, pairing_required, phone_access_enabled  # noqa: E402,F401
+
+_pair_failures = FailureLimiter()
+
+
 def _pairing_code() -> str:
     path = S().state_dir / "pairing-code"
     if not path.exists():
@@ -76,45 +85,22 @@ def _pairing_code() -> str:
     return path.read_text().strip()
 
 
-def _is_local(addr: str | None) -> bool:
-    try:
-        return ipaddress.ip_address(addr or "").is_loopback
-    except ValueError:
-        return False
-
-
-def phone_access_enabled() -> bool:
-    return os.environ.get("M2LAB_PHONE_ACCESS", "0") == "1"
-
-
-_LOCAL_NAMES = {"localhost", "127.0.0.1", "::1", "[::1]"}
-
-
-def _host_allowed(host: str) -> bool:
-    """Defeat DNS rebinding: only localhost, IP literals, *.local or names you allow."""
-    name = (host or "").rsplit(":", 1)[0] if not (host or "").startswith("[") else host.split("]")[0] + "]"
-    name = name.lower()
-    if name in _LOCAL_NAMES or name.endswith(".local"):
-        return True
-    try:
-        ipaddress.ip_address(name.strip("[]"))
-        return True
-    except ValueError:
-        pass
-    extra = {h.strip().lower() for h in os.environ.get("M2LAB_ALLOWED_HOSTS", "").split(",") if h.strip()}
-    return name in extra
+def _same_secret(given: str | None, secret: str) -> bool:
+    # bytes: compare_digest raises TypeError on non-ASCII text, which would be a 500 for any odd cookie
+    return bool(given) and hmac.compare_digest(given.encode("utf-8", "replace"), secret.encode("utf-8", "replace"))
 
 
 def _paired(cookie: str | None) -> bool:
-    return bool(cookie) and hmac.compare_digest(cookie, _pairing_code())
+    return _same_secret(cookie, _pairing_code())
 
 
 @bp.before_app_request
 def _guard():
     if not _host_allowed(request.host):
         return make_response("Unknown host name. Add it to M2LAB_ALLOWED_HOSTS if you use one.", 403)
-    # Phone access: any request that is not from this machine must be paired.
-    if phone_access_enabled() and not _is_local(request.remote_addr):
+    # Reachable from the network (phone access, or bound beyond loopback): every request that is
+    # not from this machine must be paired, for the classic chat as much as for the Studio.
+    if pairing_required() and not _is_local(request.remote_addr):
         if request.path.startswith("/pair") or request.path in {"/studio/manifest.webmanifest", "/studio/sw.js", "/favicon.ico"} \
                 or request.path.startswith("/static/studio/"):
             return None
@@ -122,6 +108,10 @@ def _guard():
             return make_response(
                 "This M2Lab Studio needs pairing. Open /pair?code=CODE. The code is in Settings → Phone on the "
                 "computer, in the app log, and in outbox/.state/pairing-code.", 401)
+    # Cross-site guard for every write (classic chat included): another website must not be able to
+    # make this app install software, run code or change settings.
+    if cross_site(request.method, request.headers, request.host):
+        return make_response("Requests from other websites are not allowed.", 403)
     # CSRF guard for the Studio API
     if request.path.startswith("/api/studio/") and request.method not in {"GET", "HEAD", "OPTIONS"}:
         if request.headers.get("X-M2Lab") != "1":
@@ -142,8 +132,12 @@ def _headers(resp):
 
 @bp.route("/pair")
 def pair():
+    who = request.remote_addr or "?"
+    if _pair_failures.blocked(who):
+        return make_response("Too many wrong pairing codes. Wait 15 minutes and try again.", 429)
     code = (request.args.get("code") or "").strip().upper()
-    if not hmac.compare_digest(code, _pairing_code()):
+    if not _same_secret(code, _pairing_code()):
+        _pair_failures.fail(who)
         return make_response("Wrong pairing code.", 401)
     resp = redirect("/studio")
     resp.set_cookie("m2lab_pair", code, max_age=60 * 60 * 24 * 90, httponly=True, samesite="Strict")
@@ -491,7 +485,7 @@ def job(job_id):
 
 @bp.route("/api/studio/jobs/<job_id>/events")
 def job_events(job_id):
-    return jsonify(ledger().events(job_id, after_id=int(request.args.get("after", 0))))
+    return jsonify(ledger().events(job_id, after_id=max(0, request.args.get("after", 0, type=int))))
 
 
 @bp.route("/api/studio/jobs/<job_id>/files/<path:name>")
@@ -1076,7 +1070,7 @@ def graph():
     if q:
         res = g.search(q, hops=2)
         return jsonify({"nodes": res["nodes"], "edges": res["edges"], "facts": res["facts"]})
-    return jsonify(g.export(limit=int(request.args.get("limit", 400))))
+    return jsonify(g.export(limit=min(max(request.args.get("limit", 400, type=int), 1), 2000)))
 
 
 @bp.route("/api/studio/graph/node")
@@ -1147,7 +1141,7 @@ def policy_save():
 
 @bp.route("/api/studio/audit")
 def audit_log():
-    return jsonify(pol.read_audit(limit=min(int(request.args.get("limit", 100)), 500)))
+    return jsonify(pol.read_audit(limit=min(max(request.args.get("limit", 100, type=int), 1), 500)))
 
 
 @bp.route("/api/studio/connections")
@@ -1175,9 +1169,11 @@ def connections():
 def pairing():
     # Only the code is secret. With phone access off there is none to show, so answer instead of a 403
     # (under Docker the Mac's own browser arrives from the bridge address, not from loopback).
-    if phone_access_enabled() and not _is_local(request.remote_addr) and not request.cookies.get("m2lab_pair"):
+    # A remote device only gets here paired (see _guard), so showing it the code reveals nothing new.
+    needed = pairing_required()
+    if needed and not _is_local(request.remote_addr) and not _paired(request.cookies.get("m2lab_pair")):
         abort(403)
-    return jsonify({"enabled": phone_access_enabled(), "code": _pairing_code() if phone_access_enabled() else None,
+    return jsonify({"enabled": needed, "code": _pairing_code() if needed else None,
                     "hint": "Set M2LAB_PHONE_ACCESS=1 and HOST=0.0.0.0, then open http://<this-computer's-IP>:5001/pair?code=CODE on your phone."})
 
 
@@ -1203,8 +1199,9 @@ def start_watcher() -> bool:
     t.start()
     _watcher_started = True
     log.info("M2Lab Studio inbox: watching %s", s.inbox)
-    if phone_access_enabled():
-        print(f"\n📱 Phone access is on. Pairing code: {_pairing_code()}  (open /pair?code=CODE on your phone)\n")
+    if pairing_required():
+        print(f"\n📱 Other devices can reach this app, so they need pairing. Pairing code: {_pairing_code()}  "
+              "(open /pair?code=CODE on the device)\n")
     return True
 
 
@@ -1218,7 +1215,7 @@ def _socketio_guard(inner):
             if not _host_allowed(environ.get("HTTP_HOST", "")):
                 start_response("403 Forbidden", [("Content-Type", "text/plain")])
                 return [b"Unknown host name."]
-            if phone_access_enabled() and not _is_local(environ.get("REMOTE_ADDR")) \
+            if pairing_required() and not _is_local(environ.get("REMOTE_ADDR")) \
                     and not _paired(parse_cookie(environ.get("HTTP_COOKIE", "")).get("m2lab_pair")):
                 start_response("401 Unauthorized", [("Content-Type", "text/plain")])
                 return [b"Pairing required."]

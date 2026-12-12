@@ -224,7 +224,8 @@ def refine_with_model(plan: dict, schema, settings, policy: dict, job_id: str = 
                             "numeric_columns": schema.numeric, "category_columns": schema.categories,
                             "layout": schema.layout}, indent=1)
     draft = json.dumps({k: plan[k] for k in ("target", "horizon", "drivers", "hierarchy", "scenarios")}, indent=1)
-    prompt, counts = pol.redact_text(REFINE_PROMPT.format(structure=structure, draft=draft), policy)
+    prompt, counts = pol.redact_text(REFINE_PROMPT.format(structure=pol.fence(structure, "table_structure"),
+                                                          draft=draft), policy)
     budget = pol.Budget(policy)
     budget.before_call()
     try:

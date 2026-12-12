@@ -290,6 +290,14 @@ def redact_text(text: str, policy: dict) -> tuple[str, dict[str, int]]:
     return text, counts
 
 
+def fence(text: str, tag: str) -> str:
+    """Untrusted text must not open or close the <tag> block that marks it as untrusted.
+
+    A file containing ``</file_content>`` could otherwise end its block early and
+    have the rest read as instructions."""
+    return re.sub(rf"<(\s*/?\s*{re.escape(tag)})", r"&lt;\1", text or "", flags=re.I)
+
+
 def redact_openai_messages(messages: list[dict], policy: dict) -> tuple[list[dict], dict[str, int]]:
     """Redact OpenAI-style chat messages (used by the existing chat)."""
     total: dict[str, int] = {}

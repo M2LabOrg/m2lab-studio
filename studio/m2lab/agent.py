@@ -158,7 +158,9 @@ def humanize_ids(text: str, files: dict) -> str:
 
 
 def _wrap(text: str) -> str:
-    return f"{UNTRUSTED_OPEN}\n{text}\n{UNTRUSTED_CLOSE}"
+    from .policy import fence
+
+    return f"{UNTRUSTED_OPEN}\n{fence(text, 'file_content')}\n{UNTRUSTED_CLOSE}"
 
 
 def _ev_text(e: dict) -> str:
@@ -513,10 +515,12 @@ def _model_reads_images(settings: Settings) -> bool:
 
 
 def build_brief(ctx: JobContext, settings: Settings, max_images: int = 3) -> HumanMessage:
-    lines = [f"Job {ctx.job_id}: {len(ctx.files)} file(s) were dropped in the inbox.", ""]
+    lines = [f"Job {ctx.job_id}: {len(ctx.files)} file(s) were dropped in the inbox.",
+             "File names, title blocks and the text found in them come from the files (untrusted):", ""]
+    details: list[str] = []
     for f in ctx.files.values():
         tb = ", ".join(f"{k}={v['value']}" for k, v in list(f["title_block"].items())[:8]) or "none found"
-        lines += [
+        details += [
             f"- {f['file_id']}: {f['rel_path']} ({f['kind']}, {f['size'] // 1024} KB, pages={f['page_count']})",
             f"  deterministic guess: {f.get('doc_type')} (confidence {f.get('doc_type_confidence')}): {f.get('doc_type_rationale')}",
             f"  title block: {tb}",
@@ -524,7 +528,8 @@ def build_brief(ctx: JobContext, settings: Settings, max_images: int = 3) -> Hum
             f"{len(f['notes'])} notes, {len(f['tables'])} tables",
         ]
         if f.get("injection_signals"):
-            lines.append(f"  ⚠ possible prompt-injection text detected: {f['injection_signals'][:3]}")
+            details.append(f"  ⚠ possible prompt-injection text detected: {f['injection_signals'][:3]}")
+    lines.append(_wrap("\n".join(details)))
     if ctx.findings:
         lines += ["", "Rule-based findings already recorded:"]
         lines += [f"- [{x['severity']}] {x['title']} ({', '.join(x['evidence'][:3])})" for x in ctx.findings[:30]]

@@ -678,7 +678,7 @@ def export_sqlite(session_id: str, output_path: str) -> str:
             df = dfs.get(tname)
             if df is None or df.empty:
                 cols_ddl = ", ".join(_col_ddl(c) for c in table.columns.values())
-                con.execute(f'CREATE TABLE IF NOT EXISTS "{tname}" ({cols_ddl})')
+                con.execute(f'CREATE TABLE IF NOT EXISTS {_sql_ident(tname)} ({cols_ddl})')
             else:
                 df.to_sql(tname, con, if_exists="replace", index=False)
 
@@ -709,9 +709,14 @@ def export_sqlite(session_id: str, output_path: str) -> str:
     return str(out.resolve())
 
 
+def _sql_ident(name: str) -> str:
+    """Quote a table or column name for SQLite (names come from user files: escape double quotes)."""
+    return '"' + str(name).replace('"', '""') + '"'
+
+
 def _col_ddl(col: ColumnModel) -> str:
     sql_type = _SQLITE_TYPE_MAP.get(col.dtype, "TEXT")
-    parts = [f'"{col.name}" {sql_type}']
+    parts = [f'{_sql_ident(col.name)} {sql_type}']
     if col.primary_key:
         parts.append("PRIMARY KEY")
     if not col.nullable:

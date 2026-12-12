@@ -7,10 +7,12 @@
   <link rel="icon" href="/static/studio/icon.svg?v=20261212" type="image/svg+xml">
   <link rel="icon" href="/static/studio/favicon.ico?v=20261212" sizes="32x32">
   <link rel="apple-touch-icon" href="/static/studio/icon-180.png?v=20261212">
-  <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+  <!-- Pinned copies served by this app (no third-party scripts on a page that can run code) -->
+  <script src="/static/vendor/socket.io-4.5.4.min.js"></script>
+  <script src="/static/vendor/marked-18.4.1.umd.js"></script>
+  <script src="/static/vendor/purify-3.5.1.min.js"></script>
+  <link rel="stylesheet" href="/static/vendor/highlight-11.9.0-github-dark.min.css">
+  <script src="/static/vendor/highlight-11.9.0.min.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Noto+Sans+JP:wght@300;400;500&family=Noto+Serif+JP:wght@300;400;500&display=swap" rel="stylesheet">
@@ -2142,7 +2144,7 @@
         const ref = [c.file_name, c.source_ref].filter(Boolean).join(' — ');
         const excerpt = c.excerpt ? c.excerpt.slice(0, 160) + (c.excerpt.length > 160 ? '…' : '') : '';
         const hostPath = c.host_path || c.file_path || '';
-        const copyBtn = hostPath ? `<button class="cite-copy-btn" title="${escapeHtml(hostPath)}" onclick="navigator.clipboard.writeText(${JSON.stringify(hostPath)}).then(()=>{this.textContent='✓';setTimeout(()=>this.textContent='Copy path',1500)})">Copy path</button>` : '';
+        const copyBtn = hostPath ? `<button class="cite-copy-btn" title="${escapeHtml(hostPath)}" onclick="navigator.clipboard.writeText(${escapeHtml(JSON.stringify(hostPath))}).then(()=>{this.textContent='✓';setTimeout(()=>this.textContent='Copy path',1500)})">Copy path</button>` : '';
         const label = cited.size ? idx + 1 : displayIdx + 1;
         return `<div class="msg-citation-item">
           <span class="msg-citation-num">[${label}]</span>
@@ -2172,9 +2174,10 @@
       
       let htmlContent;
       let citationsFooter = '';
-      if (role === 'assistant' && typeof marked !== 'undefined') {
+      if (role === 'assistant' && typeof marked !== 'undefined' && typeof DOMPurify !== 'undefined') {
         const { html: citedHtml, footer } = renderCitations(content, citations);
-        htmlContent = marked.parse(citedHtml);
+        // Model output can be steered by documents and web pages: never let it add scripts or handlers
+        htmlContent = DOMPurify.sanitize(marked.parse(citedHtml));
         citationsFooter = footer;
       } else {
         htmlContent = escapeHtml(content);
@@ -2280,7 +2283,7 @@
         <div class="msg-bubble">
           <div class="sys-card ${status}">
             ${icons[status] || icons.info}
-            <span>${typeof marked !== 'undefined' ? marked.parseInline(message) : message}</span>
+            <span>${typeof marked !== 'undefined' && typeof DOMPurify !== 'undefined' ? DOMPurify.sanitize(marked.parseInline(message)) : escapeHtml(message)}</span>
           </div>
         </div>
       `;
@@ -2305,7 +2308,8 @@
     function escapeHtml(text) {
       const div = document.createElement('div');
       div.textContent = text;
-      return div.innerHTML.replace(/\n/g, '<br>');
+      // quotes too: the result is also used inside attributes (file names may contain them)
+      return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/\n/g, '<br>');
     }
 
     // ══════════════════════════════════

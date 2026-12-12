@@ -22,6 +22,8 @@ services:
       - M2LAB_INBOX=/data/inbox
       - M2LAB_OUTBOX=/data/outbox
       - M2LAB_PHONE_ACCESS=${M2LAB_PHONE_ACCESS:-0}
+      # Where the port is published: anything beyond 127.0.0.1 means other devices need pairing
+      - M2LAB_PUBLISHED_ON=${BIND_ADDRESS:-127.0.0.1}
       # Optional: set your GitHub Copilot PAT here (or in .env)
       # - github_copilot_token=your_token_here
     volumes:

@@ -11,7 +11,7 @@ EXTENDED_SECRET_EXAMPLES = """
 AZURE_STORAGE_CONNECTION = "DefaultEndpointsProtocol=https;AccountName=myaccount;AccountKey=abc123...;EndpointSuffix=core.windows.net"
 
 # Google API Key
-GOOGLE_MAPS_API_KEY = "AIzaSyDdI0hCZtE6vySjMm-WEfRq3CPzqKqqsHI"
+GOOGLE_MAPS_API_KEY = "AIzaSyEXAMPLE-not-a-real-key-0000000000"  # fake, shaped like a real key
 
 # JWT Token (commonly hardcoded in examples)
 AUTH_TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3a9wZ7R3G8mY"

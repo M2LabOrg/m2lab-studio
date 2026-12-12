@@ -140,13 +140,19 @@ def export_excel(results: list[dict], output_path: str) -> str:
     return output_path
 
 
+def _sql_ident(name: str) -> str:
+    """Quote a table or column name for SQLite. Names come from scraped data, so a double
+    quote in them must not end the identifier (it would let page content inject SQL)."""
+    return '"' + str(name).replace('"', '""') + '"'
+
+
 def export_sqlite(results: list[dict], output_path: str, table_name: str = "scraped_data") -> str:
     """Export results to a SQLite database."""
     import sqlite3
 
     if not results:
         conn = sqlite3.connect(output_path)
-        conn.execute(f"CREATE TABLE IF NOT EXISTS {table_name} (id INTEGER PRIMARY KEY)")
+        conn.execute(f"CREATE TABLE IF NOT EXISTS {_sql_ident(table_name)} (id INTEGER PRIMARY KEY)")
         conn.close()
         return output_path
 
@@ -166,15 +172,15 @@ def export_sqlite(results: list[dict], output_path: str, table_name: str = "scra
     cursor = conn.cursor()
 
     # Create table
-    cols = ", ".join(f'"{safe}" TEXT' for _, safe in all_keys)
-    cursor.execute(f'CREATE TABLE IF NOT EXISTS "{table_name}" (id INTEGER PRIMARY KEY AUTOINCREMENT, {cols})')
+    cols = ", ".join(f'{_sql_ident(safe)} TEXT' for _, safe in all_keys)
+    cursor.execute(f'CREATE TABLE IF NOT EXISTS {_sql_ident(table_name)} (id INTEGER PRIMARY KEY AUTOINCREMENT, {cols})')
 
     # Insert data
     placeholders = ", ".join(["?"] * len(all_keys))
-    col_names = ", ".join(f'"{safe}"' for _, safe in all_keys)
+    col_names = ", ".join(_sql_ident(safe) for _, safe in all_keys)
     for rec in flat_records:
         values = [str(rec.get(orig, "")) for orig, _ in all_keys]
-        cursor.execute(f'INSERT INTO "{table_name}" ({col_names}) VALUES ({placeholders})', values)
+        cursor.execute(f'INSERT INTO {_sql_ident(table_name)} ({col_names}) VALUES ({placeholders})', values)
 
     conn.commit()
     conn.close()

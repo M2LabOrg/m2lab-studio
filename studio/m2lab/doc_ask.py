@@ -151,7 +151,7 @@ def answer_document(question: str, s: Settings, files: list[dict], history: list
     from .llm import make_model
 
     ctx = "\n\n".join(f"[{p['id']}] ({p['loc'] or p['kind']})\n{p['text']}" for p in chosen)
-    context, counts = pol.redact_text(ctx, policy)
+    context, counts = pol.redact_text(pol.fence(ctx, "passages"), policy)
     found = ""
     if findings:
         found = "Issues already found in this file (for context, not passages to cite):\n" + "\n".join(

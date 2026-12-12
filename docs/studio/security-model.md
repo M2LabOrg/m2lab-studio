@@ -55,8 +55,13 @@ retention and no training, and writes an audit log without content.
 - Studio API: state-changing requests need an `X-M2Lab: 1` header (a cross-site page
   cannot send it), strict Content Security Policy, no inline scripts, frame and sniffing
   protection, downloads limited to known result files in the job's own folder.
-- Optional phone access requires a pairing code for every non-local request, including
-  the classic chat's websocket ([phone-access.md](phone-access.md)).
+- Writes from another website are refused for the whole app, classic chat included: a
+  request whose `Origin` or `Sec-Fetch-Site` shows it came from another site gets a 403,
+  so a web page cannot make the app install software, run code or change settings.
+- Whenever other devices can reach the app (phone access on, or `BIND_ADDRESS` / `HOST`
+  beyond 127.0.0.1), every non-local request needs the pairing code, including the
+  classic chat and its websocket ([phone-access.md](phone-access.md)). Wrong codes are
+  rate limited. If the Studio cannot load, the classic chat refuses other devices.
 - DNS rebinding is blocked: requests must name `localhost`, an IP address, a `*.local`
   name, or a host you list in `M2LAB_ALLOWED_HOSTS`.
 - A saved API key is only used with the provider and server it was entered for:
@@ -70,8 +75,10 @@ retention and no training, and writes an audit log without content.
 - Images sent to a vision model (off by default) are not redacted.
 - Prompt-injection detection is heuristic. The design limits what a manipulated agent can
   do, and a human approves; it does not make injection impossible.
-- There are no user accounts: anyone who can reach the app can use it. Keep it on
-  localhost or a trusted network.
+- There are no user accounts: a paired device can do everything this computer can,
+  including changing settings and, in the classic chat, running scripts. Pair only your
+  own devices, keep the app on localhost or a trusted network, and delete the pairing
+  code to revoke them.
 - The classic chat (`/`) is older code with a wider feature set (folder access, scripts,
   web scraping); the hardening above applies to its LLM calls, binding and key handling.
 
