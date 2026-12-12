@@ -107,6 +107,16 @@ def test_job_flow_with_review(web, env, samples):
     detail = web.get(f"/api/studio/jobs/{job}").get_json()
     assert any(e["kind"] == "step" for e in detail["events"])
     assert detail["job"]["review"]["files"][0]["title_block"]["revision"] == "B"
+    # while waiting, the reviewer can see the file and what was read from it
+    assert detail["result"]["pending"] is True
+    f1 = detail["result"]["files"][0]
+    assert f1["viewable"] is True and f1["evidence_lines"] and f1["title_block"]["revision"]["value"] == "B"
+    src = web.get(f"/api/studio/jobs/{job}/source/F1")
+    assert src.status_code == 200 and src.mimetype == "application/pdf" and src.data.startswith(b"%PDF")
+    assert src.headers["X-Frame-Options"] == "SAMEORIGIN" and "inline" in src.headers["Content-Disposition"]
+    assert web.get(f"/api/studio/jobs/{job}/source/F1?download=1").headers["Content-Disposition"].startswith("attachment")
+    assert web.get(f"/api/studio/jobs/{job}/source/F9").status_code == 404
+    assert web.get(f"/api/studio/jobs/{job}/source/..%2F..%2Fx").status_code == 404
     assert web.post(f"/api/studio/jobs/{job}/decision", headers=H, json={"action": "explode"}).status_code == 400
     r = web.post(f"/api/studio/jobs/{job}/decision", headers=H,
                  json={"action": "approve", "edits": [{"file_id": "F1", "title_block": {"revision": "C"}}]})
@@ -122,6 +132,30 @@ def test_job_flow_with_review(web, env, samples):
     assert web.get("/api/studio/graph").get_json()["nodes"]
     ans = web.post("/api/studio/ask", headers=H, json={"question": "DV-1042"}).get_json()
     assert ans["mode"] in {"offline", "empty"} and "suggestions" in ans
+
+
+def test_source_viewer_is_confined_to_the_inbox(web, env):
+    import json
+
+    jobdir = env / "outbox" / "job2"
+    jobdir.mkdir(parents=True)
+    secret = env / "secret.txt"
+    secret.write_text("top secret")
+    inbox = env / "inbox"
+    inbox.mkdir(exist_ok=True)
+    (inbox / "page.html").write_text("<script>alert(1)</script>")
+    (inbox / "link.pdf").symlink_to(secret)
+    files = [{"file_id": "F1", "path": str(secret), "name": "secret.txt"},
+             {"file_id": "F2", "path": str(inbox / "link.pdf"), "name": "link.pdf"},
+             {"file_id": "F3", "path": str(inbox / "page.html"), "name": "page.html"}]
+    (jobdir / "pending.json").write_text(json.dumps({"files": files}))
+    assert web.get("/api/studio/jobs/job2/source/F1").status_code == 404  # outside the inbox
+    assert web.get("/api/studio/jobs/job2/source/F2").status_code == 404  # symlink
+    html = web.get("/api/studio/jobs/job2/source/F3")  # never rendered as a page
+    assert html.status_code == 200 and html.headers["Content-Disposition"].startswith("attachment")
+    assert html.mimetype == "application/octet-stream" and "sandbox" in html.headers["Content-Security-Policy"]
+    txt = web.get("/api/studio/jobs/job2/source/F3?as=text")
+    assert txt.mimetype == "text/plain" and "sandbox" in txt.headers["Content-Security-Policy"]
 
 
 def test_recipes_and_policy(web):
