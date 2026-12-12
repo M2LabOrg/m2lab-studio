@@ -252,3 +252,12 @@ def test_deepen_offers_the_cheaper_of_your_models_first(monkeypatch, tmp_path):
     monkeypatch.setattr("m2lab.models.list_models", lambda outbox: ([{"id": "other/model"}], "cache"))
     assert gd.plan(s, None, None, model="other/model")["model"] == "other/model"
     assert gd.plan(s, None, None, model="made/up")["model"] == "small/flash"  # only models Studio knows
+
+
+def test_graph_never_draws_from_a_bad_position():
+    """A position that is not a number once blanked the whole map (a tree layout with a loop in it)."""
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[2] / "client" / "static" / "studio" / "studio.js").read_text()
+    assert "if (!Number.isFinite(n.x) || !Number.isFinite(n.y)) return;" in src
+    assert 'fg.d3Force("finite", finite)' in src and ".dagNodeFilter((n) => !inLoop.has(n.id))" in src
