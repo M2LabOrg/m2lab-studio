@@ -3578,11 +3578,13 @@
         let r;
         try { r = (await api(`/graph/deepen?${qs}`)).run || {}; } catch { r = {}; }
         if (r.running) {
-          box.innerHTML = `<h3>Deepening…</h3><p class="small">${r.done} of ${r.total} done${r.current ? `. Now reading “${h(r.current)}”` : ""}.</p><progress max="${r.total || 1}" value="${r.done}"></progress>`;
+          box.innerHTML = `<h3>Deepening…</h3><p class="small">${r.done} of ${r.total} done${r.current ? `. Now reading “${h(r.current)}”` : ""}.</p><progress max="${r.total || 1}" value="${r.done}"></progress>
+            <div class="row"><span class="small muted">${r.stop ? "Stopping after this paper…" : ""}</span><span class="spacer"></span><button class="btn sm ghost" type="button" data-stop ${r.stop ? "disabled" : ""} title="Stop after the paper being read now. What is done stays in your graph.">Stop</button></div>`;
+          $("[data-stop]", box).onclick = async () => { try { await api("/graph/deepen", { method: "POST", body: { stop: true } }); } catch (e) { toast(e.message); } };
           setTimeout(tick, 2500);
           return;
         }
-        box.innerHTML = `<h3>Done</h3><p class="small">${r.added || 0} new link${r.added === 1 ? "" : "s"} in your graph: claims, key numbers and concepts. Use the filters to show or hide them.</p>
+        box.innerHTML = `<h3>${r.stopped ? "Stopped" : "Done"}</h3><p class="small">${r.stopped ? `${r.done} of ${r.total} papers read before you stopped. ` : ""}${r.added || 0} new link${r.added === 1 ? "" : "s"} in your graph: claims, key numbers and concepts. Use the filters to show or hide them.</p>
           ${(r.errors || []).length ? `<p class="small">${r.errors.map(h).join("<br>")}</p>` : ""}
           <div class="row"><span class="spacer"></span><button class="btn sm primary" type="button" data-x>Show me</button></div>`;
         $("[data-x]", box).onclick = close;

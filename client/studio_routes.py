@@ -1580,6 +1580,8 @@ def graph_deepen():
     info = gd.plan(s, ledger(), projects(), project, job)
     if request.method == "GET":
         return jsonify({**info, "run": gd.RUN})
+    if data.get("stop"):
+        return jsonify({**info, "run": gd.stop()})
     if gd.RUN.get("running"):
         return jsonify({**info, "run": gd.RUN})
     if not info["can"]:

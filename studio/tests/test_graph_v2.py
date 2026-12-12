@@ -180,3 +180,30 @@ def test_deepen_turns_the_answer_into_linked_facts():
                     ' {"text": "bad "quote" here"}], "numbers": [{"value": "95%", "meaning": "adult survival", "section": "x"}]')
     assert [c["text"] for c in broken["claims"]] == ["Sea ice acts as a lid on the heat"] and broken["numbers"][0]["value"] == "95%"
     assert next(f for f in facts if f["rel"] == "makes_claim")["props"]["page"] == 1
+
+
+def test_deepen_can_be_stopped_between_papers(monkeypatch, tmp_path):
+    import threading
+    from types import SimpleNamespace
+
+    from m2lab import graph_deep as gd
+
+    gate, seen = threading.Event(), []
+    docs = [{"job": f"j{i}", "file": "p.pdf", "title": f"Paper {i}", "chars": 2000, "created": i} for i in range(3)]
+    monkeypatch.setattr(gd, "candidates", lambda *a, **k: docs)
+    monkeypatch.setattr(gd, "deepen_one", lambda s, p, g, d: (seen.append(d["job"]), gate.wait(5), 4)[2])
+    settings = SimpleNamespace(state_dir=tmp_path, model="m")
+    ledger = SimpleNamespace(event=lambda *a, **k: None)
+    gd.start(settings, {}, None, ledger, None)
+    for _ in range(100):  # the first paper is being read
+        if seen:
+            break
+        threading.Event().wait(0.02)
+    gd.stop()
+    gate.set()
+    for _ in range(100):
+        if not gd.RUN["running"]:
+            break
+        threading.Event().wait(0.05)
+    assert seen == ["j0"] and gd.RUN["stopped"] and gd.RUN["added"] == 4
+    assert list(gd._state(settings)) == ["j0/p.pdf"]  # what was read is kept

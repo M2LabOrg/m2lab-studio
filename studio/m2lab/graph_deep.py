@@ -256,6 +256,13 @@ def deepen_one(settings: Settings, policy: dict, graph, d: dict) -> int:
     return graph.add_facts(facts, job_id=d["job"])
 
 
+def stop() -> dict:
+    """Stop after the paper being read now (that one is already paid for, so its links are kept)."""
+    if RUN.get("running"):
+        RUN["stop"] = True
+    return RUN
+
+
 # one run at a time, in the background; the page asks how it is going
 RUN: dict = {"running": False}
 _LOCK = threading.Lock()
@@ -268,12 +275,15 @@ def start(settings: Settings, policy: dict, graph, ledger, projects, project: st
         todo = [d for d in candidates(settings, ledger, projects, project, job)
                 if not _state(settings).get(f"{d['job']}/{d['file']}")]
         RUN.clear()
-        RUN.update(running=True, total=len(todo), done=0, current="", added=0, errors=[], started=time.time())
+        RUN.update(running=True, total=len(todo), done=0, current="", added=0, errors=[], started=time.time(), stop=False)
 
     def work():
         from . import policy as pol
 
         for d in todo:
+            if RUN.get("stop"):  # the person pressed Stop: finish here, keep what is done
+                RUN["stopped"] = True
+                break
             RUN["current"] = d["title"]
             try:
                 n = deepen_one(settings, policy, graph, d)
