@@ -7,7 +7,7 @@ Phone access is **off by default**: the Studio only answers this computer.
 
 1. Turn it on and make the app reachable on your network:
    - Docker: in `.env` set `M2LAB_PHONE_ACCESS=1` and `BIND_ADDRESS=0.0.0.0`, then `make studio`.
-   - Without Docker: `M2LAB_PHONE_ACCESS=1 HOST=0.0.0.0 m2lab studio`.
+   - Without Docker: `M2LAB_PHONE_ACCESS=1 HOST=0.0.0.0 make run-local` (or `... m2lab studio` inside `.venv`).
 2. Find the pairing code: **Settings → Phone** on the computer, the app log
    (`make logs`), or the file `outbox/.state/pairing-code`.
    With Docker, the computer's own browser also counts as a remote device (requests

@@ -8,6 +8,9 @@ lives in [`../client`](../client) and talks to it through `client/studio_routes.
 pip install -e "studio[demo,preview]"   # from the repository root
 ```
 
+Easier: `make run-local` from the repository root sets up `.venv` with Python 3.11+ and everything Studio needs,
+then starts it. Afterwards, `source .venv/bin/activate` gives you the `m2lab` command. See [install](../docs/studio/install.md).
+
 | Command | What it does |
 |---|---|
 | `m2lab studio` | Start the web app (Studio at `/studio`, classic chat at `/`) with the inbox worker |

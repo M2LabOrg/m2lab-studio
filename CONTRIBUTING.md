@@ -50,7 +50,7 @@ Running the app writes your own data into the repository folder: the search inde
 `client/kb_data/`, logs in `client/logs/`, and processed files in `inbox/` and `outbox/`. These hold text
 from the files you indexed, so they must never be committed. They are git-ignored, and two checks back that up:
 
-- `make hooks` (run by `make setup` and `make demo`) turns on a pre-commit hook that refuses databases,
+- `make hooks` (run by `make setup`, `make demo` and `make demo-local`) turns on a pre-commit hook that refuses databases,
   `sessions.json`, uploads, inbox/outbox, logs, `.env`, keys and files over 2 MB.
 - The **No personal data** workflow runs the same check (`make check-data`) on every pull request.
 

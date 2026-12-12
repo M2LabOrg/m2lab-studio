@@ -17,27 +17,22 @@
 
 ---
 
-## Try it in one command
+## Try it on your computer
+
+Open Terminal and run:
 
 ```bash
 git clone https://github.com/M2LabOrg/m2lab-studio.git && cd m2lab-studio
-make demo            # Docker: builds, starts, adds sample files
+make demo-local      # no Docker needed
 ```
 
-Open **http://localhost:5001/studio**. Pick a model (or "No AI for now"), and watch four sample drops get processed:
-a drawing whose title block disagrees with its revision table, a pump assembly whose BOM disagrees with the drawing,
-a DXF, and a supplier note that tries to trick the AI (it gets held for you).
+Studio opens at **http://localhost:5001/studio** with four sample files. Pick a model (or "No AI for now") and watch them
+get processed. The first run takes a few minutes; if Python is missing, it offers to set it up for you. Press Ctrl+C to stop.
 
-<details><summary>Without Docker</summary>
+**Prefer Docker?** Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) ("Apple silicon" on an M-series Mac),
+open it once and wait for *Engine running*. Then open a **new** Terminal window and run `make demo`.
 
-```bash
-python -m venv .venv && . .venv/bin/activate
-pip install -r client/requirements.txt -e "studio[demo,preview]"
-m2lab studio         # opens http://localhost:5001/studio
-```
-
-Or headless: `m2lab demo` watches `./inbox` and writes results to `./outbox`.
-</details>
+Stuck? See [the install guide](docs/studio/install.md).
 
 ## What it does
 

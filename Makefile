@@ -1,46 +1,64 @@
-.PHONY: setup start stop restart logs shell build studio demo hooks check-data
+# Docker Desktop on a Mac may put its `docker` command where an older Terminal window
+# can't see it (~/.docker/bin, or inside the app). Look there too, so `make demo` still works.
+USER_PATH := $(PATH)
+export M2LAB_USER_PATH := $(USER_PATH)
+export PATH := $(PATH):/usr/local/bin:/opt/homebrew/bin:$(HOME)/.docker/bin:/Applications/Docker.app/Contents/Resources/bin
+
+.PHONY: setup start stop restart logs shell build studio demo hooks check-data need-docker run-local demo-local
 
 ## First-time setup: choose model, build image, pull model
-setup: hooks
+setup: hooks need-docker
 	@bash setup.sh
 
 ## Block commits that would add app data, secrets or large files
 hooks:
 	@git config core.hooksPath .githooks 2>/dev/null && echo "Git hooks on: commits are checked for personal data." || true
 
+## Docker targets call this first: explains what to do if Docker is missing or stopped
+need-docker:
+	@scripts/need-docker.sh
+
+## No Docker: set up Python in .venv (first time only) and open Studio at http://localhost:5001/studio
+run-local: hooks
+	@scripts/run-local.sh
+
+## No Docker, with the sample files in the inbox
+demo-local: hooks
+	@scripts/run-local.sh --demo
+
 ## Check the repository for tracked app data (also runs in CI)
 check-data:
 	@scripts/check-no-personal-data.sh
 
 ## Start the application (and Ollama) in the background
-start:
+start: need-docker
 	docker compose up -d
 	@echo ""
 	@echo "App running at http://localhost:5001"
 	@echo "Run 'make logs' to follow output."
 
 ## Stop all containers
-stop:
+stop: need-docker
 	docker compose down
 
 ## Restart the app container only (without re-pulling the model)
-restart:
+restart: need-docker
 	docker compose restart app
 
 ## Follow app logs
-logs:
+logs: need-docker
 	docker compose logs -f app
 
 ## Rebuild the image (after code changes)
-build:
+build: need-docker
 	docker compose build
 
 ## Open a shell inside the running app container
-shell:
+shell: need-docker
 	docker compose exec app /bin/bash
 
 ## M2Lab Studio: build and start, then open http://localhost:5001/studio
-studio:
+studio: need-docker
 	@mkdir -p inbox outbox
 	docker compose up -d --build
 	@echo ""
@@ -48,7 +66,7 @@ studio:
 	@echo "Drop files in ./inbox or drag them onto the page."
 
 ## Studio with sample files already in the inbox
-demo: hooks studio
+demo: hooks need-docker studio
 	@sleep 3
 	docker compose exec app m2lab samples /data/inbox
 	@echo "Sample files added. Watch them at http://localhost:$${PORT:-5001}/studio"

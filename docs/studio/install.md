@@ -1,0 +1,95 @@
+# Installing M2Lab Studio
+
+M2Lab Studio runs on your own computer and opens in your browser at **http://localhost:5001/studio**.
+There are two ways to run it. Both give you the same Studio.
+
+| | Without Docker | With Docker |
+|---|---|---|
+| Best for | A first try, a new Mac | Keeping Studio running in the background |
+| You need | Nothing extra (Python is set up for you) | Docker Desktop or Colima |
+| Start it with | `make demo-local` | `make demo` |
+| Stop it with | Ctrl+C in the Terminal window | `make stop` |
+
+Both work on Apple Silicon (M1 to M4) and Intel Macs, and on Linux. On Windows, use WSL and follow the Linux steps.
+
+## Before you start (Mac)
+
+Open **Terminal** (press Cmd+Space, type *Terminal*, press Return).
+
+If you have never used `git` on this Mac, the first `git` command asks to install the *Command Line Developer Tools*.
+Click **Install** and wait for it to finish (a few minutes). That also installs `make`.
+
+Then download Studio:
+
+```bash
+git clone https://github.com/M2LabOrg/m2lab-studio.git && cd m2lab-studio
+```
+
+## Option 1: without Docker (easiest)
+
+```bash
+make demo-local
+```
+
+The first time, this:
+
+1. Sets up a private copy of Python inside the `m2lab-studio` folder (in `.venv`). Nothing else on your computer changes.
+2. Installs Studio into it (a few minutes, one time only).
+3. Adds four sample files to the `inbox` folder and opens Studio in your browser.
+
+Next time, `make run-local` (without the samples) or `make demo-local` starts in a few seconds.
+To stop Studio, press **Ctrl+C** in the Terminal window.
+
+**If it says Python is missing.** Studio needs Python 3.11, 3.12 or 3.13. A Mac only comes with 3.9, which is too old.
+The script offers to install **uv**, a small free tool that downloads the right Python for Studio only. It needs no
+admin password. You can also install it yourself and run `make demo-local` again:
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+Prefer something else? `brew install python@3.12` with [Homebrew](https://brew.sh), or the installer from
+[python.org](https://www.python.org/downloads/) (choose 3.12), work too.
+
+No `make`? Run the script directly: `scripts/run-local.sh --demo`. Options: `--port 5002` to use another port,
+`--no-browser` to not open the browser.
+
+## Option 2: with Docker
+
+Docker runs Studio in its own sealed box, in the background, and restarts it with your computer.
+
+1. Install one of these:
+   - **Docker Desktop**: [docker.com/products/docker-desktop](https://www.docker.com/products/docker-desktop/).
+     On an M-series Mac, choose **Apple silicon**. Open it once and wait until it says **Engine running**,
+     then open a **new** Terminal window (the old one can't see Docker yet).
+   - **Colima** (free, no app window), with [Homebrew](https://brew.sh):
+     `brew install colima docker docker-compose`, then `colima start`.
+     Homebrew prints one line to add to `~/.docker/config.json` so that `docker compose` works: add it.
+   - **Linux**: [Docker Engine](https://docs.docker.com/engine/install/) with the Compose plugin.
+2. Run:
+
+```bash
+make demo
+```
+
+The first build takes about 5 to 10 minutes. Then open http://localhost:5001/studio.
+`make stop` stops it, `make studio` starts it again, `make logs` shows what it is doing.
+
+If Docker is missing, stopped, or installed where your Terminal window can't see it yet, `make demo` tells you what
+to do instead of failing with a cryptic error.
+
+## Choosing a model
+
+The first time Studio opens, it asks which AI model to use: your own [OpenRouter](https://openrouter.ai) key,
+a model running on your computer (Ollama, LM Studio and others), or **No AI for now**. You can change this later
+in Settings. See [the main README](../../README.md#models).
+
+## Common problems
+
+| What you see | What to do |
+|---|---|
+| `make: docker: No such file or directory` | You have an older copy. Run `git pull`, then `make demo-local` (no Docker), or install Docker (Option 2). |
+| Docker Desktop says *Engine running*, but the Terminal says `docker` isn't found | Open a new Terminal window and try again. Docker Desktop's command only appears in windows opened after it was installed. `make demo` finds it anyway and says how to fix it for good. |
+| *Port 5001 is already in use* | Studio is probably already running: open http://localhost:5001/studio. If it runs in Docker, `make stop` first. Or use another port: `scripts/run-local.sh --port 5002`. |
+| The install stops with an error about a package | Delete the `.venv` folder in `m2lab-studio` and run `make demo-local` again. If it still fails, [open an issue](https://github.com/M2LabOrg/m2lab-studio/issues) and paste the last lines. |
+| `xcrun: error: invalid active developer path` | Run `xcode-select --install`, click Install, then try again. |
