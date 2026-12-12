@@ -828,7 +828,7 @@ path.fcx-mbar.hover { filter: brightness(1.08) saturate(1.1); }
 .ws-ask { position: absolute; right: 8px; top: 30px; display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); background: var(--panel); color: var(--ink-2); border-radius: 99px; padding: 2px 9px; font: inherit; font-size: 12px; cursor: pointer; }
 .ws-ask svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
 .ws-ask:hover { color: var(--ink); border-color: var(--accent-mark); }
-.rj-ask { margin-right: 4px; }
+.rj-ask { margin-right: 4px; border: 1px solid var(--line); }
 .rd-panel table { font-size: 13px; }
 .rd-panel .tabs { overflow-x: auto; flex-wrap: nowrap; }
 
