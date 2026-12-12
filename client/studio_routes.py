@@ -77,15 +77,38 @@ def phone_access_enabled() -> bool:
     return os.environ.get("M2LAB_PHONE_ACCESS", "0") == "1"
 
 
+_LOCAL_NAMES = {"localhost", "127.0.0.1", "::1", "[::1]"}
+
+
+def _host_allowed(host: str) -> bool:
+    """Defeat DNS rebinding: only localhost, IP literals, *.local or names you allow."""
+    name = (host or "").rsplit(":", 1)[0] if not (host or "").startswith("[") else host.split("]")[0] + "]"
+    name = name.lower()
+    if name in _LOCAL_NAMES or name.endswith(".local"):
+        return True
+    try:
+        ipaddress.ip_address(name.strip("[]"))
+        return True
+    except ValueError:
+        pass
+    extra = {h.strip().lower() for h in os.environ.get("M2LAB_ALLOWED_HOSTS", "").split(",") if h.strip()}
+    return name in extra
+
+
+def _paired(cookie: str | None) -> bool:
+    return bool(cookie) and hmac.compare_digest(cookie, _pairing_code())
+
+
 @bp.before_app_request
 def _guard():
+    if not _host_allowed(request.host):
+        return make_response("Unknown host name. Add it to M2LAB_ALLOWED_HOSTS if you use one.", 403)
     # Phone access: any request that is not from this machine must be paired.
     if phone_access_enabled() and not _is_local(request.remote_addr):
         if request.path.startswith("/pair") or request.path in {"/studio/manifest.webmanifest", "/studio/sw.js"} \
                 or request.path.startswith("/static/studio/"):
             return None
-        token = request.cookies.get("m2lab_pair", "")
-        if not hmac.compare_digest(token, _pairing_code()):
+        if not _paired(request.cookies.get("m2lab_pair")):
             return make_response(
                 "This M2Lab Studio needs pairing. Open /pair?code=CODE. The code is in Settings → Phone on the "
                 "computer, in the app log, and in outbox/.state/pairing-code.", 401)
@@ -520,8 +543,29 @@ def start_watcher() -> bool:
     return True
 
 
+def _socketio_guard(inner):
+    """The pairing check for Socket.IO (the classic chat), which bypasses Flask's hooks."""
+    from werkzeug.http import parse_cookie
+
+    def wsgi(environ, start_response):
+        path = environ.get("PATH_INFO", "")
+        if path.startswith("/socket.io"):
+            if not _host_allowed(environ.get("HTTP_HOST", "")):
+                start_response("403 Forbidden", [("Content-Type", "text/plain")])
+                return [b"Unknown host name."]
+            if phone_access_enabled() and not _is_local(environ.get("REMOTE_ADDR")) \
+                    and not _paired(parse_cookie(environ.get("HTTP_COOKIE", "")).get("m2lab_pair")):
+                start_response("401 Unauthorized", [("Content-Type", "text/plain")])
+                return [b"Pairing required."]
+        return inner(environ, start_response)
+
+    return wsgi
+
+
 def register(app) -> None:
     app.register_blueprint(bp)
+    # Wrap outside Flask-SocketIO's middleware so websocket traffic is checked too
+    app.wsgi_app = _socketio_guard(app.wsgi_app)
     # With the debug reloader, only the child process (WERKZEUG_RUN_MAIN) runs the worker.
     if os.environ.get("FLASK_DEBUG", "0") == "1" and os.environ.get("WERKZEUG_RUN_MAIN") != "true":
         return
