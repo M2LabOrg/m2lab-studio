@@ -702,8 +702,16 @@ def upload():
             while dest.exists():
                 dest = target / f"{Path(name).stem}-{i}{Path(name).suffix}"
                 i += 1
-            _move_into(tmp, dest)
+            try:
+                _move_into(tmp, dest)
+            except OSError as e:  # say which file and why, instead of a bare 500
+                log.exception("Could not put %s in the inbox", name)
+                tmp.unlink(missing_ok=True)
+                rejected.append(f"{name}: could not be saved in the inbox folder ({e.strerror or type(e).__name__})")
+                continue
             saved.append(str(dest.relative_to(s.inbox)))
+    if rejected and not saved:
+        return jsonify({"error": "Nothing was added. " + " · ".join(rejected), "saved": [], "rejected": rejected}), 422
     return jsonify({"saved": saved, "rejected": rejected})
 
 
@@ -1028,7 +1036,9 @@ def connections():
 
 @bp.route("/api/studio/pairing")
 def pairing():
-    if not _is_local(request.remote_addr) and not request.cookies.get("m2lab_pair"):
+    # Only the code is secret. With phone access off there is none to show, so answer instead of a 403
+    # (under Docker the Mac's own browser arrives from the bridge address, not from loopback).
+    if phone_access_enabled() and not _is_local(request.remote_addr) and not request.cookies.get("m2lab_pair"):
         abort(403)
     return jsonify({"enabled": phone_access_enabled(), "code": _pairing_code() if phone_access_enabled() else None,
                     "hint": "Set M2LAB_PHONE_ACCESS=1 and HOST=0.0.0.0, then open http://<this-computer's-IP>:5001/pair?code=CODE on your phone."})

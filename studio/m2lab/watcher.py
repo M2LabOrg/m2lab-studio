@@ -31,6 +31,9 @@ from .settings import ALLOWED_EXTENSIONS, Settings, scrub
 log = logging.getLogger("m2lab.inbox")
 
 SETTLE_SECONDS = 2.0
+IN_FLIGHT = ("queued", "extracting", "checking", "thinking", "publishing")
+INTERRUPTED = "Stopped when Studio restarted. It is being run again."
+INTERRUPTED_GONE = "Stopped when Studio restarted. The file is no longer in the inbox."
 IGNORED = re.compile(r"(^\.|^~\$|\.(part|crdownload|tmp|download|swp)$|^Thumbs\.db$|^desktop\.ini$)", re.IGNORECASE)
 
 
@@ -226,6 +229,23 @@ class Inbox:
     def _job_id(name: str, fp: str) -> str:
         return f"{datetime.now():%Y%m%d-%H%M%S}-{_slug(Path(name).stem)}-{fp[:6]}"
 
+    def recover_interrupted(self) -> list[str]:
+        """Jobs that were mid-way when the app stopped would otherwise stay "in progress" forever.
+
+        Mark them failed (with a plain reason) so the next scan of the inbox runs their files
+        again: the fingerprint check ignores failed jobs. Paused reviews are not touched; they
+        resume from their checkpoint.
+        """
+        stuck = []
+        for status in IN_FLIGHT:
+            for job in self.ledger.jobs_with_status(status):
+                again = Path(job["source"]).exists()
+                self.ledger.set_status(job["id"], "failed", INTERRUPTED if again else INTERRUPTED_GONE)
+                stuck.append(job["id"])
+        if stuck:
+            log.info("Running again %d job(s) interrupted by a restart", len(stuck))
+        return stuck
+
     # ── worker ──────────────────────────────────────────────────────────────
     def poll_decisions(self) -> None:
         for job_id, decision in self.ledger.pending_decisions():
@@ -268,6 +288,7 @@ class Inbox:
         observer = Observer()
         observer.schedule(Handler(), str(self.s.inbox), recursive=True)
         observer.start()
+        self.recover_interrupted()
         self.scan_existing()
         log.info("Watching %s → results in %s", self.s.inbox, self.s.outbox)
         try:

@@ -35,3 +35,26 @@ def test_file_limit(env):
         (s.inbox / "many" / f"f{i}.txt").write_text("x")
     files, skipped = safe_entries(s, s.inbox / "many")
     assert len(files) == 3 and skipped
+
+
+def test_jobs_interrupted_by_a_restart_run_again(env):
+    """A job mid-way when the app stopped used to stay "Saving results..." forever."""
+    from m2lab.watcher import Inbox
+
+    s = load_settings()
+    (s.inbox / "paper.txt").write_text("hello")
+    inbox = Inbox(s, pipeline_factory=lambda: None)
+    first = inbox.submit(s.inbox / "paper.txt")
+    inbox.ledger.set_status(first, "publishing")
+    inbox.ledger.create_job("gone-job", str(s.inbox / "deleted.txt"), "deleted.txt", "fp-gone")
+    inbox.ledger.set_status("gone-job", "thinking")
+    inbox.ledger.create_job("paused", str(s.inbox / "paper.txt"), "paper.txt", "fp-paused")
+    inbox.ledger.set_status("paused", "needs_review")
+
+    assert sorted(inbox.recover_interrupted()) == sorted([first, "gone-job"])
+    assert inbox.ledger.get_job(first)["status"] == "failed"
+    assert "run again" in inbox.ledger.get_job(first)["status_detail"]
+    assert "no longer in the inbox" in inbox.ledger.get_job("gone-job")["status_detail"]
+    assert inbox.ledger.get_job("paused")["status"] == "needs_review"  # reviews resume from their checkpoint
+    again = inbox.submit(s.inbox / "paper.txt")  # no longer blocked as "already processed"
+    assert again and inbox.ledger.get_job(again)["status"] == "queued"

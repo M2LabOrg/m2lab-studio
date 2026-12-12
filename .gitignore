@@ -220,5 +220,7 @@ benchmark_indexer.db
 /outbox/
 /m2lab-policy.yaml
 client/kb_data/graph.db
+# The running app's own search index: holds text from the files you indexed. Never commit it.
+client/kb_data/indexer.db
 client/kb_data/sessions.json
 **/.state/
