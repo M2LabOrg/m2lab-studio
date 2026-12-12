@@ -3525,7 +3525,14 @@
       showNode(n.id, { focus: () => fg.zoomToFit(900, 80, (x) => m.near.has(x.id)), link: () => m.startLink(n), reload: opts.reload });
     }
     // follow the box when the window or the side bar changes size
-    const ro = new ResizeObserver(() => { if (box.clientWidth) fg.width(box.clientWidth).height(box.clientHeight); });
+    let refit = 0;
+    const ro = new ResizeObserver(() => {
+      if (!box.clientWidth) return;
+      fg.width(box.clientWidth).height(box.clientHeight);
+      // the window changed size: bring everything back into view, unless a dot is open
+      clearTimeout(refit);
+      refit = setTimeout(() => { if (!m.focus && !m.path) fg.zoomToFit(400, opts.mini ? 20 : 50); }, 250);
+    });
     ro.observe(box);
     m.watch(box, () => { ro.disconnect(); fg._destructor(); });
     return {

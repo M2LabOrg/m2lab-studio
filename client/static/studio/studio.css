@@ -1212,3 +1212,5 @@ ul.lessons li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   #gbox .g-ctl { flex-wrap: wrap; max-width: calc(100% - 20px); }
   #gbox .g-chips { top: auto; bottom: 64px; max-height: 40%; }
 }
+/* when the map is narrow, the kinds list sits under the toolbar instead of beside it */
+@media (max-width: 1100px) { #gbox .g-chips { top: 58px; } }
