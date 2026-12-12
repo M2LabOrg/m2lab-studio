@@ -66,6 +66,17 @@ def write_excel(job: dict, path: Path) -> None:
     for row in ws.iter_rows(min_row=2):
         for c in row:
             c.alignment = Alignment(wrap_text=True, vertical="top")
+    review = job.get("review") or {}
+    verdict_of = {x.get("id"): x.get("review") or {} for x in job["findings"]}
+    if review.get("verdicts") or review.get("markups"):
+        names = {f["file_id"]: f["name"] for f in files}
+        titles = {x.get("id"): x["title"] for x in job["findings"]}
+        rows = [["Issue", "", "", "", titles.get(fid, fid), v.get("verdict", ""), v.get("reason", "")]
+                for fid, v in verdict_of.items() if v]
+        rows += [["Note" if m.get("kind") == "pin" else "Box", names.get(m.get("file_id"), m.get("file_id")), m.get("page"),
+                  f"{round(m.get('x', 0) * 100)}%, {round(m.get('y', 0) * 100)}%", titles.get(m.get("finding_id"), ""), "", m.get("text", "")]
+                 for m in review.get("markups") or []]
+        sheet("Review", ["Kind", "File", "Page", "Position (across, down)", "Issue", "Verdict", "Text"], rows)
     del wb["Sheet"]
     wb.save(path)
 
@@ -118,6 +129,10 @@ def write_report(job: dict, path: Path) -> str:
         if x.get("recommendation"):
             L += [f"**Recommendation:** {x['recommendation']}", ""]
         L += [f"Evidence: {_cite(x['evidence'], ev)}", ""]
+        if x.get("review"):
+            rv = x["review"]
+            L += [f"**Reviewer:** {'agreed' if rv.get('verdict') == 'agree' else 'dismissed'}"
+                  + (f" — {rv['reason']}" if rv.get("reason") else ""), ""]
     if job.get("forecasts"):
         from .forecast.report import _text
 
@@ -135,7 +150,21 @@ def write_report(job: dict, path: Path) -> str:
         L.append("")
     if job.get("review"):
         r = job["review"]
-        L += ["## Human review", "", f"- Decision: **{r.get('action')}**" + (f" — {r['note']}" if r.get("note") else ""), ""]
+        L += ["## Human review", "", f"- Decision: **{r.get('action')}**" + (f" — {r['note']}" if r.get("note") else "")]
+        vs = r.get("verdicts") or []
+        if vs:
+            L.append(f"- Issues agreed: {sum(v.get('verdict') == 'agree' for v in vs)}, dismissed: {sum(v.get('verdict') == 'dismiss' for v in vs)}")
+        marks = r.get("markups") or []
+        if marks:
+            names = {f["file_id"]: f["name"] for f in files}
+            titles = {x.get("id"): x["title"] for x in job["findings"]}
+            L += ["", "### Notes on the pages", ""]
+            for m in marks:
+                about = f" (about: {titles[m['finding_id']]})" if m.get("finding_id") in titles else ""
+                L.append(f"- {names.get(m.get('file_id'), m.get('file_id'))}, page {m.get('page')}, "
+                         f"{'box' if m.get('kind') == 'box' else 'note'} at {round(m.get('x', 0) * 100)}% across, "
+                         f"{round(m.get('y', 0) * 100)}% down: {m.get('text') or '(no text)'}{about}")
+        L.append("")
     L += ["## Files", ""]
     for f in files:
         L.append(f"- `{f['file_id']}` {f['rel_path']} · {f['kind']} · sha256 `{f['sha256'][:12]}`")

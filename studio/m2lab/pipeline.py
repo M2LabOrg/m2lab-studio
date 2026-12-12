@@ -348,9 +348,15 @@ class Pipeline:
                 out_plans[fid] = {**cur, "plan": new, "steps": fplan.describe(new), "edited": True}
                 self.ledger.event(state["job_id"], "forecast_plan", f"You changed the forecast plan for {cur['file']}",
                                   {"file_id": fid, "steps": out_plans[fid]["steps"]})
+        # the reviewer's verdict on each issue, and the notes they put on the pages
+        verdicts = {v["finding_id"]: v for v in decision.get("verdicts", []) or [] if isinstance(v, dict) and v.get("finding_id")}
+        findings = [dict(x, review=verdicts[x["id"]]) if x.get("id") in verdicts else x for x in state["findings"]]
+        markups = [m for m in decision.get("markups", []) or [] if isinstance(m, dict)][:200]
         self.ledger.event(state["job_id"], "review", f"You chose: {decision.get('action', 'approve')}",
-                          {"note": decision.get("note", "")[:500]})
-        return {"files": files, "review": {"action": decision.get("action", "approve"), "note": decision.get("note", "")[:500]},
+                          {"note": decision.get("note", "")[:500], "verdicts": len(verdicts), "markups": len(markups)})
+        return {"files": files, "findings": findings,
+                "review": {"action": decision.get("action", "approve"), "note": decision.get("note", "")[:500],
+                           "verdicts": list(verdicts.values()), "markups": markups},
                 "review_reasons": reasons, "forecast_plans": out_plans}
 
     # ── forecasting ─────────────────────────────────────────────────────────

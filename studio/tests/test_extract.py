@@ -68,3 +68,24 @@ def test_dimension_parser():
     assert {"diameter", "thread", "radius", "linear", "angle"} <= kinds
     thread = next(d for d in dims if d["type"] == "thread")
     assert thread["pitch"] == 1.25
+
+
+def test_pdf_values_get_boxes_on_the_page(samples, tmp_path):
+    """The review studio draws a box where each value was read: fractions of the page, top-left origin."""
+    fx = extract_file(samples / "AC-1042_mounting-bracket.pdf", "F1", tmp_path)
+    tb = fx["title_block"]
+    for k in ("drawing_number", "revision", "material"):
+        box = tb[k]["box"]
+        assert box["page"] == 1
+        assert all(0 <= box[c] <= 1 for c in ("x", "y", "w", "h"))
+    # the title block sits bottom right; "MATERIAL: S355JR" there, not the revision row near the top
+    assert tb["material"]["box"]["x"] > 0.5 and tb["material"]["box"]["y"] > 0.7
+    assert tb["drawing_number"]["box"]["y"] < tb["material"]["box"]["y"]
+    by_id = {e["id"]: e for e in fx["evidence"]}
+    assert by_id[tb["revision"]["evidence"]]["box"] == tb["revision"]["box"]
+    assert any(e.get("box") for e in fx["evidence"] if e["kind"] == "dimension")
+
+
+def test_non_pdf_has_no_boxes(samples, tmp_path):
+    fx = extract_file(samples / "AC-1050_drive-shaft.dxf", "F1", tmp_path)
+    assert not any(e.get("box") for e in fx["evidence"])

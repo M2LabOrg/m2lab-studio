@@ -158,8 +158,10 @@ def studio_page():
 def manifest():
     data = {
         "name": PRODUCT_NAME, "short_name": PRODUCT_NAME.split()[0], "start_url": "/studio", "display": "standalone",
-        "background_color": "#f7f6f2", "theme_color": "#f7f6f2",
-        "icons": [{"src": "/static/studio/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"}],
+        "background_color": "#fbfbfd", "theme_color": "#fbfbfd",
+        "icons": [{"src": "/static/studio/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"},
+                  {"src": "/static/studio/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+                  {"src": "/static/studio/icon-180.png", "sizes": "180x180", "type": "image/png"}],
     }
     resp = make_response(json.dumps(data))
     resp.headers["Content-Type"] = "application/manifest+json"
@@ -260,12 +262,15 @@ def _slim_file(f: dict) -> dict:
     keep = {k: f.get(k) for k in ("file_id", "name", "rel_path", "kind", "size", "page_count", "doc_type",
                                   "doc_type_confidence", "doc_type_rationale", "classified_by", "skill", "previews",
                                   "warnings", "metadata", "entities", "signals")}
-    keep["title_block"] = {k: {"value": v["value"], "evidence": v.get("evidence"), "loc": v.get("loc"), "by": v.get("by", "rules")}
+    keep["title_block"] = {k: {"value": v["value"], "evidence": v.get("evidence"), "loc": v.get("loc"), "by": v.get("by", "rules"),
+                               **({"box": v["box"]} if v.get("box") else {})}
                            for k, v in f.get("title_block", {}).items()}
     for sec in ("dimensions", "bom", "revisions", "notes", "key_facts"):
         keep[sec] = f.get(sec, [])[:500]
     keep["tables"] = [{**t, "rows": t.get("rows", [])[:50]} for t in f.get("tables", [])]
     keep["evidence"] = {e["id"]: e.get("loc", "") for e in f.get("evidence", [])}
+    # where each value sits on its page (fractions of the page), for the boxes in the review studio
+    keep["boxes"] = {e["id"]: e["box"] for e in f.get("evidence", []) if e.get("box")}
     # the readable text of the file, line by line, so the viewer can highlight what a field came from
     keep["evidence_lines"] = [{"id": e["id"], "kind": e.get("kind"), "loc": e.get("loc", ""),
                                "text": str(e.get("text", ""))[:1200]} for e in f.get("evidence", [])[:600]]
@@ -381,6 +386,38 @@ def job_review(job_id):
     return jsonify(row.get("review") or {})
 
 
+def _frac(v) -> float:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return 0.0
+    return min(1.0, max(0.0, x)) if x == x else 0.0  # NaN becomes 0
+
+
+def _review_marks(data: dict) -> tuple[list[dict], list[dict]]:
+    """The reviewer's verdict on each issue and the notes they put on the pages, cleaned and bounded."""
+    verdicts = []
+    for v in (data.get("verdicts") or [])[:200]:
+        if isinstance(v, dict) and v.get("verdict") in {"agree", "dismiss"}:
+            verdicts.append({"finding_id": str(v.get("finding_id", ""))[:60], "verdict": v["verdict"],
+                             "reason": str(v.get("reason", ""))[:300]})
+    markups = []
+    for m in (data.get("markups") or [])[:200]:
+        if not isinstance(m, dict) or m.get("kind") not in {"pin", "box"}:
+            continue
+        try:
+            page = max(1, min(9999, int(m.get("page", 1))))
+        except (TypeError, ValueError):
+            page = 1
+        mk = {"kind": m["kind"], "file_id": str(m.get("file_id", ""))[:10], "page": page,
+              "x": _frac(m.get("x")), "y": _frac(m.get("y")), "text": str(m.get("text", ""))[:300],
+              "finding_id": str(m.get("finding_id", ""))[:60]}
+        if m["kind"] == "box":
+            mk["w"], mk["h"] = _frac(m.get("w")), _frac(m.get("h"))
+        markups.append(mk)
+    return verdicts, markups
+
+
 @bp.route("/api/studio/jobs/<job_id>/decision", methods=["POST"])
 def decision(job_id):
     lg = ledger()
@@ -415,8 +452,9 @@ def decision(job_id):
                                   "changes": [str(c)[:80] for c in (sc.get("changes") or [])[:8]]}
                                  for sc in e["scenarios"][:6] if isinstance(sc, dict)]
         plans[str(fid)] = edit  # the pipeline validates every value against the file's columns
+    verdicts, markups = _review_marks(data)
     lg.put_decision(job_id, {"action": action, "note": str(data.get("note", ""))[:500], "edits": edits,
-                             "forecast_plans": plans})
+                             "forecast_plans": plans, "verdicts": verdicts, "markups": markups})
     lg.event(job_id, "review", "Your decision was sent to the agent", {"action": action})
     return jsonify({"ok": True})
 

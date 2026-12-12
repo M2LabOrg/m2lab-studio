@@ -97,6 +97,8 @@
 
   async function render() {
     stopTimers();
+    main.classList.remove("is-studio");
+    studioJob = null;
     const r = route();
     $$(".nav").forEach((a) => a.toggleAttribute("aria-current", false));
     const navName = r.name === "job" ? "inbox" : r.name;
@@ -329,11 +331,18 @@
     const summary = (result && result.summary) || job.summary || "";
     const showReview = job.status === "needs_review" && job.review;
     const done = TERMINAL.has(job.status);
+    main.classList.toggle("is-studio", !!showReview);
+    studioJob = showReview ? js : null;
+    if (showReview) {
+      main.innerHTML = reviewStudio(js);
+      drawLive(js);
+      bindJob(js);
+      return;
+    }
     main.innerHTML = `
       <a class="back" href="#/inbox">← Inbox</a>
       <h1>${h(job.name)}</h1>
       <p class="row muted"><span class="dot ${h(dotCls)}" aria-hidden="true"></span><span>${h(job.status_text)}</span>${job.mode ? `<span class="chip">${h(job.mode)}</span>` : ""}</p>
-      ${showReview ? reviewCard(job.review, result) : ""}
       ${summary && !(result && result.forecasts && Object.keys(result.forecasts).length) ? `<p class="summary">${h(summary)}</p>` : ""}
       ${forecastCard(job, result)}
       ${done && job.status !== "skipped" ? nextPrompts(job, result) : ""}
@@ -385,51 +394,121 @@
   const TB_FIELDS = ["drawing_number", "title", "revision", "material", "scale", "drawn_by", "date"];
   const DOC_TYPES = ["engineering_drawing", "bill_of_materials", "technical_document", "general_document", "data_file", "time_series", "image", "unknown"];
 
-  function reviewCard(rv, result) {
+  /* ── review studio ─────────────────────────────────────────────────────────
+     While a job waits for a person, its page becomes a studio: pages on the left
+     (like clips in an editor), the page itself in the middle with boxes where
+     each value was read, an inspector on the right, and a bar with the decision.
+     Edits stay in fieldset[data-file] so decide() collects every file's edits. */
+  let studioJob = null;
+  const SEV_ORDER = { critical: 0, major: 1, minor: 2, info: 3 };
+  const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
+
+  function reviewFields(f) {
+    const tb = f.title_block || {};
+    const fields = TB_FIELDS.filter((k) => k in tb || f.doc_type === "engineering_drawing");
+    Object.keys(tb).forEach((k) => { if (!fields.includes(k)) fields.push(k); });
+    return fields;
+  }
+  function fileFindings(js, fid) {
+    const all = (js.data.result && js.data.result.findings) || [];
+    const many = ((js.data.job.review || {}).files || []).length > 1;
+    return all.filter((x) => !many || (x.evidence || []).some((e) => e.startsWith(fid + ":")) || !(x.evidence || []).length)
+      .sort((a, b) => (SEV_ORDER[a.severity] ?? 9) - (SEV_ORDER[b.severity] ?? 9));
+  }
+
+  function reviewStudio(js) {
+    const rv = js.data.job.review;
+    const job = js.data.job;
     const files = rv.files || [];
-    const full = (result && result.files) || [];
+    const full = (js.data.result && js.data.result.files) || [];
     const fileForms = files.map((f, i) => {
       const tb = f.title_block || {};
       const rich = (full.find((x) => x.file_id === f.file_id) || {}).title_block || {};
-      const fields = TB_FIELDS.filter((k) => k in tb || f.doc_type === "engineering_drawing");
-      Object.keys(tb).forEach((k) => { if (!fields.includes(k)) fields.push(k); });
+      const fields = reviewFields(f);
       return `
-        <fieldset class="stack" data-file="${h(f.file_id)}"${i ? " hidden" : ""}>
-          <legend><strong>${h(f.name)}</strong> <span class="muted small">looks like</span>
-            <select data-k="doc_type" aria-label="File type for ${h(f.name)}">${(DOC_TYPES.includes(f.doc_type) ? DOC_TYPES : [f.doc_type, ...DOC_TYPES]).filter(Boolean).map((t) => `<option value="${t}"${t === f.doc_type ? " selected" : ""}>${t.replace(/_/g, " ")}</option>`).join("")}</select>
-          </legend>
-          ${fields.length ? `<div class="rv-fields">${fields.map((k) => `
-            <div class="rv-field">
-              <label class="field small">${h(k.replace(/_/g, " "))}<input type="text" data-k="${h(k)}" value="${h(tb[k] || "")}"></label>
-              ${tb[k] ? `<button class="btn sm ghost where" type="button" data-where="${h(k)}" data-fid="${h(f.file_id)}" aria-label="Show where ${h(k.replace(/_/g, " "))} was read">Show in file</button>` : ""}
-              ${rich[k] && rich[k].loc ? `<span class="tiny muted">${h(rich[k].loc)}</span>` : ""}
-            </div>`).join("")}</div>`
-            : `<p class="small muted">No fields to confirm for this file. Check the file on the left, then approve or reject.</p>`}
+        <fieldset class="st-fields" data-file="${h(f.file_id)}"${i ? " hidden" : ""}>
+          <legend class="sr-only">Values read from ${h(f.name)}</legend>
+          <label class="st-type">Type
+            <select data-k="doc_type" aria-label="File type for ${h(f.name)}">${(DOC_TYPES.includes(f.doc_type) || !f.doc_type ? DOC_TYPES : [f.doc_type, ...DOC_TYPES]).map((t) => `<option value="${t}"${t === f.doc_type ? " selected" : ""}>${t.replace(/_/g, " ")}</option>`).join("")}</select>
+          </label>
+          ${fields.length ? fields.map((k) => {
+            const r = rich[k] || {};
+            const label = k.replace(/_/g, " ");
+            return `
+            <div class="st-field" data-field="${h(k)}" data-fid="${h(f.file_id)}"${r.evidence ? ` data-evid="${h(r.evidence)}"` : ""}>
+              <label class="st-flabel" for="fld-${h(f.file_id)}-${h(k)}">${h(label)}${r.by === "agent" ? ' <span class="st-by">agent</span>' : ""}</label>
+              <div class="st-frow">
+                <input type="text" id="fld-${h(f.file_id)}-${h(k)}" data-k="${h(k)}" value="${h(tb[k] || "")}" autocomplete="off" spellcheck="false">
+                <button class="st-ic" type="button" data-locate="${h(k)}" aria-label="Show where ${h(label)} was read"${tb[k] ? "" : " disabled"}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+                <button class="st-ic st-ok" type="button" data-ok aria-pressed="false" aria-label="${h(label)} looks right"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
+              </div>
+              ${r.loc ? `<span class="st-where">${h(r.loc)}${r.box ? "" : " · place on the page not known"}</span>` : ""}
+            </div>`; }).join("")
+            : `<p class="small muted">No values to confirm for this file. Look through it, then approve or reject.</p>`}
         </fieldset>`;
     }).join("");
     const picker = files.length > 1
-      ? `<div class="seg" role="group" aria-label="File to review">${files.map((x, i) => `<button type="button" data-vfi="${i}" aria-pressed="${i === 0}">${h(x.name)}</button>`).join("")}</div>` : "";
+      ? `<div class="seg st-files" role="group" aria-label="File to review">${files.map((x, i) => `<button type="button" data-vfi="${i}" aria-pressed="${i === (js.vfi || 0)}">${h(x.name)}</button>`).join("")}</div>` : "";
     return `
-      <section class="card review stack" aria-labelledby="rv-h">
-        <h2 id="rv-h">Your review is needed</h2>
-        <ul class="reasons">${(rv.reasons || []).map((x) => `<li>${h(x)}</li>`).join("")}</ul>
-        ${(rv.critical || []).length ? `<p class="small"><span class="sev critical">Critical</span> ${rv.critical.map(h).join(" · ")}</p>` : ""}
-        ${forecastPlanForms(rv.forecast_plans)}
-        ${picker}
-        <div class="rv-split">
-          <div class="viewer" id="viewer" aria-label="The file"></div>
-          <div class="stack rv-form">
-            <h3>What was read</h3>
-            <p class="small muted">Correct anything that is wrong. “Show in file” highlights where each value came from.</p>
-            ${fileForms}
+      <section class="studio" aria-labelledby="st-h">
+        <header class="st-top">
+          <a class="st-back" href="#/inbox" aria-label="Back to the inbox">←</a>
+          <div class="st-name">
+            <h1 id="st-h">${h(job.name)}</h1>
+            <span class="st-state"><span class="dot needs_review" aria-hidden="true"></span>Waiting for your review</span>
           </div>
-        </div>
-        <label class="field">Note for the record (optional)<input type="text" id="rv-note" maxlength="500"></label>
-        <div class="row">
-          <button class="btn primary" id="approve" type="button">${rv.forecast_plans ? "Approve and run the forecast" : "Approve and publish"}</button>
+          ${picker}
+          <span class="spacer"></span>
+          <div class="seg st-views" role="tablist" aria-label="How to view the file" id="st-views"></div>
+          <div class="seg st-tools" role="group" aria-label="Page tools" id="st-tools">
+            <button type="button" data-tool="select" aria-pressed="true" title="Select (V)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4l12 7-5.5 1.5L10 18z"/></svg><span>Select</span></button>
+            <button type="button" data-tool="pin" aria-pressed="false" title="Add a note (N)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10z"/><circle cx="12" cy="11" r="2"/></svg><span>Note</span></button>
+            <button type="button" data-tool="box" aria-pressed="false" title="Draw a box (B)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="1.5" stroke-dasharray="3 2.5"/></svg><span>Box</span></button>
+          </div>
+          <div class="st-zoom" role="group" aria-label="Zoom" id="st-zoom">
+            <button class="st-ic" type="button" data-zoom="-1" aria-label="Zoom out" title="Zoom out (−)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
+            <button class="st-zval" type="button" data-zoom="fit" title="Fit to width (0)" id="st-zval">Fit</button>
+            <button class="st-ic" type="button" data-zoom="1" aria-label="Zoom in" title="Zoom in (+)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12"/></svg></button>
+          </div>
+          <div class="st-file-actions" id="st-fa"></div>
+        </header>
+
+        <nav class="st-strip" id="st-strip" aria-label="Pages"></nav>
+
+        <div class="st-stage" id="viewer" aria-label="The file"></div>
+
+        <aside class="st-inspector" aria-label="Inspector">
+          <section class="st-sec">
+            <h2 class="st-h">Issues <span class="st-count" id="st-icount"></span></h2>
+            <ol class="st-issues" id="st-issues"></ol>
+          </section>
+          ${rv.forecast_plans ? `<section class="st-sec">${forecastPlanForms(rv.forecast_plans)}</section>` : ""}
+          <section class="st-sec">
+            <h2 class="st-h">What was read</h2>
+            <p class="st-hint">Fix anything that is wrong. Click a value to see it on the page, then tick it.</p>
+            ${fileForms}
+          </section>
+          <section class="st-sec">
+            <h2 class="st-h">Your notes <span class="st-count" id="st-mcount"></span></h2>
+            <ol class="st-marklist" id="st-marklist"></ol>
+          </section>
+          <section class="st-sec">
+            <label class="st-flabel st-plain" for="rv-note">Note for the record (optional)</label>
+            <textarea id="rv-note" maxlength="500" rows="2" placeholder="Why you approved or rejected"></textarea>
+          </section>
+          <details class="st-sec st-more"><summary>How it was processed</summary><div id="live"></div></details>
+        </aside>
+
+        <footer class="st-bar">
+          <div class="st-progress" aria-live="polite">
+            <div class="st-meter" aria-hidden="true"><i id="st-meter"></i></div>
+            <span id="st-ptext"></span>
+          </div>
+          <span class="st-keys" aria-hidden="true"><kbd>←</kbd><kbd>→</kbd> pages · <kbd>J</kbd><kbd>K</kbd> issues · <kbd>+</kbd><kbd>−</kbd> zoom</span>
+          <span class="spacer"></span>
           <button class="btn danger" id="reject" type="button">Reject</button>
-          <span class="small muted">Nothing is added to the knowledge base until you approve.</span>
-        </div>
+          <button class="btn primary" id="approve" type="button"><span>Approve</span><span class="st-long">${rv.forecast_plans ? "and run the forecast" : "and publish"}</span></button>
+        </footer>
       </section>`;
   }
 
@@ -501,7 +580,7 @@
       </section>`;
     }).join("");
   }
-  /* ── review viewer: the file itself next to what was read ───────────────── */
+  /* ── the viewer (stage) ──────────────────────────────────────────────── */
   function viewerFile(js) {
     const rv = js.data.job.review || {};
     const ids = (rv.files || []).map((f) => f.file_id);
@@ -511,50 +590,90 @@
   }
   function viewerTabs(f) {
     const tabs = [];
-    if ((f.previews || []).length) tabs.push(["pages", "Preview"]);
-    if (f.viewable) tabs.push(["original", "Original file"]);
+    if ((f.previews || []).length) tabs.push(["pages", "Pages"]);
+    if (f.viewable) tabs.push(["original", "Original"]);
     // spreadsheets open on their table, documents on their text
     if ((f.tables || []).length && /spreadsheet|csv|bill_of_materials|data_file/.test(`${f.kind} ${f.doc_type}`)) tabs.push(["table", "Table"]);
     if ((f.evidence_lines || []).length) tabs.push(["text", "Text"]);
     if ((f.tables || []).length && !tabs.find(([k]) => k === "table")) tabs.push(["table", "Table"]);
-    if (!f.viewable) tabs.push(["original", "Original file"]);
+    if (!f.viewable) tabs.push(["original", "Original"]);
     return tabs;
   }
+  const pageUrl = (js, p) => `/api/studio/jobs/${enc(js.id)}/files/${p.split("/").map(enc).join("/")}`;
+
   function drawViewer(js) {
     const box = $("#viewer");
     if (!box) return;
     const f = viewerFile(js);
+    const strip = $("#st-strip");
+    const views = $("#st-views");
+    const fa = $("#st-fa");
     if (!f) {
-      box.innerHTML = `<p class="muted small">The file preview is not available for this job. Its fields are on the right.</p>`;
+      box.innerHTML = `<div class="st-empty"><p>The file preview is not available for this job. Its values are on the right.</p></div>`;
+      if (strip) strip.innerHTML = "";
       return;
     }
     const tabs = viewerTabs(f);
     if (!js.vtab || !tabs.find(([k]) => k === js.vtab)) js.vtab = tabs[0][0];
     const src = `/api/studio/jobs/${enc(js.id)}/source/${enc(f.file_id)}`;
-    box.innerHTML = `
-      <div class="row viewer-bar">
-        <div class="tabs" role="tablist" aria-label="How to view ${h(f.name)}">${tabs.map(([k, l]) => `<button role="tab" type="button" data-vtab="${k}" aria-selected="${k === js.vtab}">${l}</button>`).join("")}</div>
-        <span class="spacer"></span>
-        ${f.viewable ? `<a class="btn sm ghost" href="${src}" target="_blank" rel="noopener">Open in new tab</a>` : ""}
-        <a class="btn sm ghost" href="${src}?download=1">Download</a>
-      </div>
-      <p class="small muted viewer-status" id="viewer-status" aria-live="polite"></p>
-      <div class="viewer-body" role="tabpanel">${viewerBody(js, f, src)}</div>`;
-    $$("[data-vtab]", box).forEach((b) => b.addEventListener("click", () => { js.vtab = b.dataset.vtab; drawViewer(js); }));
-    applyHighlight(js, f);
+    views.innerHTML = tabs.map(([k, l]) => `<button role="tab" type="button" data-vtab="${k}" aria-selected="${k === js.vtab}" aria-pressed="${k === js.vtab}">${l}</button>`).join("");
+    fa.innerHTML = `${f.viewable ? `<a class="st-ic" href="${src}" target="_blank" rel="noopener" aria-label="Open the original in a new tab" title="Open in new tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5"/></svg></a>` : ""}
+      <a class="st-ic" href="${src}?download=1" aria-label="Download the original" title="Download"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></a>`;
+    $$("[data-vtab]", views).forEach((b) => b.addEventListener("click", () => { js.vtab = b.dataset.vtab; drawViewer(js); }));
+    $("#st-zoom").hidden = js.vtab !== "pages";
+    $("#st-tools").hidden = js.vtab !== "pages";
+    $(".studio")?.classList.toggle("no-strip", js.vtab !== "pages" || !(f.previews || []).length);
+    const pages = f.previews || [];
+    js.page = Math.min(Math.max(1, js.page || 1), Math.max(1, pages.length));
+    // the strip: one thumbnail per page, with a dot for pages that hold values or issues
+    if (strip) {
+      const onPage = {};
+      Object.values(f.boxes || {}).forEach((b) => { onPage[b.page] = (onPage[b.page] || 0) + 1; });
+      strip.hidden = js.vtab !== "pages" || pages.length < 1;
+      strip.innerHTML = pages.map((p, i) => `
+        <button type="button" class="st-thumb" data-page="${i + 1}" aria-current="${i + 1 === js.page}" aria-label="Page ${i + 1}${onPage[i + 1] ? `, ${onPage[i + 1]} values marked` : ""}">
+          <img src="${pageUrl(js, p)}" alt="" loading="lazy">
+          <span class="st-pn">${i + 1}${onPage[i + 1] ? '<i aria-hidden="true"></i>' : ""}</span>
+        </button>`).join("");
+      $$("[data-page]", strip).forEach((b) => b.addEventListener("click", () => goPage(js, +b.dataset.page)));
+    }
+    if (js.closePop) { js.closePop(true); }
+    if (js.vtab === "pages") {
+      box.innerHTML = `
+        <div class="st-canvas" id="st-canvas" tabindex="0" aria-label="Page ${js.page} of ${pages.length}. Use arrow keys for pages, plus and minus to zoom.">
+          <div class="st-page" id="st-page">
+            <img src="${pageUrl(js, pages[js.page - 1])}" alt="Page ${js.page} of ${h(f.name)}" draggable="false">
+            <div class="st-boxes" id="st-boxes"></div>
+            <div class="st-marks" id="st-marks"></div>
+          </div>
+        </div>
+        <div class="st-pager" aria-live="polite">
+          <button class="st-ic" type="button" data-step="-1" aria-label="Previous page"${js.page <= 1 ? " disabled" : ""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+          <span>Page ${js.page} of ${pages.length}${f.page_count > pages.length ? ` (first ${pages.length} of ${f.page_count} shown)` : ""}</span>
+          <button class="st-ic" type="button" data-step="1" aria-label="Next page"${js.page >= pages.length ? " disabled" : ""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+        </div>
+        <p class="st-status" id="viewer-status" aria-live="polite"></p>`;
+      $$("[data-step]", box).forEach((b) => b.addEventListener("click", () => goPage(js, js.page + +b.dataset.step)));
+      const img = $("#st-page img");
+      img.addEventListener("load", () => { applyZoom(js); drawBoxes(js, f); drawMarks(js); }, { once: true });
+      if (img.complete) { applyZoom(js); drawBoxes(js, f); drawMarks(js); }
+      bindPan(js);
+      bindMarkTools(js);
+    } else {
+      box.innerHTML = `<div class="st-doc viewer-body" role="tabpanel">${viewerBody(js, f, src)}</div><p class="st-status" id="viewer-status" aria-live="polite"></p>`;
+      applyHighlight(js, f);
+    }
   }
+
   function viewerBody(js, f, src) {
     switch (js.vtab) {
-      case "pages":
-        return f.previews.map((p, i) => { const u = `/api/studio/jobs/${enc(js.id)}/files/${p.split("/").map(enc).join("/")}`;
-          return `<figure><a href="${u}" target="_blank" rel="noopener" title="Open full size"><img class="preview" alt="Page ${i + 1} of ${h(f.name)}" loading="lazy" src="${u}"></a><figcaption class="tiny muted">Page ${i + 1} · click to open full size</figcaption></figure>`; }).join("");
       case "original":
         if (f.viewable && f.kind === "pdf") return `<iframe class="doc-frame" src="${src}#view=FitH" title="${h(f.name)}"></iframe>
-          <p class="tiny muted">Blank? Some browsers can't show PDFs inside a page: use “Open in new tab”${(f.previews || []).length ? " or the Preview tab" : ""}.</p>`;
+          <p class="tiny muted">Blank? Some browsers can't show PDFs inside a page: use the open-in-new-tab button${(f.previews || []).length ? " or Pages" : ""}.</p>`;
         if (f.viewable) return `<img class="preview" alt="${h(f.name)}" src="${src}">`;
         if (f.kind === "text") return `<iframe class="doc-frame" sandbox src="${src}?as=text" title="${h(f.name)} as plain text"></iframe>`;
         return `<div class="empty small"><p><strong>${h(f.name)}</strong> (${h(f.kind)}, ${h(bytes(f.size || 0))}) can't be shown safely inside the browser.</p>
-          <p class="muted">Use ${(f.evidence_lines || []).length ? "the Text tab" : ""}${(f.evidence_lines || []).length && (f.tables || []).length ? " or " : ""}${(f.tables || []).length ? "the Table tab" : ""}${!(f.evidence_lines || []).length && !(f.tables || []).length ? "Download" : ""} to check what's inside.</p></div>`;
+          <p class="muted">Use ${(f.evidence_lines || []).length ? "Text" : ""}${(f.evidence_lines || []).length && (f.tables || []).length ? " or " : ""}${(f.tables || []).length ? "Table" : ""}${!(f.evidence_lines || []).length && !(f.tables || []).length ? "the download button" : ""} to check what's inside.</p></div>`;
       case "table":
         return f.tables.map((t) => `<p class="small muted">${h(t.name || t.sheet || "Table")} · ${h(t.row_count ?? t.rows.length)} rows${t.rows.length < (t.row_count || 0) ? ` (first ${t.rows.length} shown)` : ""}</p>${table(t.rows.map((r) => (Array.isArray(r) ? Object.fromEntries(r.map((v, i) => [t.columns?.[i] ?? `c${i + 1}`, v])) : r)), t.columns || Object.keys(t.rows[0] || {}))}`).join("");
       default: {
@@ -566,6 +685,118 @@
       }
     }
   }
+
+  // boxes on the page: every located value faintly, the selected one in gold with its label
+  function drawBoxes(js, f) {
+    const layer = $("#st-boxes");
+    if (!layer) return;
+    const boxes = f.boxes || {};
+    const labelOf = {};
+    Object.entries(f.title_block || {}).forEach(([k, v]) => { if (v.evidence) labelOf[v.evidence] = k.replace(/_/g, " "); });
+    const issueEv = new Set(fileFindings(js, f.file_id).flatMap((x) => x.evidence || []));
+    layer.innerHTML = Object.entries(boxes).filter(([, b]) => b.page === js.page).map(([id, b]) => {
+      const pad = 0.004;
+      const cls = ["st-box", id === js.sel ? "on" : "", issueEv.has(id) ? "issue" : ""].join(" ");
+      return `<button type="button" class="${cls}" data-box="${h(id)}" title="${h(labelOf[id] || id)}" aria-label="${h(labelOf[id] || id)} on the page"
+        data-x="${b.x - pad}" data-y="${b.y - pad}" data-w="${b.w + 2 * pad}" data-h="${b.h + 2 * pad}">${id === js.sel ? `<span>${h(labelOf[id] || id.split(":").pop())}</span>` : ""}</button>`;
+    }).join("");
+    // positions are set through the CSSOM (the CSP blocks inline style attributes)
+    $$(".st-box", layer).forEach((el) => {
+      el.style.left = `${el.dataset.x * 100}%`; el.style.top = `${el.dataset.y * 100}%`;
+      el.style.width = `${el.dataset.w * 100}%`; el.style.height = `${el.dataset.h * 100}%`;
+      el.addEventListener("click", () => selectEvidence(js, el.dataset.box, { fromPage: true }));
+    });
+    const on = $(".st-box.on", layer);
+    if (on && js.scrollToSel) { js.scrollToSel = false; centreOn(on); }
+  }
+  function centreOn(el) {
+    const c = $("#st-canvas");
+    if (!c) return;
+    const r = el.getBoundingClientRect(), cr = c.getBoundingClientRect();
+    c.scrollTo({ left: c.scrollLeft + (r.left + r.width / 2) - (cr.left + cr.width / 2), top: c.scrollTop + (r.top + r.height / 2) - (cr.top + cr.height / 2), behavior: "smooth" });
+    el.classList.remove("pulse"); void el.offsetWidth; el.classList.add("pulse");
+  }
+
+  function applyZoom(js) {
+    const page = $("#st-page"), c = $("#st-canvas");
+    if (!page || !c) return;
+    const img = $("img", page);
+    const fit = Math.max(120, c.clientWidth - 48);
+    const fitH = img.naturalWidth ? (c.clientHeight - 48) * img.naturalWidth / img.naturalHeight : fit;
+    const base = window.innerWidth <= 760 ? fit : Math.min(fit, Math.max(fitH, 120));
+    const z = js.zoom || 1;
+    page.style.width = `${Math.round(base * z)}px`;
+    const zv = $("#st-zval");
+    if (zv) zv.textContent = z === 1 ? "Fit" : `${Math.round(z * 100)}%`;
+    c.classList.toggle("can-pan", z > 1 && (js.tool || "select") === "select");
+    c.dataset.tool = js.tool || "select";
+  }
+  function zoomBy(js, dir) {
+    const z = js.zoom || 1;
+    if (dir === "fit") js.zoom = 1;
+    else {
+      const i = ZOOMS.findIndex((v) => v >= z - 1e-6);
+      js.zoom = ZOOMS[Math.min(ZOOMS.length - 1, Math.max(0, i + dir))];
+    }
+    applyZoom(js);
+    if (js.sel) { const on = $(".st-box.on"); if (on) centreOn(on); }
+  }
+  function bindPan(js) {
+    const c = $("#st-canvas");
+    if (!c) return;
+    let drag = null;
+    c.addEventListener("pointerdown", (e) => {
+      if ((js.zoom || 1) <= 1 || (js.tool || "select") !== "select" || e.target.closest(".st-box, .st-mark, .st-pop") || e.button !== 0) return;
+      drag = { x: e.clientX, y: e.clientY, l: c.scrollLeft, t: c.scrollTop };
+      c.setPointerCapture(e.pointerId); c.classList.add("panning");
+    });
+    c.addEventListener("pointermove", (e) => { if (drag) { c.scrollLeft = drag.l - (e.clientX - drag.x); c.scrollTop = drag.t - (e.clientY - drag.y); } });
+    const end = () => { drag = null; c.classList.remove("panning"); };
+    c.addEventListener("pointerup", end); c.addEventListener("pointercancel", end);
+    c.addEventListener("wheel", (e) => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); zoomBy(js, e.deltaY < 0 ? 1 : -1); }, { passive: false });
+  }
+  function goPage(js, p) {
+    const f = viewerFile(js);
+    const n = (f && f.previews || []).length;
+    if (!n || p < 1 || p > n || p === js.page) return;
+    js.page = p;
+    drawViewer(js);
+    announce(`Page ${p} of ${n}`);
+  }
+
+  /* ── selecting a value or an issue ───────────────────────────────────── */
+  function selectEvidence(js, id, opts = {}) {
+    const f = viewerFile(js);
+    if (!f || !id) return false;
+    const box = (f.boxes || {})[id];
+    js.sel = id;
+    $$(".st-field").forEach((el) => el.classList.toggle("on", el.dataset.evid === id && el.dataset.fid === f.file_id));
+    $$(".st-icard").forEach((el) => el.classList.toggle("on", ($(".st-issue", el)?.dataset.evs || "").split(" ").includes(id)));
+    if (box && (f.previews || []).length) {
+      js.hl = null;
+      const redraw = js.vtab !== "pages" || js.page !== box.page;
+      js.vtab = "pages"; js.page = box.page; js.scrollToSel = true;
+      // values are small on a whole page: zoom in to the selection unless the person chose a zoom
+      if ((js.zoom || 1) === 1 && !opts.fromPage) { js.zoom = 2; if (!redraw) applyZoom(js); }
+      if (redraw) drawViewer(js); else drawBoxes(js, f);
+      const st = $("#viewer-status");
+      const loc = (f.evidence || {})[id];
+      if (st) st.textContent = `${labelFor(f, id)} · page ${box.page}${loc && !/^page \d+$/i.test(loc) ? ` · ${loc}` : ""}`;
+      if (opts.fromPage) {
+        const fld = $(`.st-field.on`);
+        if (fld) fld.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      }
+      return true;
+    }
+    // no place on the page: fall back to highlighting it in the text
+    const tb = Object.entries(f.title_block || {}).find(([, v]) => v.evidence === id);
+    return showInViewer(js, f.file_id, { ev: id, value: tb ? tb[1].value : "", loc: (f.evidence || {})[id], label: tb ? tb[0].replace(/_/g, " ") : id });
+  }
+  function labelFor(f, id) {
+    const tb = Object.entries(f.title_block || {}).find(([, v]) => v.evidence === id);
+    return tb ? tb[0].replace(/_/g, " ") : id.split(":").pop();
+  }
+
   /* Highlight a value (or one evidence line) in the shown text, without innerHTML. */
   function markText(root, needle) {
     const n = needle.trim().toLowerCase();
@@ -599,7 +830,7 @@
       const row = $(`[data-evl="${CSS.escape(ev)}"]`, body);
       if (row) { row.classList.add("hl"); row.closest("details")?.setAttribute("open", ""); first = row; }
     }
-    const marks = value && js.vtab !== "pages" && js.vtab !== "original" ? markText(body, value) : [];
+    const marks = value && js.vtab !== "original" ? markText(body, value) : [];
     first = marks[0] || first;
     if (first) first.scrollIntoView({ block: "center", behavior: "smooth" });
     const where = loc ? ` Read from ${loc}.` : "";
@@ -612,35 +843,285 @@
     if (idx >= 0 && idx !== (js.vfi || 0)) selectReviewFile(js, idx);
     const f = viewerFile(js);
     if (!f) return false;
+    if (hl.ev && (f.boxes || {})[hl.ev] && js.vtab !== "text") return selectEvidence(js, hl.ev);
     js.hl = { fid, ...hl };
     const tabs = viewerTabs(f).map(([k]) => k);
     js.vtab = tabs.includes("text") ? "text" : tabs.includes("table") ? "table" : js.vtab;
     drawViewer(js);
-    $("#viewer")?.scrollIntoView({ block: "nearest" });
     return true;
   }
   function selectReviewFile(js, idx) {
     js.vfi = idx;
-    js.hl = null;
-    js.vtab = null;
+    js.hl = null; js.sel = null; js.vtab = null; js.page = 1; js.zoom = 1;
     $$("[data-vfi]").forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.vfi === idx)));
     $$("fieldset[data-file]").forEach((fs, i) => { fs.hidden = i !== idx; });
     drawViewer(js);
+    drawIssues(js);
+    updateProgress(js);
   }
-  function bindReview(js) {
-    if (!$("#viewer")) return;
-    js.vfi = js.vfi || 0;
-    drawViewer(js);
-    $$("[data-vfi]").forEach((b) => b.addEventListener("click", () => selectReviewFile(js, +b.dataset.vfi)));
-    $$("[data-where]").forEach((b) => b.addEventListener("click", () => {
-      const fs = b.closest("fieldset");
-      const k = b.dataset.where;
-      const input = $(`input[data-k="${CSS.escape(k)}"]`, fs);
-      const f = (js.data.result.files || []).find((x) => x.file_id === b.dataset.fid) || {};
-      const tb = (f.title_block || {})[k] || {};
-      showInViewer(js, b.dataset.fid, { value: tb.value || (input && input.defaultValue) || "", ev: tb.evidence, loc: tb.loc, label: k.replace(/_/g, " ") });
+
+  /* ── markup: the reviewer's own notes and boxes on the page ──────────── */
+  function setTool(js, t) {
+    if (!$("#st-tools")) return;
+    js.tool = t;
+    $$("[data-tool]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tool === t)));
+    const c = $("#st-canvas");
+    if (c) { c.dataset.tool = t; c.classList.toggle("can-pan", t === "select" && (js.zoom || 1) > 1); }
+    if (t !== "select") announce(t === "pin" ? "Note tool: click the page to add a note." : "Box tool: drag on the page to draw a box.");
+  }
+  function pageFrac(e) {
+    const r = $("#st-page").getBoundingClientRect();
+    return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
+  }
+  function newMark(js, props) {
+    const f = viewerFile(js);
+    js.marks = js.marks || [];
+    js.markSeq = (js.markSeq || 0) + 1;
+    const cur = (js.issues || [])[js.issueIdx];
+    const m = { n: js.markSeq, file_id: f.file_id, page: js.page, text: "", finding_id: cur && cur.id ? cur.id : "", ...props };
+    js.marks.push(m);
+    return m;
+  }
+  function bindMarkTools(js) {
+    const page = $("#st-page");
+    if (!page) return;
+    let draft = null;
+    page.addEventListener("pointerdown", (e) => {
+      const tool = js.tool || "select";
+      if (tool === "select" || e.button !== 0 || e.target.closest(".st-mark, .st-pop")) return;
+      e.preventDefault(); e.stopPropagation();
+      closePop(js);
+      const p = pageFrac(e);
+      if (tool === "pin") {
+        const m = newMark(js, { kind: "pin", x: p.x, y: p.y });
+        drawMarks(js); openPop(js, m, true);
+        return;
+      }
+      draft = { x0: p.x, y0: p.y, el: document.createElement("div") };
+      draft.el.className = "st-mark box drawing";
+      $("#st-marks").appendChild(draft.el);
+      page.setPointerCapture(e.pointerId);
+    });
+    page.addEventListener("pointermove", (e) => {
+      if (!draft) return;
+      const p = pageFrac(e);
+      Object.assign(draft, { x: Math.min(p.x, draft.x0), y: Math.min(p.y, draft.y0), w: Math.abs(p.x - draft.x0), h: Math.abs(p.y - draft.y0) });
+      placeEl(draft.el, draft);
+    });
+    const end = () => {
+      if (!draft) return;
+      const d = draft; draft = null;
+      d.el.remove();
+      if (!(d.w > 0.008 && d.h > 0.006)) return;
+      const m = newMark(js, { kind: "box", x: d.x, y: d.y, w: d.w, h: d.h });
+      drawMarks(js); openPop(js, m, true);
+    };
+    page.addEventListener("pointerup", end);
+    page.addEventListener("pointercancel", () => { if (draft) { draft.el.remove(); draft = null; } });
+  }
+  function placeEl(el, m) {
+    el.style.left = `${m.x * 100}%`; el.style.top = `${m.y * 100}%`;
+    if (m.w != null) { el.style.width = `${m.w * 100}%`; el.style.height = `${m.h * 100}%`; }
+  }
+  function drawMarks(js) {
+    const layer = $("#st-marks");
+    const f = viewerFile(js);
+    if (!layer || !f) return;
+    const mine = (js.marks || []).filter((m) => m.file_id === f.file_id && m.page === js.page);
+    layer.innerHTML = mine.map((m) => `<button type="button" class="st-mark ${m.kind}${js.openMark === m.n ? " on" : ""}" data-mark="${m.n}"
+      aria-label="Your ${m.kind === "pin" ? "note" : "box"} ${m.n}${m.text ? `: ${h(m.text)}` : ""}" title="${h(m.text || "Note " + m.n)}"><b>${m.n}</b></button>`).join("");
+    $$(".st-mark", layer).forEach((el) => {
+      const m = js.marks.find((x) => x.n === +el.dataset.mark);
+      placeEl(el, m);
+      el.addEventListener("pointerdown", (e) => e.stopPropagation());
+      el.addEventListener("click", (e) => { e.stopPropagation(); openPop(js, m, false); });
+    });
+  }
+  function openPop(js, m, isNew) {
+    closePop(js, true);
+    const page = $("#st-page");
+    if (!page) return;
+    js.openMark = m.n;
+    const issues = (js.issues || []).filter((x) => x.id);
+    const pop = document.createElement("div");
+    pop.className = "st-pop";
+    pop.setAttribute("role", "dialog");
+    pop.setAttribute("aria-label", `Note ${m.n}`);
+    pop.innerHTML = `
+      <div class="st-pop-h"><span class="st-mark-dot">${m.n}</span>${m.kind === "pin" ? "Note" : "Box"} on page ${m.page}</div>
+      <textarea rows="3" maxlength="300" placeholder="What should change here?" aria-label="Note text">${h(m.text)}</textarea>
+      ${issues.length ? `<label class="st-pop-about">About
+        <select aria-label="Which issue this note is about"><option value="">No issue, a general note</option>${issues.map((x) => `<option value="${h(x.id)}"${x.id === m.finding_id ? " selected" : ""}>${h(x.title.length > 60 ? x.title.slice(0, 57) + "…" : x.title)}</option>`).join("")}</select></label>` : ""}
+      <div class="st-pop-row"><button type="button" class="btn sm ghost danger" data-pop="del">Delete</button><span class="spacer"></span><button type="button" class="btn sm primary" data-pop="ok">Done</button></div>`;
+    placeEl(pop, { x: m.x, y: m.y + (m.h || 0) });
+    pop.classList.toggle("left", m.x > 0.6);
+    pop.classList.toggle("up", m.y + (m.h || 0) > 0.7);
+    pop.addEventListener("pointerdown", (e) => e.stopPropagation());
+    page.appendChild(pop);
+    const ta = $("textarea", pop);
+    const save = () => {
+      m.text = ta.value.trim();
+      const sel = $("select", pop);
+      if (sel) m.finding_id = sel.value;
+    };
+    js.closePop = (silent) => { save(); pop.remove(); js.openMark = null; js.closePop = null; if (!silent) { drawMarks(js); drawMarkList(js); drawIssues(js); } };
+    $('[data-pop="ok"]', pop).addEventListener("click", () => { closePop(js); setTool(js, "select"); });
+    $('[data-pop="del"]', pop).addEventListener("click", () => {
+      js.marks = js.marks.filter((x) => x !== m);
+      pop.remove(); js.openMark = null; js.closePop = null;
+      drawMarks(js); drawMarkList(js); drawIssues(js);
+      toast(`${m.kind === "pin" ? "Note" : "Box"} ${m.n} deleted.`);
+    });
+    ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); closePop(js); } if (e.key === "Escape") { e.stopPropagation(); closePop(js); } });
+    drawMarks(js);
+    ta.focus({ preventScroll: true });
+    if (!isNew) centreOn(pop);
+  }
+  function closePop(js, silent) { if (js && js.closePop) js.closePop(silent); }
+  function drawMarkList(js) {
+    const list = $("#st-marklist");
+    if (!list) return;
+    const marks = js.marks || [];
+    const names = Object.fromEntries(((js.data.result && js.data.result.files) || []).map((f) => [f.file_id, f.name]));
+    const many = ((js.data.job.review || {}).files || []).length > 1;
+    $("#st-mcount").textContent = marks.length ? String(marks.length) : "";
+    list.innerHTML = marks.length ? marks.map((m) => `<li><button type="button" class="st-mrow" data-goto="${m.n}">
+        <span class="st-mark-dot">${m.n}</span><span class="st-mtext">${m.text ? h(m.text) : '<em>No text yet</em>'}</span>
+        <span class="st-mwhere">${many ? `${h(names[m.file_id] || "")} · ` : ""}page ${m.page}</span></button></li>`).join("")
+      : `<li class="st-none">Use <strong>Note</strong> or <strong>Box</strong> above the page to mark what should change. Notes go into the report.</li>`;
+    $$("[data-goto]", list).forEach((b) => b.addEventListener("click", () => {
+      const m = marks.find((x) => x.n === +b.dataset.goto);
+      const idx = ((js.data.job.review || {}).files || []).findIndex((x) => x.file_id === m.file_id);
+      if (idx >= 0 && idx !== (js.vfi || 0)) selectReviewFile(js, idx);
+      js.vtab = "pages";
+      if (js.page !== m.page || !$("#st-page")) { js.page = m.page; drawViewer(js); }
+      setTimeout(() => openPop(js, m, false), 60);
     }));
   }
+
+  function drawIssues(js) {
+    const list = $("#st-issues");
+    if (!list) return;
+    const f = viewerFile(js);
+    const rv = js.data.job.review || {};
+    const items = f ? fileFindings(js, f.file_id) : [];
+    js.issues = items;
+    $("#st-icount").textContent = items.length ? String(items.length) : "";
+    js.verdicts = js.verdicts || {};
+    list.innerHTML = items.length ? items.map((x, i) => {
+      const v = js.verdicts[x.id] || {};
+      const nMarks = (js.marks || []).filter((m) => m.finding_id === x.id).length;
+      return `
+      <li class="st-icard${v.verdict ? ` is-${v.verdict}` : ""}${js.issueIdx === i ? " on" : ""}" data-icard="${i}">
+        <button type="button" class="st-issue" data-issue="${i}" data-evs="${h((x.evidence || []).join(" "))}">
+          <span class="sev ${h(x.severity)}">${h(x.severity)}</span>
+          <strong>${h(x.title)}</strong>
+          ${x.detail ? `<span class="st-idetail">${h(x.detail)}</span>` : ""}
+          ${x.recommendation ? `<span class="st-ifix">Suggested fix: ${h(x.recommendation)}</span>` : ""}
+          ${nMarks ? `<span class="st-inotes">${nMarks} note${nMarks > 1 ? "s" : ""} on the page</span>` : ""}
+        </button>
+        ${x.id ? `<div class="st-verdict" role="group" aria-label="Your verdict on this issue">
+          <button type="button" data-verdict="agree" data-fid="${h(x.id)}" aria-pressed="${v.verdict === "agree"}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Agree</button>
+          <button type="button" data-verdict="dismiss" data-fid="${h(x.id)}" aria-pressed="${v.verdict === "dismiss"}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>Dismiss</button>
+        </div>
+        ${v.verdict === "dismiss" ? `<input class="st-reason" type="text" data-reason="${h(x.id)}" maxlength="300" placeholder="Why is it not an issue? (optional)" value="${h(v.reason || "")}" aria-label="Why you dismissed it">` : ""}` : ""}
+      </li>`; }).join("")
+      : `<li class="st-none">${(rv.reasons || []).length ? h(rv.reasons.join(" · ")) : "No issues found. Check the values and approve."}</li>`;
+    $$("[data-issue]", list).forEach((b) => b.addEventListener("click", () => selectIssue(js, +b.dataset.issue)));
+    $$("[data-verdict]", list).forEach((b) => b.addEventListener("click", () => {
+      const cur = js.verdicts[b.dataset.fid] || {};
+      js.verdicts[b.dataset.fid] = cur.verdict === b.dataset.verdict ? {} : { ...cur, verdict: b.dataset.verdict };
+      drawIssues(js);
+      updateProgress(js);
+      if (js.verdicts[b.dataset.fid].verdict === "dismiss") $(`[data-reason="${CSS.escape(b.dataset.fid)}"]`)?.focus();
+    }));
+    $$("[data-reason]", list).forEach((inp) => inp.addEventListener("input", () => {
+      js.verdicts[inp.dataset.reason] = { ...(js.verdicts[inp.dataset.reason] || {}), reason: inp.value };
+    }));
+  }
+  function selectIssue(js, i) {
+    const items = js.issues || [];
+    if (!items.length) return;
+    js.issueIdx = (i + items.length) % items.length;
+    const x = items[js.issueIdx];
+    js.seenIssues = js.seenIssues || new Set();
+    js.seenIssues.add(`${viewerFile(js)?.file_id}:${js.issueIdx}`);
+    $$(".st-icard").forEach((b) => b.classList.toggle("on", +b.dataset.icard === js.issueIdx));
+    $(`.st-icard[data-icard="${js.issueIdx}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    const f = viewerFile(js);
+    const ev = (x.evidence || []).find((e) => (f.boxes || {})[e]) || (x.evidence || [])[0];
+    if (ev) selectEvidence(js, ev);
+    $$(".st-icard").forEach((b) => b.classList.toggle("on", +b.dataset.icard === js.issueIdx));
+    updateProgress(js);
+  }
+
+  function updateProgress(js) {
+    const fs = $$("fieldset[data-file]").find((x) => !x.hidden);
+    const oks = fs ? $$("[data-ok]", fs) : [];
+    const done = oks.filter((b) => b.getAttribute("aria-pressed") === "true").length;
+    const fid = viewerFile(js)?.file_id;
+    const nIss = (js.issues || []).length;
+    const seen = (js.issues || []).filter((x) => (js.verdicts || {})[x.id]?.verdict).length;
+    const total = oks.length + nIss;
+    const got = done + seen;
+    const m = $("#st-meter");
+    if (m) m.style.width = `${total ? Math.round(100 * got / total) : 100}%`;
+    const t = $("#st-ptext");
+    if (t) t.textContent = total ? `${got} of ${total} checked${nIss ? ` · ${seen} of ${nIss} issues decided` : ""}` : "Nothing to check";
+    void fid;
+  }
+
+  function bindReview(js) {
+    if (!$(".studio")) return;
+    js.vfi = js.vfi || 0;
+    drawViewer(js);
+    drawIssues(js);
+    updateProgress(js);
+    $$("[data-vfi]").forEach((b) => b.addEventListener("click", () => selectReviewFile(js, +b.dataset.vfi)));
+    $$("[data-zoom]").forEach((b) => b.addEventListener("click", () => zoomBy(js, b.dataset.zoom === "fit" ? "fit" : +b.dataset.zoom)));
+    $$("[data-tool]").forEach((b) => b.addEventListener("click", () => setTool(js, b.dataset.tool)));
+    setTool(js, js.tool || "select");
+    drawMarkList(js);
+    $$(".st-field").forEach((row) => {
+      const go = () => { if (row.dataset.evid) selectEvidence(js, row.dataset.evid); };
+      $("[data-locate]", row)?.addEventListener("click", () => {
+        if (row.dataset.evid) return selectEvidence(js, row.dataset.evid);
+        const input = $("input[data-k]", row);
+        showInViewer(js, row.dataset.fid, { value: input.value || input.defaultValue, label: row.dataset.field.replace(/_/g, " ") });
+      });
+      $("input[data-k]", row)?.addEventListener("focus", go);
+      $("input[data-k]", row)?.addEventListener("input", (e) => {
+        row.classList.toggle("edited", e.target.value !== e.target.defaultValue);
+      });
+      $("[data-ok]", row)?.addEventListener("click", (e) => {
+        const b = e.currentTarget;
+        b.setAttribute("aria-pressed", String(b.getAttribute("aria-pressed") !== "true"));
+        row.classList.toggle("ok", b.getAttribute("aria-pressed") === "true");
+        updateProgress(js);
+      });
+    });
+  }
+
+  window.addEventListener("resize", () => { if (studioJob && $("#st-page")) applyZoom(studioJob); });
+  // studio keyboard: pages, issues, zoom; never while typing
+  document.addEventListener("keydown", (e) => {
+    const js = studioJob;
+    if (!js || !$(".studio") || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.target.closest("input, textarea, select, [contenteditable]")) { if (e.key === "Escape") e.target.blur(); return; }
+    const k = e.key;
+    if (k === "ArrowRight" || k === "PageDown") { goPage(js, (js.page || 1) + 1); e.preventDefault(); }
+    else if (k === "ArrowLeft" || k === "PageUp") { goPage(js, (js.page || 1) - 1); e.preventDefault(); }
+    else if (k === "j" || k === "J") selectIssue(js, js.issueIdx == null ? 0 : js.issueIdx + 1);
+    else if (k === "k" || k === "K") selectIssue(js, js.issueIdx == null ? 0 : js.issueIdx - 1);
+    else if (k === "+" || k === "=") zoomBy(js, 1);
+    else if (k === "-" || k === "_") zoomBy(js, -1);
+    else if (k === "0") zoomBy(js, "fit");
+    else if (k === "v" || k === "V") setTool(js, "select");
+    else if (k === "n" || k === "N") setTool(js, "pin");
+    else if (k === "b" || k === "B") setTool(js, "box");
+    else if (k === "Escape") { closePop(js); setTool(js, "select"); }
+    else if (k === "a" || k === "A") { $("#approve")?.focus(); toast("Press Enter to approve and publish."); }
+  });
 
   function findingsCard(result) {
     const order = { critical: 0, major: 1, minor: 2, info: 3 };
@@ -773,7 +1254,9 @@
       return e;
     }).filter((e) => Object.keys(e.title_block).length || e.doc_type);
     try {
-      await api(`/jobs/${enc(js.id)}/decision`, { method: "POST", body: { action, edits, note: $("#rv-note")?.value || "", forecast_plans: readForecastPlans() } });
+      const verdicts = Object.entries(js.verdicts || {}).filter(([, v]) => v.verdict).map(([finding_id, v]) => ({ finding_id, verdict: v.verdict, reason: v.reason || "" }));
+      const markups = (js.marks || []).map(({ kind, file_id, page, x, y, w, h: hh, text, finding_id }) => ({ kind, file_id, page, x, y, w, h: hh, text, finding_id }));
+      await api(`/jobs/${enc(js.id)}/decision`, { method: "POST", body: { action, edits, note: $("#rv-note")?.value || "", verdicts, markups, forecast_plans: readForecastPlans() } });
       toast(action === "approve" ? "Approved. Publishing now." : "Rejected. Nothing will be published.");
       $$("#approve, #reject").forEach((b) => { b.disabled = true; });
     } catch (e) { toast(e.message); }
@@ -850,7 +1333,7 @@
   }, true);
 
   // ── graph ─────────────────────────────────────────────────────────────────
-  const COLORS = { drawing: "#1f5f53", part: "#b8641f", file: "#6e6c66", material: "#7a6a12", standard: "#2f5f8f", revision: "#8a4f9e", document: "#3d7a3d" };
+  const COLORS = { drawing: "#c9861f", part: "#b8641f", file: "#6e6c66", material: "#7a6a12", standard: "#2f5f8f", revision: "#8a4f9e", document: "#3d7a3d" };
   const colorOf = (t) => COLORS[t] || "#888";
 
   async function viewGraph() {
@@ -1130,6 +1613,12 @@
         <div class="seg" role="group" aria-label="Provider">${[["openrouter", "OpenRouter"], ["ollama", "Local"], ["none", "No AI"]].map(([v, l]) => `<button type="button" data-prov="${v}" aria-pressed="${(provider === "openai-compatible" ? "ollama" : provider) === v}">${l}</button>`).join("")}</div>
         <div id="provf" class="stack">${providerFields(provider === "openai-compatible" ? "ollama" : provider, s)}</div>
         <div class="row"><button class="btn primary" id="msave" type="button">Save</button><button class="btn" id="mtest" type="button">Test connection</button><span class="small muted" id="mres"></span></div>
+      </div>
+
+      <h2>Appearance</h2>
+      <div class="card stack">
+        <div class="seg" role="group" aria-label="Theme">${[["light", "Light"], ["dark", "Dark"]].map(([v, l]) => `<button type="button" data-theme-set="${v}" aria-pressed="${(window.m2labTheme?.get() || "light") === v}">${l}</button>`).join("")}</div>
+        <p class="small muted">Light is the default. Your choice is kept in this browser.</p>
       </div>
 
       <h2>Inbox</h2>
