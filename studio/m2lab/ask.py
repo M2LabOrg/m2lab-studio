@@ -12,7 +12,6 @@ audit). File content in the context is marked untrusted.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 from . import mcp_bridge

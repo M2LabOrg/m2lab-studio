@@ -24,6 +24,7 @@ import time
 from pathlib import Path
 
 from .extract.receipts import CATEGORIES, parse_amount
+from .outputs import _cell  # values come from photos of paper: never start a spreadsheet formula
 
 UNFILED = "unfiled"
 _LOCK = threading.Lock()
@@ -235,18 +236,11 @@ def _write_csv(t: dict, path: Path) -> None:
         head = [h for _, h in COLUMNS] + ([f"Amount in {t['home_currency']}"] if t["home_currency"] else []) + ["Checked by you"]
         w.writerow(head)
         for it in t["items"]:
-            row = [_csv_safe(it.get(k)) for k, _ in COLUMNS]
+            row = [_cell(it.get(k)) for k, _ in COLUMNS]
             if t["home_currency"]:
                 row.append(it.get("home_amount"))
             row.append("yes" if it["reviewed"] else "no")
             w.writerow(row)
-
-
-def _csv_safe(v):
-    """Values come from photos of paper: never let one start a spreadsheet formula."""
-    if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r"):
-        return "'" + v
-    return v
 
 
 def _write_xlsx(t: dict, path: Path) -> None:
@@ -267,7 +261,7 @@ def _write_xlsx(t: dict, path: Path) -> None:
     for c in ws[4]:
         c.font, c.fill = bold, head_fill
     for it in t["items"]:
-        row = [_csv_safe(it.get(k)) for k, _ in COLUMNS]
+        row = [_cell(it.get(k)) for k, _ in COLUMNS]
         if t["home_currency"]:
             row.append(it.get("home_amount"))
         row.append("yes" if it["reviewed"] else "no")

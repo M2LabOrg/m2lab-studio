@@ -26,9 +26,6 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-NODE_TYPES = {"document", "drawing", "revision", "part", "material", "standard", "assembly", "supplier", "project",
-              "concept", "file"}
-
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS nodes (
     id         TEXT PRIMARY KEY,
@@ -133,10 +130,6 @@ class GraphStore:
             except (KeyError, sqlite3.Error):
                 continue
         return n
-
-    def remove_job(self, job_id: str) -> None:
-        with self._lock, self._conn() as c:
-            c.execute("DELETE FROM edges WHERE job_id=?", (job_id,))
 
     # ── reads ───────────────────────────────────────────────────────────────
     def get_node(self, nid: str) -> dict | None:

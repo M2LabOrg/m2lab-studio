@@ -30,7 +30,6 @@ MAX_PAGES = 300
 MATH_FONT = re.compile(r"(?i)(cmmi|cmsy|cmex|cmbsy|msam|msbm|eufm|rsfs|symbol|math|mtmi|mtsy|mtex|stix|"
                        r"esint|wasy|txmi|txsy|pxmi|pxsy|euler|mathpi|universal|mt extra|lucidanewmath)")
 BOLD_FONT = re.compile(r"(?i)(bold|black|heavy|semibold|demi|-medi|medium|\.b$|cmbx)")
-ITALIC_FONT = re.compile(r"(?i)(ital|oblique|cmti|cmmi|-it\b)")
 BIG_OPS = set("∑∏∐∫∬∭∮⋃⋂⨁⨂⨀")
 MATH_CHARS = set("=+−-×÷±∓·∗∘<>≤≥≠≈≡∼≃∝∞∂∇√∑∏∫∈∉⊂⊆∪∩→←↔⇒⇔∀∃^_|‖′″"
                  "αβγδεϵζηθϑικλμνξπϖρϱσςτυφϕχψωΓΔΘΛΞΠΣΥΦΨΩ")

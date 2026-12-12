@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import copy
 import fnmatch
-import hashlib
 import importlib.util
 import json
 import os
@@ -298,20 +297,6 @@ def fence(text: str, tag: str) -> str:
     return re.sub(rf"<(\s*/?\s*{re.escape(tag)})", r"&lt;\1", text or "", flags=re.I)
 
 
-def redact_openai_messages(messages: list[dict], policy: dict) -> tuple[list[dict], dict[str, int]]:
-    """Redact OpenAI-style chat messages (used by the existing chat)."""
-    total: dict[str, int] = {}
-    out = []
-    for m in messages:
-        m = dict(m)
-        if m.get("role") in {"user", "tool", "system"} and isinstance(m.get("content"), str):
-            m["content"], c = redact_text(m["content"], policy)
-            for k, v in c.items():
-                total[k] = total.get(k, 0) + v
-        out.append(m)
-    return out, total
-
-
 # ── prompt-injection heuristics (files are untrusted) ──────────────────────
 _INJECTION = re.compile(
     r"(?i)(ignore (all|any|the)? ?(previous|prior|above) (instructions|prompts?)|disregard (the|all|your) (rules|instructions)"
@@ -361,10 +346,6 @@ def read_audit(limit: int = 200, path: Path | None = None) -> list[dict]:
         except json.JSONDecodeError:
             pass
     return out
-
-
-def content_digest(text: str) -> str:
-    return hashlib.sha256((text or "").encode()).hexdigest()[:16]
 
 
 # ── per-job budget ──────────────────────────────────────────────────────────

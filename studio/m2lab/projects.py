@@ -155,14 +155,22 @@ class Projects:
 
     def project_for_path(self, path: str | Path) -> str:
         """Which project a file in the inbox belongs to (the first folder that matches)."""
-        try:
-            rel = Path(path).resolve().relative_to(self.inbox.resolve())
-        except (ValueError, OSError):
-            return ALL
-        first = rel.parts[0] if len(rel.parts) > 1 else ""
+        return self.projects_for_paths([path])[0]
+
+    def projects_for_paths(self, paths: list) -> list[str]:
+        """``project_for_path`` for many files at once: one query, one look at the inbox."""
         with self._conn() as c:
-            r = c.execute("SELECT id FROM projects WHERE folder=? AND folder != ''", (first,)).fetchone()
-        return r["id"] if r else ALL
+            by_folder = {r["folder"]: r["id"] for r in c.execute("SELECT id, folder FROM projects WHERE folder != ''")}
+        inbox = self.inbox.resolve()
+        out = []
+        for path in paths:
+            try:
+                rel = Path(path).resolve().relative_to(inbox)
+            except (ValueError, OSError):
+                out.append(ALL)
+                continue
+            out.append(by_folder.get(rel.parts[0], ALL) if len(rel.parts) > 1 else ALL)
+        return out
 
     def move_entry(self, src: str | Path, pid: str) -> Path:
         """Move a dropped file (or dropped folder) into a project's folder, or back to the inbox for "all".
