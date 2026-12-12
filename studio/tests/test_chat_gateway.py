@@ -71,3 +71,28 @@ def test_keys_are_masked_and_kept(gw):
     assert "x" * 10 not in masked and gw.is_masked(masked)
     back = gw.keep_saved_keys({"llm_providers": [{"id": "github_copilot", "api_key": masked}]}, saved)
     assert back["llm_providers"][0]["api_key"] == saved["llm_providers"][0]["api_key"]
+
+
+def test_audit_counts_images_apart_from_text():
+    """Base64 page images were counted as millions of "chars sent"."""
+    from langchain_core.messages import HumanMessage
+
+    from m2lab.llm import _measure
+
+    msg = HumanMessage(content=[{"type": "text", "text": "hello"},
+                                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + "A" * 100000}}])
+    assert _measure([msg, HumanMessage(content="abc")]) == (8, 1)
+
+
+def test_page_images_are_shrunk_before_sending(tmp_path):
+    from PIL import Image
+
+    from m2lab.agent import IMAGE_MAX_SIDE, _image_for_model
+
+    png = tmp_path / "F1-p1.png"
+    Image.effect_noise((2400, 1800), 64).convert("RGB").save(png)
+    mime, data = _image_for_model(png)
+    assert mime == "image/jpeg" and len(data) < png.stat().st_size / 3
+    import io
+
+    assert max(Image.open(io.BytesIO(data)).size) <= IMAGE_MAX_SIDE

@@ -71,6 +71,24 @@ def _redact_content(content: Any, policy: dict, counts: dict[str, int]) -> Any:
     return content
 
 
+def _measure(messages) -> tuple[int, int]:
+    """Characters of text and number of images sent. Base64 image data is not counted as text."""
+    chars = images = 0
+    for m in messages:
+        content = m.content
+        if isinstance(content, list):
+            for block in content:
+                if isinstance(block, dict) and block.get("type") in {"image_url", "image"}:
+                    images += 1
+                elif isinstance(block, dict):
+                    chars += len(str(block.get("text", "")))
+                else:
+                    chars += len(str(block))
+        else:
+            chars += len(str(content))
+    return chars, images
+
+
 class GatewayMiddleware(AgentMiddleware):
     """Every model call goes through the local policy first."""
 
@@ -93,10 +111,10 @@ class GatewayMiddleware(AgentMiddleware):
             if isinstance(m, (HumanMessage, ToolMessage)):
                 m = m.model_copy(update={"content": _redact_content(m.content, self.policy, counts)})
             new_msgs.append(m)
-        chars = sum(len(str(m.content)) for m in new_msgs)
-        return request.override(messages=new_msgs), counts, chars
+        return request.override(messages=new_msgs), counts, _measure(new_msgs)
 
-    def _after(self, response, counts, chars):
+    def _after(self, response, counts, sent):
+        chars, images = sent
         usage = {}
         msgs = getattr(response, "result", None) or []
         msg = msgs[-1] if msgs else (response if isinstance(response, AIMessage) else None)
@@ -104,20 +122,20 @@ class GatewayMiddleware(AgentMiddleware):
             usage = dict(msg.usage_metadata)
         self.budget.after_call(usage.get("input_tokens", 0), usage.get("output_tokens", 0))
         entry = {"job": self.job_id, "provider": self.settings.provider, "model": self.settings.model,
-                 "chars_sent": chars, "redactions": counts, "input_tokens": usage.get("input_tokens"),
+                 "chars_sent": chars, "images_sent": images, "redactions": counts, "input_tokens": usage.get("input_tokens"),
                  "output_tokens": usage.get("output_tokens"), "blocked": False}
         pol.audit(entry, self.policy)
         if counts and self.on_event:
             self.on_event("gateway", f"Gateway redacted {sum(counts.values())} value(s) before sending", counts)
 
     def wrap_model_call(self, request, handler):
-        request, counts, chars = self._prepare(request)
+        request, counts, sent = self._prepare(request)
         response = handler(request)
-        self._after(response, counts, chars)
+        self._after(response, counts, sent)
         return response
 
     async def awrap_model_call(self, request, handler):
-        request, counts, chars = self._prepare(request)
+        request, counts, sent = self._prepare(request)
         response = await handler(request)
-        self._after(response, counts, chars)
+        self._after(response, counts, sent)
         return response

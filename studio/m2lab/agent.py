@@ -429,6 +429,27 @@ def build_agent(model, ctx: JobContext, middleware: list, workspace: Path, extra
     )
 
 
+IMAGE_MAX_SIDE = 1280
+
+
+def _image_for_model(path: Path) -> tuple[str, bytes]:
+    """A page preview as a smaller JPEG. The brief is resent on every agent call, so a 1.9 MB
+    PNG costs 1.9 MB per call; ~1280 px JPEG keeps drawings legible at a tenth of the size."""
+    try:
+        import io
+
+        from PIL import Image
+
+        with Image.open(path) as im:
+            im = im.convert("RGB")
+            im.thumbnail((IMAGE_MAX_SIDE, IMAGE_MAX_SIDE))
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=82, optimize=True)
+        return "image/jpeg", buf.getvalue()
+    except Exception:  # Pillow missing or an odd file: send it as it is
+        return "image/png", path.read_bytes()
+
+
 def _model_reads_images(settings: Settings) -> bool:
     """Page images cost megabytes per call: never send them to a model that is known to be text-only."""
     if settings.provider != "openrouter":
@@ -465,9 +486,10 @@ def build_brief(ctx: JobContext, settings: Settings, max_images: int = 3) -> Hum
             for p in f.get("previews_abs", [])[:2]:
                 if n >= max_images:
                     break
-                data = base64.b64encode(Path(p).read_bytes()).decode()
+                mime, raw = _image_for_model(Path(p))
+                data = base64.b64encode(raw).decode()
                 content.append({"type": "text", "text": f"Image: {f['file_id']} {f['name']} ({Path(p).stem.split('-')[-1]})"})
-                content.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{data}"}})
+                content.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}})
                 n += 1
     return HumanMessage(content=content)
 

@@ -113,6 +113,18 @@ def test_phone_pairing(web, monkeypatch):
     assert web.get("/api/studio/state", environ_base=remote).status_code == 200
 
 
+def test_pairing_status_without_phone_access_is_not_an_error(web):
+    """Under Docker the Mac's own browser comes from the bridge address; with phone access off it got a 403."""
+    docker_bridge = {"REMOTE_ADDR": "172.19.0.1"}
+    r = web.get("/api/studio/pairing", environ_base=docker_bridge)
+    assert r.status_code == 200 and r.get_json()["enabled"] is False and r.get_json()["code"] is None
+
+
+def test_pairing_code_stays_secret_when_phone_access_is_on(web, monkeypatch):
+    monkeypatch.setenv("M2LAB_PHONE_ACCESS", "1")
+    assert web.get("/api/studio/pairing", environ_base={"REMOTE_ADDR": "192.168.1.50"}).status_code in {401, 403}
+
+
 def test_job_flow_with_review(web, env, samples):
     from m2lab.pipeline import Pipeline
     from m2lab.settings import load_settings
@@ -318,3 +330,19 @@ def test_review_markups_and_verdicts_reach_the_report(web, env, samples):
     box = next(r for r in rows if r[0] == "Box")
     assert box[3] == "0%, 100%" and len(box[6]) == 300  # clamped to the page, text capped
     assert not any(r[0] not in {"Kind", "Issue", "Note", "Box"} for r in rows)
+
+
+def test_upload_failure_says_which_file_and_why(web, env, monkeypatch):
+    import errno
+
+    import studio_routes
+
+    def broken(tmp, dest):
+        raise OSError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(studio_routes, "_move_into", broken)
+    data = {"files": [(io.BytesIO(b"%PDF-1.4"), "paper.pdf")]}
+    r = web.post("/api/studio/upload", headers=H, data=data, content_type="multipart/form-data")
+    body = r.get_json()
+    assert r.status_code == 422 and "paper.pdf" in body["error"] and "Permission denied" in body["error"]
+    assert not list((env / "outbox" / ".state" / "uploads").iterdir())

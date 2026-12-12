@@ -1,6 +1,6 @@
 FROM python:3.11-slim
 
-# System dependencies for OpenCV (easyocr), PDF rendering, and build tools
+# System dependencies for OpenCV (easyocr), PDF rendering (with a font, so previews don't warn), and build tools
 RUN apt-get update && apt-get install -y \
     curl \
     git \
@@ -8,6 +8,7 @@ RUN apt-get update && apt-get install -y \
     libgl1 \
     libglib2.0-0 \
     libgomp1 \
+    fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 # Install uv (fast Python package manager used by MCP servers)
