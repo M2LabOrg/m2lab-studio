@@ -143,13 +143,22 @@ class Ledger:
             )
         self.event(job_id, "status", STATUS_TEXT["queued"], {"status": "queued"})
 
-    def seen_fingerprint(self, fingerprint: str) -> str | None:
+    def seen_fingerprint(self, fingerprint: str, folder: str | None = None) -> str | None:
+        """The latest finished or running job for these exact files.
+
+        With ``folder``, only a job whose files sat in that same folder counts: the same file added
+        to a project (another folder) is new work there, not a duplicate of the one in the inbox.
+        """
         with self._conn() as c:
-            row = c.execute(
-                "SELECT id FROM jobs WHERE fingerprint=? AND status NOT IN ('failed', 'cancelled') ORDER BY created_at DESC LIMIT 1",
+            rows = c.execute(
+                "SELECT id, source FROM jobs WHERE fingerprint=? AND status NOT IN ('failed', 'cancelled') "
+                "ORDER BY created_at DESC",
                 (fingerprint,),
-            ).fetchone()
-        return row["id"] if row else None
+            ).fetchall()
+        for row in rows:
+            if folder is None or str(Path(row["source"]).parent) == str(folder):
+                return row["id"]
+        return None
 
     def set_status(self, job_id: str, status: str, detail: str = "") -> None:
         if status not in FINAL:

@@ -82,6 +82,27 @@ def test_project_folder_drops_are_separate_jobs(env, samples):
     assert set(inbox.pending) == {folder / "AC-1042_mounting-bracket.pdf", folder / "notes.txt"}
 
 
+def test_a_file_already_in_the_inbox_is_processed_again_in_a_new_project(env):
+    """It used to be skipped as "already processed", so the new project stayed empty with no message."""
+    from m2lab.ledger import Ledger
+    from m2lab.projects import Projects
+    from m2lab.settings import load_settings
+    from m2lab.watcher import Inbox
+
+    s = load_settings()
+    (s.inbox / "paper.txt").write_text("Cold case: guillemots in the Barents Sea")
+    inbox = Inbox(s, lambda: None, ledger=Ledger(s.ledger_db))
+    first = inbox.submit(s.inbox / "paper.txt")
+    inbox.ledger.set_status(first, "done")
+    assert inbox.submit(s.inbox / "paper.txt") == first  # same place again: still a duplicate
+
+    folder = s.inbox / Projects(s.state_dir / "projects.db", s.inbox).create("Significance")["folder"]
+    shutil.copy(s.inbox / "paper.txt", folder / "paper.txt")
+    in_project = inbox.submit(folder / "paper.txt")
+    assert in_project and in_project != first
+    assert inbox.ledger.get_job(in_project)["source"] == str(folder / "paper.txt")
+
+
 def test_projects_api_and_saved_chats(web, env):
     r = web.post("/api/studio/projects", headers=H, json={"name": "Lisbon trip", "keep_history": True})
     pid = r.get_json()["id"]
