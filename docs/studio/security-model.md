@@ -28,8 +28,13 @@ does not do. Report problems as described in [SECURITY.md](../../SECURITY.md).
 **Prompt injection**
 - File text reaches the model only inside `<file_content untrusted="true">` blocks, with
   instructions to treat it as data.
-- Heuristics flag instruction-like text; such files are held for human review and get a
-  security finding.
+- Heuristics flag instruction-like text (English, plus common French, Spanish and Portuguese
+  phrasings); such files are held for human review and get a security finding. This holds in
+  every recipe, including ones without an approval step (unless review is switched off).
+- `studio/tests/test_prompt_injection.py` hides attacks in PDF (white text), Excel, Word
+  tables, CSV, text and JSON files, checks that ordinary manual wording is not flagged, and
+  plays a model that obeys the attack to check that the agent still cannot leave its folder,
+  read system files or change its playbooks.
 - The agent's tools are least-privilege: it can read the job's extracted content and
   record results. It has no shell (`execute` and `delete` are removed), cannot write its
   own playbooks, and works in a per-job virtual folder. Findings must cite evidence ids
