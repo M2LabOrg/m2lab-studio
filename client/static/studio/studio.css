@@ -71,10 +71,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .nav.mob { display: none; }
 .foot-row { display: flex; align-items: center; gap: 6px; }
 .foot-row .spend-link { flex: 1; min-width: 0; }
-.gear { margin-left: auto; flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; color: var(--muted); }
-.gear svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; transition: transform .4s ease; }
+.gear { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 10px; color: var(--ink-2); text-decoration: none; font-size: 13px; font-weight: 550; }
+.gear svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; transition: transform .5s ease; }
 .gear:hover, .gear:focus-visible { background: var(--sunk); color: var(--ink); }
-.gear:hover svg { transform: rotate(45deg); }
+.gear:hover svg { transform: rotate(60deg); }
 .gear[aria-current="page"] { background: var(--panel); color: var(--ink); box-shadow: var(--shadow); }
 /* spend ring: a small circle that fills as this month's AI spend nears the cap */
 .spend-link { display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin: 0 -10px; border-radius: 10px; color: var(--muted); text-decoration: none; }
@@ -1055,3 +1055,34 @@ ul.lessons li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .rd-recheck .btn { justify-self: start; }
 .rd-recheck.is-resolved { border-color: var(--ok); }
 .rd-recheck .spin { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent-mark); border-radius: 50%; animation: rdspin 1s linear infinite; vertical-align: -1px; }
+
+/* Projects page */
+.pj-head { justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.pj-head h1 { margin: 0; }
+.pj-grid { list-style: none; margin: 0 0 28px; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.pj-card { background: var(--panel); border-radius: 14px; box-shadow: var(--shadow); display: grid; }
+.pj-card.has-review { box-shadow: var(--shadow), inset 3px 0 0 var(--accent-mark); }
+.pj-open { display: grid; gap: 4px; padding: 16px 16px 8px; color: var(--ink); text-decoration: none; border-radius: 14px 14px 0 0; }
+.pj-open:hover, .pj-open:focus-visible { background: var(--sunk); }
+.pj-open strong { font-size: 16px; }
+.pj-acts { display: flex; gap: 14px; padding: 6px 16px 12px; font-size: 13px; }
+.pj-files { list-style: none; margin: 0 0 12px; padding: 0; }
+.pj-file { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.pj-file:last-child { border-bottom: 0; }
+.pj-file a { flex: 1; min-width: 0; display: grid; gap: 2px; color: var(--ink); text-decoration: none; }
+.pj-file a strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
+.pj-facts { display: flex; gap: 12px; font-size: 13px; flex: none; }
+.pj-head .btn { white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+.pj-head .btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+/* Add files: a dashed drop-style row that invites a click */
+.pj-add { width: 100%; display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 1.5px dashed var(--line); border-radius: 12px;
+  background: transparent; color: var(--ink-2); font: inherit; text-align: left; cursor: pointer; transition: border-color .2s, background .2s; }
+.pj-add:hover, .pj-add:focus-visible { border-color: var(--accent-mark); background: var(--accent-soft); color: var(--ink); }
+.pj-add .pj-plus { flex: none; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); }
+.pj-add .pj-plus svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+.pj-add strong { display: block; font-weight: 600; }
+.pj-add small { display: block; color: var(--muted); font-size: 12px; }
+/* Settings sits just above the spend ring, as a labelled item, so it cannot be mistaken for a theme switch */
+.foot-row { flex-direction: column-reverse; align-items: stretch; gap: 2px; }
+.foot-row .gear { margin: 0 -10px; padding: 9px 12px; gap: 12px; font-size: 15px; font-weight: 400; }
+.foot-row .gear svg { width: 20px; height: 20px; }

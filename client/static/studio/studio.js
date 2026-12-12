@@ -195,7 +195,7 @@
     if (!app.spendLoaded) { app.spendLoaded = true; refreshSpend(); }
     const skipped = localStorage.getItem("m2lab.setup") === "skipped";
     if (!app.state.setup_done && !skipped && r.name !== "settings") return viewSetup();
-    const views = { inbox: viewInbox, job: viewJob, scan: viewScan, expenses: viewExpenses, ask: viewAsk, graph: viewGraph, recipes: viewRecipes, settings: viewSettings };
+    const views = { inbox: viewInbox, job: viewJob, scan: viewScan, expenses: viewExpenses, ask: viewAsk, graph: viewGraph, recipes: viewRecipes, settings: viewSettings, projects: viewProjects };
     (views[r.name] || viewInbox)(r);
     document.title = `${({ job: "Result", inbox: "Inbox" })[r.name] || r.name[0].toUpperCase() + r.name.slice(1)} · ${app.state.product}`;
   }
@@ -2926,6 +2926,102 @@
       try { await api(`/projects/${enc(p.id)}`, { method: "DELETE" }); setProject("all"); await loadProjects(); toast("Project removed. Its folder and files are still in your inbox."); render(); }
       catch (err) { toast(err.message); }
     });
+  }
+  // ── projects page: every project at a glance, and one project's files ──────
+  async function viewProjects(r) {
+    await loadProjects();
+    if (r.arg) return viewProject(r.arg);
+    let all = [];
+    try { all = collapseRepeats(await api("/jobs?limit=500")).map((g) => g.job); } catch { /* offline */ }
+    const stats = (pid) => {
+      const js = pid === "all" ? all.filter((j) => !j.project || j.project === "all") : all.filter((j) => j.project === pid);
+      return { n: js.length, review: js.filter((j) => j.status === "needs_review").length, busy: js.filter((j) => RUNNING.has(j.status)).length,
+        last: js.reduce((m, j) => Math.max(m, j.updated_at || j.created_at || 0), 0) };
+    };
+    const card = (pr) => {
+      const st = stats(pr.id);
+      const bits = [`${st.n} file${st.n === 1 ? "" : "s"}`, pr.chats ? `${pr.chats} chat${pr.chats === 1 ? "" : "s"}` : "",
+        st.review ? `${st.review} waiting for you` : "", st.busy ? `${st.busy} being read` : ""].filter(Boolean).join(" · ");
+      return `<li class="pj-card${st.review ? " has-review" : ""}">
+          <a class="pj-open" href="#/projects/${enc(pr.id)}"><strong>${h(pr.builtin ? "Not in a project" : pr.name)}</strong>
+            <span class="small muted">${h(bits)}</span>
+            <span class="small muted">${st.last ? `Last change ${h(ago(st.last))}` : pr.builtin ? "Files in your inbox outside every project" : "No files yet"}</span></a>
+          <div class="pj-acts">
+            <button type="button" class="linkish" data-pj-ask="${h(pr.id)}">Chat</button>
+            <button type="button" class="linkish" data-pj-inbox="${h(pr.id)}">Inbox</button>
+          </div></li>`;
+    };
+    const mine = proj.list.filter((x) => !x.builtin), loose = proj.list.find((x) => x.builtin);
+    main.innerHTML = `
+      <div class="row pj-head"><h1>Projects</h1><button class="btn primary" type="button" id="pj-new"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New project</button></div>
+      <p class="lede">A project keeps a piece of work together: its own files, its chats, and answers that only look at those files.</p>
+      ${mine.length ? `<ul class="pj-grid">${mine.map(card).join("")}</ul>` : `<div class="card"><p>No projects yet. Make one for a piece of work, for example “Pump redesign” or “Seabird papers”, then add files from your inbox.</p></div>`}
+      ${loose ? `<h2>Everything else</h2><ul class="pj-grid">${card(loose)}</ul>` : ""}`;
+    $("#pj-new").addEventListener("click", async () => { const pr = await newProject(); if (pr) location.hash = `#/projects/${enc(pr.id)}`; });
+    $$("[data-pj-ask]").forEach((b) => b.addEventListener("click", () => { setProject(b.dataset.pjAsk); location.hash = "#/ask"; }));
+    $$("[data-pj-inbox]").forEach((b) => b.addEventListener("click", () => { setProject(b.dataset.pjInbox); location.hash = "#/inbox"; }));
+  }
+  async function viewProject(pid) {
+    const pr = proj.list.find((x) => x.id === pid);
+    if (!pr) { main.innerHTML = `<p><a href="#/projects">← Projects</a></p><div class="card"><p>This project no longer exists.</p></div>`; return; }
+    let files = [];
+    try {
+      const js = await api(`/jobs?limit=500${pr.builtin ? "" : `&project=${enc(pr.id)}`}`);
+      files = collapseRepeats(pr.builtin ? js.filter((j) => !j.project || j.project === "all") : js).map((g) => g.job);
+    } catch { /* offline */ }
+    const name = pr.builtin ? "Not in a project" : pr.name;
+    const row = (j) => {
+      const t = docTitle(j.name, j.doc && j.doc.title), busy = RUNNING.has(j.status);
+      return `<li class="pj-file"><a href="#/job/${enc(j.id)}" title="${h(j.name)}"><strong>${h(t)}</strong>
+          <span class="small muted">${h(j.status_text || j.status)} · ${h(ago(j.updated_at || j.created_at))}</span></a>
+          ${busy ? "" : `<span class="pj-facts"><button type="button" class="linkish" data-move="${h(j.id)}" data-title="${h(t)}">Move</button>
+          ${pr.builtin ? "" : `<button type="button" class="linkish" data-unlink="${h(j.id)}" aria-label="Remove ${h(t)} from this project">Remove</button>`}</span>`}</li>`;
+    };
+    main.innerHTML = `
+      <p class="small"><a href="#/projects">← Projects</a></p>
+      <div class="row pj-head"><h1>${h(name)}</h1>
+        <div class="row"><button class="btn primary" type="button" id="pj-chat">Chat about it</button><button class="btn" type="button" id="pj-inbox">Show in Inbox</button></div></div>
+      <p class="lede">${pr.builtin ? "Files in your inbox that are not in any project." : `Folder: <span class="mono">${h((app.state.settings.inbox_label || app.state.settings.inbox) + "/" + pr.folder)}</span>`}</p>
+      <h2>Files <span class="st-count">${files.length || ""}</span></h2>
+      <div class="card">${files.length ? `<ul class="pj-files">${files.map(row).join("")}</ul>` : `<p class="muted">No files yet.</p>`}
+        ${pr.builtin ? "" : `<button class="pj-add" type="button" id="pj-add"><span class="pj-plus"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span>
+          <span><strong>Add files from your inbox</strong><small>Pick files Studio has already read. They move into this project's folder.</small></span></button>
+        <p class="small muted">Removing a file only takes it out of the project. It stays in your inbox with its results.</p>`}</div>
+      ${pr.builtin ? "" : `<h2>Settings</h2>
+      <div class="card stack">
+        <label class="small"><input type="checkbox" id="pj-keep"${pr.keep_history ? " checked" : ""}> Save new chats in this project</label>
+        <div class="row"><button class="btn sm ghost" type="button" id="pj-rename">Rename</button><button class="btn sm danger" type="button" id="pj-del">Remove project</button></div>
+        <p class="small muted">Removing a project deletes its chats. Its folder and files stay in your inbox.</p>
+      </div>`}`;
+    const again = () => viewProject(pid);
+    $("#pj-chat").addEventListener("click", () => { setProject(pid); location.hash = "#/ask"; });
+    $("#pj-inbox").addEventListener("click", () => { setProject(pid); location.hash = "#/inbox"; });
+    $$("[data-move]").forEach((b) => b.addEventListener("click", async () => { if (await moveJob(b.dataset.move, b.dataset.title, pid)) { await loadProjects(); again(); } }));
+    $$("[data-unlink]").forEach((b) => b.addEventListener("click", () => armConfirm(b, "Remove it?", async () => {
+      try { await api(`/jobs/${enc(b.dataset.unlink)}/move`, { method: "POST", body: { project: "all" } }); toast("Removed from the project. The file is still in your inbox."); }
+      catch (err) { toast(err.message); }
+      again();
+    })));
+    $("#pj-add")?.addEventListener("click", async () => {
+      const ids = await pickFiles(pr);
+      let ok = 0;
+      for (const id of ids) { try { await api(`/jobs/${enc(id)}/move`, { method: "POST", body: { project: pr.id } }); ok++; } catch (err) { toast(err.message); } }
+      if (ok) toast(`Added ${ok} file${ok > 1 ? "s" : ""} to “${pr.name}”.`);
+      again();
+    });
+    $("#pj-keep")?.addEventListener("change", async (e) => {
+      try { await api(`/projects/${enc(pid)}`, { method: "POST", body: { keep_history: e.target.checked } }); await loadProjects(); toast(e.target.checked ? "New chats will be saved." : "New chats won't be saved."); }
+      catch (err) { toast(err.message); }
+    });
+    $("#pj-rename")?.addEventListener("click", async () => {
+      const nm = await askText("Rename project", "", "Rename", pr.name);
+      if (!nm) return;
+      try { await api(`/projects/${enc(pid)}`, { method: "POST", body: { name: nm } }); await loadProjects(); again(); } catch (err) { toast(err.message); }
+    });
+    $("#pj-del")?.addEventListener("click", (e) => armConfirm(e.currentTarget, "Click again: chats are deleted, files stay", async () => {
+      try { await api(`/projects/${enc(pid)}`, { method: "DELETE" }); if (proj.id === pid) setProject("all"); await loadProjects(); toast("Project removed. Its folder and files are still in your inbox."); location.hash = "#/projects"; }
+      catch (err) { toast(err.message); }
+    }));
   }
   /* Choose files from the inbox (or other projects) to add to this project. Resolves to job ids. */
   async function pickFiles(p) {
