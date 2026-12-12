@@ -1,0 +1,46 @@
+# M2Lab Studio policy: copy to m2lab-policy.yaml (or edit it in Studio → Settings).
+# Every AI call, from the inbox agent and from the chat, is checked against this file.
+version: 1
+
+# standard: the rules below apply
+# local-only: only models on this computer (Ollama) are ever called
+# offline: no AI at all (extraction, rule checks and search still work)
+mode: standard
+
+providers:
+  allow: [openrouter, ollama, openai-compatible, copilot]
+  block: []
+
+models:
+  allow: []              # empty = any model. Example: ["anthropic/*", "openai/gpt-5*"]
+  block: ["*:free"]      # free endpoints may log or train on your prompts
+
+# Sent to OpenRouter with every request, and enforced by OpenRouter too
+openrouter:
+  data_collection: deny  # never route to providers that store or train on prompts
+  zdr: true              # zero data retention endpoints only
+  allow_fallbacks: true
+  only: []               # e.g. [anthropic, amazon-bedrock]
+  ignore: []
+
+# Hidden before anything leaves this computer (replaced by [REDACTED-...])
+redaction:
+  pii: true              # emails, phone numbers, IDs, IBANs, card numbers ...
+  secrets: true          # API keys, tokens, passwords, private keys
+  custom_patterns: []    # your own regular expressions, e.g. ["PROJECT-ATLAS-\\d+"]
+
+limits:
+  max_calls_per_job: 60
+  max_input_tokens_per_job: 600000
+  max_output_tokens_per_call: 4096
+
+# Rules by path inside the inbox (glob patterns)
+folders:
+  - match: "confidential/**"
+    local_only: true     # only local models for these files
+  - match: "hr/**"
+    block_llm: true      # never sent to any AI
+
+audit:
+  enabled: true          # one line per call in outbox/.state/llm-audit.jsonl
+  log_content: false     # never log prompt or answer text

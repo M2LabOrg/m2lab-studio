@@ -1,17 +1,27 @@
 # Security Policy
 
-## Supported Versions
+## Reporting a vulnerability
 
-Use this section to tell people about which versions of your project are
-currently being supported with security updates.
+Please report vulnerabilities privately to **mmeclimate@gmail.com**. Include steps
+to reproduce and the version or commit. Please do not open public issues for
+security problems.
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 5.1.x   | :white_check_mark: |
-| 5.0.x   | :x:                |
-| 4.0.x   | :white_check_mark: |
-| < 4.0   | :x:                |
+## Supported versions
 
-## Reporting a Vulnerability
+Security fixes go to the latest release on `main`.
 
-Report vulnerabilities to mmeclimate@gmail.com
+## How M2Lab Studio is protected
+
+M2Lab Studio treats every dropped file as untrusted, runs the agent with
+least-privilege tools and no shell, checks every AI call against a local policy
+(redaction, allowed models, local-only folders, budgets, audit log), and listens
+on localhost by default. The full threat model, and its limits, are in
+[docs/studio/security-model.md](docs/studio/security-model.md).
+
+## Use at your own risk
+
+This software is free and provided "as is", without warranty of any kind (see
+[LICENSE](LICENSE), sections 7 and 8). AI output can be wrong. You are responsible
+for checking results before relying on them, for the data you choose to send to
+third-party AI providers, and for complying with their terms and with the law that
+applies to your data.

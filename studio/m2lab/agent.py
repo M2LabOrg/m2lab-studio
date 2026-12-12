@@ -463,6 +463,23 @@ def build_brief(ctx: JobContext, settings: Settings, max_images: int = 3) -> Hum
     return HumanMessage(content=content)
 
 
+def _optional_tracers() -> list:
+    """Langfuse tracing, only if the user installed it and set all LANGFUSE_* variables.
+
+    Note: traces contain the (already redacted) prompts and answers. They go to the
+    Langfuse server you configure, which may be your own self-hosted instance.
+    """
+    import os
+
+    if not all(os.environ.get(k) for k in ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_HOST")):
+        return []
+    try:
+        from langfuse.langchain import CallbackHandler
+    except ImportError:
+        return []
+    return [CallbackHandler()]
+
+
 def run_agent(ctx: JobContext, settings: Settings, policy: dict, workspace: Path, rel_path: str | None = None,
               model=None, extra_tools: list | None = None) -> dict:
     """Run the agent for one job. Returns what it produced. Raises PolicyViolation if blocked."""
@@ -473,7 +490,8 @@ def run_agent(ctx: JobContext, settings: Settings, policy: dict, workspace: Path
     model = model or make_model(settings, policy)
     agent = build_agent(model, ctx, [gateway], workspace, extra_tools)
     brief = build_brief(ctx, settings)
-    config = {"recursion_limit": max(25, settings.max_agent_steps * 2), "callbacks": [TraceHandler(ctx.on_event)],
+    callbacks = [TraceHandler(ctx.on_event), *_optional_tracers()]
+    config = {"recursion_limit": max(25, settings.max_agent_steps * 2), "callbacks": callbacks,
               "configurable": {"thread_id": f"{ctx.job_id}-agent"}}
     asyncio.run(agent.ainvoke({"messages": [brief]}, config=config))
     return {"classifications": ctx.classifications, "corrections": ctx.corrections, "facts": ctx.facts,

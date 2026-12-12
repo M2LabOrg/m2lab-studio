@@ -220,6 +220,12 @@ def save_setup(outbox: Path, data: dict) -> None:
     state = outbox / ".state"
     state.mkdir(parents=True, exist_ok=True)
     current = _read_file_settings(outbox)
+    # A saved key only ever goes to the server it was entered for: if the provider or
+    # server address changes and no new key is given, forget the old key.
+    if not data.get("api_key") and current.get("api_key") and (
+            ("provider" in data and data["provider"] != current.get("provider"))
+            or ("base_url" in data and (data["base_url"] or "") != (current.get("base_url") or ""))):
+        current.pop("api_key", None)
     for k, v in data.items():
         if k not in allowed:
             continue

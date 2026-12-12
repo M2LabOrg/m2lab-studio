@@ -107,6 +107,7 @@ def test_job_flow_with_review(web, env, samples):
     detail = web.get(f"/api/studio/jobs/{job}").get_json()
     assert any(e["kind"] == "step" for e in detail["events"])
     assert detail["job"]["review"]["files"][0]["title_block"]["revision"] == "B"
+    assert any(k.startswith("F1:TB") for k in detail["job"]["review"]["files"][0]["evidence"])
     # while waiting, the reviewer can see the file and what was read from it
     assert detail["result"]["pending"] is True
     f1 = detail["result"]["files"][0]
@@ -172,3 +173,76 @@ def test_recipes_and_policy(web):
     assert web.get("/api/studio/policy").get_json()["policy"]["mode"] == "local-only"
     p["mode"] = "yolo"
     assert web.post("/api/studio/policy", headers=H, json={"policy": p}).status_code == 400
+
+
+def test_dns_rebinding_host_rejected(web):
+    assert web.get("/api/studio/state", headers={"Host": "evil.example.com"}).status_code == 403
+    assert web.get("/api/studio/state", headers={"Host": "192.168.1.20:5001"}).status_code == 200
+    assert web.get("/api/studio/state", headers={"Host": "my-mac.local:5001"}).status_code == 200
+
+
+def test_socketio_needs_pairing_when_phone_access_on(env, monkeypatch):
+    import studio_routes
+
+    monkeypatch.setenv("M2LAB_PHONE_ACCESS", "1")
+    seen = []
+    inner = lambda environ, start: seen.append(environ["PATH_INFO"]) or start("200 OK", []) or [b"ok"]  # noqa: E731
+    app = studio_routes._socketio_guard(inner)
+    status = []
+    start = lambda s, h: status.append(s)  # noqa: E731
+    base = {"PATH_INFO": "/socket.io/", "HTTP_HOST": "192.168.1.5:5001", "REMOTE_ADDR": "192.168.1.50"}
+    app(dict(base), start)
+    assert status[-1].startswith("401") and not seen
+    code = studio_routes._pairing_code()
+    app({**base, "HTTP_COOKIE": f"m2lab_pair={code}"}, start)
+    assert status[-1].startswith("200") and seen
+    app({**base, "REMOTE_ADDR": "127.0.0.1"}, start)
+    assert status[-1].startswith("200")
+
+
+def test_saved_key_not_sent_to_a_new_server(web, env):
+    import json
+
+    saved = env / "outbox" / ".state" / "settings.json"
+    web.post("/api/studio/setup", headers=H, json={"provider": "openrouter", "api_key": "sk-or-v1-" + "c" * 40})
+    assert json.loads(saved.read_text())["api_key"]
+    web.post("/api/studio/setup", headers=H, json={"provider": "openrouter", "model": "openai/gpt-5-mini"})
+    assert json.loads(saved.read_text())["api_key"]  # same provider: key kept
+    web.post("/api/studio/setup", headers=H, json={"provider": "openai-compatible", "base_url": "http://attacker.example"})
+    assert "api_key" not in json.loads(saved.read_text())
+
+
+def test_forecast_review_and_downloads(web, env):
+    """Forecast plan shows in the review, edits reach the pipeline, outputs are served with a strict CSP."""
+    from m2lab.forecast.samples import generate
+    from m2lab.pipeline import Pipeline
+    from m2lab.settings import load_settings
+    from m2lab.watcher import Inbox
+
+    s = load_settings()
+    folder = s.inbox / "forecast"
+    made = generate(folder)
+    pipe = Pipeline(s)
+    inbox = Inbox(s, lambda: pipe, ledger=pipe.ledger)
+    job = inbox.submit(made[0])
+    inbox.work_once()
+    detail = web.get(f"/api/studio/jobs/{job}").get_json()
+    plans = detail["job"]["review"]["forecast_plans"]
+    (fid, fp), = plans.items()
+    assert fp["plan"]["target"] == "units" and fp["steps"]
+    r = web.post(f"/api/studio/jobs/{job}/decision", headers=H, json={
+        "action": "approve", "forecast_plans": {fid: {"horizon": "4", "hierarchy": [], "drivers": ["price"],
+                                                      "scenarios": [{"name": "Up", "changes": ["price +5%"]}]},
+                                                "../x": {"horizon": 1}}})
+    assert r.status_code == 200
+    inbox.poll_decisions()
+    inbox.work_once()
+    detail = web.get(f"/api/studio/jobs/{job}").get_json()
+    fc = detail["result"]["forecasts"][fid]
+    assert detail["job"]["status"] == "done" and fc["horizon"] == 4 and fc["scenarios"][0]["name"] == "Up"
+    page = web.get(f"/api/studio/jobs/{job}/files/{fc['outputs']['html']}")
+    assert page.status_code == 200 and "script-src" not in page.headers["Content-Security-Policy"]
+    assert "default-src 'none'" in page.headers["Content-Security-Policy"]
+    assert web.get(f"/api/studio/jobs/{job}/files/{fc['outputs']['chart']}").status_code == 200
+    assert web.get(f"/api/studio/jobs/{job}/files/forecast/F1/../../result.json").status_code == 404
+    assert web.get(f"/api/studio/jobs/{job}/files/forecast/F1/secret.txt").status_code == 404

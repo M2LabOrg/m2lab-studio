@@ -35,6 +35,13 @@ STEPS: dict[str, dict] = {
                "about": "Writes a cited report, an Excel workbook and JSON for each drop."},
     "knowledge": {"title": "Add to knowledge base", "worker": "Indexer MCP server", "icon": "book",
                   "about": "Makes the content searchable with citations in chat."},
+    "forecast_plan": {"title": "Plan the forecast", "worker": "Forecasting agent", "icon": "chart",
+                      "about": "Finds the dates and numbers, then proposes what to forecast, how far ahead, which models to "
+                               "test, the hierarchy, the drivers and what-if scenarios. You approve or change the plan.",
+                      "params": {"target": "", "horizon": 0, "scenarios": []}},
+    "forecast": {"title": "Backtest and forecast", "worker": "Forecast harness", "icon": "chart",
+                 "about": "Tests every model on past periods, keeps the most accurate, forecasts with ranges, makes the "
+                          "hierarchy add up, measures drivers, runs the scenarios and explains the result with citations."},
     "graph": {"title": "Link in knowledge graph", "worker": "Graph MCP server", "icon": "graph",
               "about": "Connects drawings, parts, revisions, materials and standards across all your files."},
 }
@@ -75,6 +82,14 @@ TEMPLATES: list[dict] = [
                   {"id": "export"}, {"id": "knowledge"}],
     },
     {
+        "id": "forecast", "name": "Forecast and plan", "builtin": True,
+        "description": "Dated numbers (sales, demand, volumes, KPIs): backtested forecast with ranges, model comparison, "
+                       "hierarchy that adds up, driver effects and what-if scenarios. You approve the plan first.",
+        "match": ["forecast/**", "forecasts/**", "planning/**"],
+        "steps": [{"id": "read"}, {"id": "privacy"}, {"id": "checks"}, {"id": "forecast_plan"},
+                  {"id": "approval", "params": {"when": "always"}}, {"id": "forecast"}, {"id": "export"}, {"id": "knowledge"}],
+    },
+    {
         "id": "index-only", "name": "Index only (no AI)", "builtin": True,
         "description": "Nothing leaves your machine. Extract, check and index for search.",
         "match": ["private/**"],
@@ -111,7 +126,25 @@ def normalize(recipe: dict) -> dict:
             params["local_only"] = bool(params.get("local_only", False))
         if sid == "approval" and params.get("when") not in {"auto", "always"}:
             params["when"] = "auto"
+        if sid == "forecast_plan":
+            params["target"] = str(params.get("target") or "")[:60]
+            try:
+                params["horizon"] = max(0, min(int(params.get("horizon") or 0), 500))
+            except (TypeError, ValueError):
+                params["horizon"] = 0
+            params["scenarios"] = [str(x)[:80] for x in (params.get("scenarios") or []) if str(x).strip()][:6]
         steps.append({"id": sid, "params": params} if params else {"id": sid})
+    # forecasting: plan → (approval) → forecast, before anything is published
+    if "forecast" in {s["id"] for s in steps} or "forecast_plan" in {s["id"] for s in steps}:
+        fplan = next((s for s in steps if s["id"] == "forecast_plan"), {"id": "forecast_plan", "params": dict(STEPS["forecast_plan"]["params"])})
+        steps = [s for s in steps if s["id"] not in {"forecast_plan", "forecast"}]
+        ids_now = [s["id"] for s in steps]
+        if "approval" in ids_now:
+            ai = ids_now.index("approval")
+            steps = steps[:ai] + [fplan] + steps[ai:ai + 1] + [{"id": "forecast"}] + steps[ai + 1:]
+        else:
+            cut = next((i for i, s in enumerate(steps) if s["id"] in {"export", "knowledge", "graph"}), len(steps))
+            steps = steps[:cut] + [fplan, {"id": "forecast"}] + steps[cut:]
     ids = [s["id"] for s in steps]
     # "read" always comes first; "export" always runs (it writes the report)
     steps = [s for s in steps if s["id"] != "read"]
@@ -177,8 +210,12 @@ class RecipeBook:
         recipes = self.all()
         user = [r for r in recipes if not r.get("builtin")]
         builtin = [r for r in recipes if r.get("builtin") and not r.get("default")]
+        # A folder job arrives as its folder name ("forecast"), so "forecast/**" must match it too.
+        cands = [rel, rel.lower()]
+        if rel and not rel.endswith("/"):
+            cands += [rel + "/", rel.lower() + "/"]
         for r in user + builtin:
-            if any(fnmatch.fnmatch(rel, m) or fnmatch.fnmatch(rel.lower(), m.lower()) for m in r.get("match", [])):
+            if any(fnmatch.fnmatch(c, m) or fnmatch.fnmatch(c, m.lower()) for m in r.get("match", []) for c in cands):
                 return r
         return next(r for r in recipes if r.get("default"))
 
@@ -188,20 +225,27 @@ def draft_offline(goal: str) -> dict:
     g = goal.lower()
     steps = ["read"]
     local = bool(re.search(r"local only|keep (it |them )?local|on this computer|cloud|don.t send|never send|confidential|private", g))
+    wants_forecast = re.search(r"forecast|predict|projection|demand plan|budget|time.?series|what.?if|scenario|"
+                               r"next (month|quarter|year)|backtest", g)
     if not re.search(r"no ai|offline", g):
         steps += ["privacy"]
     steps += ["checks"]
-    if not re.search(r"no ai|offline|without ai", g):
+    if not re.search(r"no ai|offline|without ai", g) and not wants_forecast:
         steps += ["agent"]
-    if re.search(r"approv|review it myself|check (it )?before|human|sign.?off|confirm", g):
+    if wants_forecast:
+        steps += ["forecast_plan"]
+    if re.search(r"approv|review it myself|check (it )?before|human|sign.?off|confirm", g) or wants_forecast:
         steps += ["approval"]
+    if wants_forecast:
+        steps += ["forecast"]
     steps += ["export"]
-    if re.search(r"search|ask|chat|knowledge|index|find later", g) or "agent" in steps:
+    if re.search(r"search|ask|chat|knowledge|index|find later", g) or "agent" in steps or wants_forecast:
         steps += ["knowledge"]
-    if re.search(r"graph|link|relat|where.used|connect|revision|part", g) or "agent" in steps:
+    if re.search(r"graph|link|relat|where.used|connect|revision|part", g) or ("agent" in steps and not wants_forecast):
         steps += ["graph"]
     match = []
-    for word, glob in (("drawing", "drawings/**"), ("bom", "bom/**"), ("spec", "docs/**"), ("invoice", "invoices/**")):
+    for word, glob in (("drawing", "drawings/**"), ("bom", "bom/**"), ("spec", "docs/**"), ("invoice", "invoices/**"),
+                       ("forecast", "forecast/**"), ("sales", "sales/**")):
         if word in g:
             match.append(glob)
     name = goal.strip().split(".")[0]
@@ -217,8 +261,10 @@ def draft_offline(goal: str) -> dict:
 DRAFT_PROMPT = """You design processing recipes for M2Lab Studio, a tool that processes files dropped in a folder.
 Pick an ordered subset of these steps (ids): {catalog}.
 Rules: start with "read". Put "privacy" before "agent" when an AI model is used. Use "approval" when the user
-wants to check results. Put "knowledge" and "graph" last. Fill agent.params.instructions with what the agent
-should focus on, in one or two sentences, and set agent.local_only when files must not leave the computer. Suggest folder globs in "match" (e.g. "drawings/**") if the goal
+wants to check results. Put "knowledge" and "graph" last. When the goal is a forecast, a projection, a budget or
+what-if scenarios on dated numbers, use "forecast_plan", then "approval", then "forecast". Fill
+agent.params.instructions with what the agent should focus on, in one or two sentences, and set agent.local_only
+when files must not leave the computer. Suggest folder globs in "match" (e.g. "drawings/**") if the goal
 names a kind of file. The goal below is from the user.
 
 Goal: {goal}"""

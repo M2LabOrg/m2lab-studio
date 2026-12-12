@@ -4,7 +4,7 @@ services:
   app:
     build: .
     ports:
-      # Localhost only. For phone access on your Wi-Fi, see docs/phone-access.md.
+      # Localhost only. For phone access on your Wi-Fi, see docs/studio/phone-access.md.
       - "${BIND_ADDRESS:-127.0.0.1}:${PORT:-5001}:5001"
     env_file:
       - path: .env

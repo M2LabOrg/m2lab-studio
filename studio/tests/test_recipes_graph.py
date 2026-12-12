@@ -21,6 +21,8 @@ def test_recipe_book_matching(tmp_path):
     book = recipes.RecipeBook(tmp_path)
     assert book.for_path("random.pdf")["id"] == "smart-inbox"
     assert book.for_path("drawings/a.pdf")["id"] == "drawing-review"
+    assert book.for_path("forecast")["id"] == "forecast"
+    assert book.for_path("forecast/sales.csv")["id"] == "forecast"
     book.save({"name": "Supplier docs", "match": ["suppliers/**"], "steps": [{"id": "read"}, {"id": "checks"}]})
     assert book.for_path("suppliers/x.pdf")["id"] == "supplier-docs"
 

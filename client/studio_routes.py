@@ -45,6 +45,9 @@ bp = Blueprint("studio", __name__)
 JOB_ID = re.compile(r"^[\w.-]{1,120}$")
 PREVIEW = re.compile(r"^previews/F\d+_?-?p\d+\.png$|^previews/F\d+-p\d+\.png$")
 RESULT_FILES = {"report.md", "extraction.xlsx", "result.json"}
+FORECAST_FILE = re.compile(r"^forecast/F\d{1,4}/(forecast-report\.(md|html)|forecast\.(xlsx|json|svg)|model-comparison\.svg|scenarios\.svg)$")
+# Generated forecast pages and charts: inline styles only, never scripts, never other origins
+FORECAST_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'"
 # Originals the browser may show inline in the review viewer (never html/svg/xml: they can carry scripts)
 INLINE_TYPES = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
                 ".webp": "image/webp", ".gif": "image/gif", ".bmp": "image/bmp"}
@@ -81,16 +84,41 @@ def phone_access_enabled() -> bool:
     return os.environ.get("M2LAB_PHONE_ACCESS", "0") == "1"
 
 
+_LOCAL_NAMES = {"localhost", "127.0.0.1", "::1", "[::1]"}
+
+
+def _host_allowed(host: str) -> bool:
+    """Defeat DNS rebinding: only localhost, IP literals, *.local or names you allow."""
+    name = (host or "").rsplit(":", 1)[0] if not (host or "").startswith("[") else host.split("]")[0] + "]"
+    name = name.lower()
+    if name in _LOCAL_NAMES or name.endswith(".local"):
+        return True
+    try:
+        ipaddress.ip_address(name.strip("[]"))
+        return True
+    except ValueError:
+        pass
+    extra = {h.strip().lower() for h in os.environ.get("M2LAB_ALLOWED_HOSTS", "").split(",") if h.strip()}
+    return name in extra
+
+
+def _paired(cookie: str | None) -> bool:
+    return bool(cookie) and hmac.compare_digest(cookie, _pairing_code())
+
+
 @bp.before_app_request
 def _guard():
+    if not _host_allowed(request.host):
+        return make_response("Unknown host name. Add it to M2LAB_ALLOWED_HOSTS if you use one.", 403)
     # Phone access: any request that is not from this machine must be paired.
     if phone_access_enabled() and not _is_local(request.remote_addr):
         if request.path.startswith("/pair") or request.path in {"/studio/manifest.webmanifest", "/studio/sw.js"} \
                 or request.path.startswith("/static/studio/"):
             return None
-        token = request.cookies.get("m2lab_pair", "")
-        if not hmac.compare_digest(token, _pairing_code()):
-            return make_response("This M2Lab Studio needs a pairing code. Open the pairing link shown on your computer.", 401)
+        if not _paired(request.cookies.get("m2lab_pair")):
+            return make_response(
+                "This M2Lab Studio needs pairing. Open /pair?code=CODE. The code is in Settings → Phone on the "
+                "computer, in the app log, and in outbox/.state/pairing-code.", 401)
     # CSRF guard for the Studio API
     if request.path.startswith("/api/studio/") and request.method not in {"GET", "HEAD", "OPTIONS"}:
         if request.headers.get("X-M2Lab") != "1":
@@ -284,13 +312,17 @@ def job_events(job_id):
 @bp.route("/api/studio/jobs/<job_id>/files/<path:name>")
 def job_file(job_id, name):
     d = _job_dir(job_id)
-    if name not in RESULT_FILES and not PREVIEW.match(name):
+    forecast = bool(FORECAST_FILE.match(name))
+    if name not in RESULT_FILES and not PREVIEW.match(name) and not forecast:
         abort(404)
     target = (d / name).resolve()
     if not target.is_relative_to(d) or not target.exists():
         abort(404)
     as_attachment = request.args.get("download") == "1"
-    return send_from_directory(d, name, as_attachment=as_attachment)
+    resp = send_from_directory(d, name, as_attachment=as_attachment)
+    if forecast:
+        resp.headers["Content-Security-Policy"] = FORECAST_CSP
+    return resp
 
 
 @bp.route("/api/studio/jobs/<job_id>/source/<file_id>")
@@ -365,7 +397,26 @@ def decision(job_id):
             continue
         tb = {str(k)[:40]: str(v)[:200] for k, v in (e.get("title_block") or {}).items() if isinstance(v, (str, int, float))}
         edits.append({"file_id": str(e.get("file_id", ""))[:10], "title_block": tb, "doc_type": e.get("doc_type")})
-    lg.put_decision(job_id, {"action": action, "note": str(data.get("note", ""))[:500], "edits": edits})
+    plans = {}
+    raw_plans = data.get("forecast_plans") if isinstance(data.get("forecast_plans"), dict) else {}
+    for fid, e in list(raw_plans.items())[:20]:
+        if not isinstance(e, dict) or not re.fullmatch(r"F\d{1,4}", str(fid)):
+            continue
+        edit = {}
+        if isinstance(e.get("target"), str):
+            edit["target"] = e["target"][:60]
+        if isinstance(e.get("horizon"), (int, float, str)) and str(e["horizon"]).strip().isdigit():
+            edit["horizon"] = int(str(e["horizon"]).strip())
+        for k in ("hierarchy", "drivers"):
+            if isinstance(e.get(k), list):
+                edit[k] = [str(x)[:60] for x in e[k][:6]]
+        if isinstance(e.get("scenarios"), list):
+            edit["scenarios"] = [{"name": str(sc.get("name", "Scenario"))[:60],
+                                  "changes": [str(c)[:80] for c in (sc.get("changes") or [])[:8]]}
+                                 for sc in e["scenarios"][:6] if isinstance(sc, dict)]
+        plans[str(fid)] = edit  # the pipeline validates every value against the file's columns
+    lg.put_decision(job_id, {"action": action, "note": str(data.get("note", ""))[:500], "edits": edits,
+                             "forecast_plans": plans})
     lg.event(job_id, "review", "Your decision was sent to the agent", {"action": action})
     return jsonify({"ok": True})
 
@@ -587,8 +638,29 @@ def start_watcher() -> bool:
     return True
 
 
+def _socketio_guard(inner):
+    """The pairing check for Socket.IO (the classic chat), which bypasses Flask's hooks."""
+    from werkzeug.http import parse_cookie
+
+    def wsgi(environ, start_response):
+        path = environ.get("PATH_INFO", "")
+        if path.startswith("/socket.io"):
+            if not _host_allowed(environ.get("HTTP_HOST", "")):
+                start_response("403 Forbidden", [("Content-Type", "text/plain")])
+                return [b"Unknown host name."]
+            if phone_access_enabled() and not _is_local(environ.get("REMOTE_ADDR")) \
+                    and not _paired(parse_cookie(environ.get("HTTP_COOKIE", "")).get("m2lab_pair")):
+                start_response("401 Unauthorized", [("Content-Type", "text/plain")])
+                return [b"Pairing required."]
+        return inner(environ, start_response)
+
+    return wsgi
+
+
 def register(app) -> None:
     app.register_blueprint(bp)
+    # Wrap outside Flask-SocketIO's middleware so websocket traffic is checked too
+    app.wsgi_app = _socketio_guard(app.wsgi_app)
     # With the debug reloader, only the child process (WERKZEUG_RUN_MAIN) runs the worker.
     if os.environ.get("FLASK_DEBUG", "0") == "1" and os.environ.get("WERKZEUG_RUN_MAIN") != "true":
         return
