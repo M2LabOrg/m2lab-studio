@@ -168,26 +168,24 @@ class Pipeline:
         policy = pol.load_policy()
         files = state["files"]
         total: dict[str, int] = {}
-        via = "local patterns"
         sep = "\n␞\n"  # record separator, never in normal text
+        todo = []  # (file, texts) that need redaction
         for fx in files:
             texts = [e["text"] for e in fx["evidence"]]
-            injection = pol.injection_signals("\n".join(texts))
-            fx["injection_signals"] = injection
-            if not self.s.redact or not texts:
-                continue
+            fx["injection_signals"] = pol.injection_signals("\n".join(texts))
+            if self.s.redact and texts:
+                todo.append((fx, texts))
+        args = [{"text": sep.join(t), "redact_pii": True, "redact_secrets": True} for _, t in todo]
+        outs = self._guardrail_redact(job_id, args) if todo and mcp_bridge.available("guardrail") else [None] * len(todo)
+        sources = set()
+        for (fx, texts), out in zip(todo, outs):
             redacted = None
-            if mcp_bridge.available("guardrail"):
-                try:
-                    out = mcp_bridge.call("guardrail", "redact_sensitive_data",
-                                          {"text": sep.join(texts), "redact_pii": True, "redact_secrets": True}, self.s)
-                    body = out.split("─" * 50)[-1].split("\n", 1)[-1] if "─" * 50 in out else out
-                    parts = body.split(sep)
-                    if len(parts) == len(texts):
-                        redacted = parts
-                        via = "guardrail MCP server"
-                except Exception as exc:
-                    self.ledger.event(job_id, "warning", "Guardrail server unavailable, using local patterns", {"error": str(exc)[:200]})
+            if out is not None:
+                body = out.split("─" * 50)[-1].split("\n", 1)[-1] if "─" * 50 in out else out
+                parts = body.split(sep)
+                if len(parts) == len(texts):
+                    redacted = parts
+            sources.add("guardrail MCP server" if redacted else "local patterns")
             for i, e in enumerate(fx["evidence"]):
                 base = redacted[i] if redacted else e["text"]
                 text, counts = pol.redact_text(base, policy)  # policy extras (custom patterns) on top
@@ -195,6 +193,7 @@ class Pipeline:
                     e["llm_text"] = text
                     n = max(sum(counts.values()), 1)
                     total["values"] = total.get("values", 0) + n
+        via = " and ".join(sorted(sources)) or "local patterns"
         guard = {"redacted_values": total.get("values", 0), "via": via,
                  "injection": {f["file_id"]: f["injection_signals"] for f in files if f["injection_signals"]}}
         msg = (f"{guard['redacted_values']} sensitive value(s) will be hidden from the model ({via})"
@@ -203,6 +202,25 @@ class Pipeline:
         if guard["injection"]:
             self.ledger.event(job_id, "warning", "Text that looks like instructions to an AI was found in a file", guard["injection"])
         return {"files": files, "guard": guard}
+
+    def _guardrail_redact(self, job_id: str, args: list[dict]) -> list[str | None]:
+        """Redact every file on one guardrail session; per-file calls if the batch fails.
+
+        A file whose call fails gets None, so the caller falls back to local patterns
+        for that file only.
+        """
+        try:
+            return mcp_bridge.call_many("guardrail", [("redact_sensitive_data", a) for a in args], self.s)
+        except Exception as exc:
+            self.ledger.event(job_id, "warning", "Guardrail batch failed, retrying file by file", {"error": str(exc)[:200]})
+        outs: list[str | None] = []
+        for a in args:
+            try:
+                outs.append(mcp_bridge.call("guardrail", "redact_sensitive_data", a, self.s))
+            except Exception as exc:
+                self.ledger.event(job_id, "warning", "Guardrail server unavailable, using local patterns", {"error": str(exc)[:200]})
+                outs.append(None)
+        return outs
 
     def triage(self, state: JobState) -> dict:
         files, findings = state["files"], []
