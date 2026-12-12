@@ -5,9 +5,9 @@ from m2lab.extract.parsers import parse_dimensions
 
 
 def test_bracket_drawing(samples, tmp_path):
-    fx = extract_file(samples / "DV-1042_mounting-bracket.pdf", "F1", tmp_path)
+    fx = extract_file(samples / "AC-1042_mounting-bracket.pdf", "F1", tmp_path)
     tb = {k: v["value"] for k, v in fx["title_block"].items()}
-    assert tb["drawing_number"] == "DV-1042"
+    assert tb["drawing_number"] == "AC-1042"
     assert tb["revision"] == "B"
     assert tb["material"] == "S355JR"
     assert "approved_by" not in tb  # "-" means not approved
@@ -23,25 +23,25 @@ def test_bracket_drawing(samples, tmp_path):
 
 
 def test_assembly_bom_with_balloons_on_same_line(samples, tmp_path):
-    fx = extract_file(samples / "pump-assembly" / "DV-2000_pump-assembly.pdf", "F1", tmp_path)
-    assert [r["part_number"] for r in fx["bom"]] == ["DV-2001", "DV-1042", "DV-1050", "ISO-4017-M8x30", "SKF-6205-2RS"]
+    fx = extract_file(samples / "pump-assembly" / "AC-2000_pump-assembly.pdf", "F1", tmp_path)
+    assert [r["part_number"] for r in fx["bom"]] == ["AC-2001", "AC-1042", "AC-1050", "ISO-4017-M8x30", "SKF-6205-2RS"]
     assert fx["bom"][1]["qty"] == 2
 
 
 def test_spreadsheet_bom_and_profile(samples, tmp_path):
-    fx = extract_file(samples / "pump-assembly" / "DV-2000_purchasing-BOM.xlsx", "F2", tmp_path)
+    fx = extract_file(samples / "pump-assembly" / "AC-2000_purchasing-BOM.xlsx", "F2", tmp_path)
     assert fx["kind"] == "spreadsheet"
-    assert {r["part_number"]: r["qty"] for r in fx["bom"]}["DV-1042"] == 4
+    assert {r["part_number"]: r["qty"] for r in fx["bom"]}["AC-1042"] == 4
     prof = fx["tables"][0]["profile"]
     assert prof["Qty"]["type"] == "number"
     assert fx["title_block"] == {}
 
 
 def test_dxf(samples, tmp_path):
-    fx = extract_file(samples / "DV-1050_drive-shaft.dxf", "F1", tmp_path)
+    fx = extract_file(samples / "AC-1050_drive-shaft.dxf", "F1", tmp_path)
     assert fx["kind"] == "dxf"
     assert fx["metadata"]["units"] == "mm"
-    assert fx["title_block"]["drawing_number"]["value"] == "DV-1050"
+    assert fx["title_block"]["drawing_number"]["value"] == "AC-1050"
     assert any(d["nominal"] == 240 for d in fx["dimensions"])
 
 

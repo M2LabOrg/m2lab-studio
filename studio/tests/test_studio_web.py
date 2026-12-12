@@ -96,10 +96,10 @@ def test_job_flow_with_review(web, env, samples):
     from m2lab.watcher import Inbox
 
     s = load_settings()
-    shutil.copy(samples / "DV-1042_mounting-bracket.pdf", s.inbox)
+    shutil.copy(samples / "AC-1042_mounting-bracket.pdf", s.inbox)
     pipe = Pipeline(s)
     inbox = Inbox(s, lambda: pipe, ledger=pipe.ledger)
-    job = inbox.submit(s.inbox / "DV-1042_mounting-bracket.pdf")
+    job = inbox.submit(s.inbox / "AC-1042_mounting-bracket.pdf")
     inbox.work_once()
 
     jobs = web.get("/api/studio/jobs").get_json()
@@ -130,7 +130,7 @@ def test_job_flow_with_review(web, env, samples):
     assert web.get(f"/api/studio/jobs/{job}/files/extraction.xlsx").status_code == 200
     # graph and ask (offline, extractive)
     assert web.get("/api/studio/graph").get_json()["nodes"]
-    ans = web.post("/api/studio/ask", headers=H, json={"question": "DV-1042"}).get_json()
+    ans = web.post("/api/studio/ask", headers=H, json={"question": "AC-1042"}).get_json()
     assert ans["mode"] in {"offline", "empty"} and "suggestions" in ans
 
 
