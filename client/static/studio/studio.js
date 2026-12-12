@@ -395,7 +395,7 @@
       return `
         <fieldset class="stack" data-file="${h(f.file_id)}"${i ? " hidden" : ""}>
           <legend><strong>${h(f.name)}</strong> <span class="muted small">looks like</span>
-            <select data-k="doc_type" aria-label="File type for ${h(f.name)}">${DOC_TYPES.map((t) => `<option value="${t}"${t === f.doc_type ? " selected" : ""}>${t.replace(/_/g, " ")}</option>`).join("")}</select>
+            <select data-k="doc_type" aria-label="File type for ${h(f.name)}">${(DOC_TYPES.includes(f.doc_type) || !f.doc_type ? DOC_TYPES : [f.doc_type, ...DOC_TYPES]).map((t) => `<option value="${t}"${t === f.doc_type ? " selected" : ""}>${t.replace(/_/g, " ")}</option>`).join("")}</select>
           </legend>
           ${fields.length ? `<div class="rv-fields">${fields.map((k) => `
             <div class="rv-field">
