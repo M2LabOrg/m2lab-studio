@@ -1,0 +1,67 @@
+# M2Lab Studio: how it works
+
+## The pipeline
+
+Each drop (a file, or a folder treated as one package) runs through a **recipe**:
+an ordered list of steps. The default recipe, *Smart inbox*, is:
+
+| Step | Who does it | What happens |
+|---|---|---|
+| Read the files | Extractor | Deterministic reading of PDF, DXF, images, Excel/CSV, Word and text. Every value gets an evidence id such as `F1:TB3` (file 1, title block line 3). |
+| Hide personal data | Guardrail MCP server | PII and secrets are replaced before any model sees the text. Text that looks like instructions to an AI is flagged. |
+| Quick checks | Rule checker | Missing title block fields, untoleranced dimensions, revision mismatches, BOM vs drawing, duplicates, history against earlier drops. No AI needed. |
+| Agent review | Inbox agent, with *reviewer* and *cross-checker* subagents | A Deep Agent decides what each file is, reads the matching playbook in `studio/m2lab/skills/`, corrects the extraction, records cited findings and links entities in the graph. |
+| Ask me to approve | You | A LangGraph `interrupt()`. The job waits, even across restarts, until you approve, correct or reject. |
+| Save report and Excel | Publisher | `report.md` (cited), `extraction.xlsx`, `result.json` in `outbox/<job>/`. |
+| Add to knowledge base | Indexer MCP server | Text chunks with source references, for cited answers. |
+| Link in knowledge graph | Graph MCP server | Drawings, parts, revisions, materials and standards become nodes and edges. |
+
+Publishing steps always come after approval, so a rejection publishes nothing.
+
+## Recipes
+
+Recipes are readable step lists, not node graphs. In **Recipes**, describe what you
+want in a sentence and the agent drafts one (through the policy gateway; without a
+model a keyword-based draft is used). Then reorder, remove or add steps, add
+instructions for the agent, let it use the Document MCP server, or tick
+*Keep these files on this computer* so only a local model may see them.
+
+Recipes are matched by folder patterns (`drawings/**`, `*.dxf`). Built-in templates:
+Smart inbox, Drawing design review (always asks for approval), BOM check,
+Document digest, Index only (no AI).
+
+## Human review
+
+A job pauses for you when there are critical findings, the file type is uncertain,
+a file contains text that tries to instruct an AI, or the recipe says *always*.
+`M2LAB_HITL=off` turns automatic pauses off; `always` reviews everything.
+In the Studio you see why it paused, the findings so far, and the fields that were
+read, which you can correct before approving. On the command line:
+`m2lab run FILE --hitl always`.
+
+## The agent
+
+Built with [Deep Agents](https://github.com/langchain-ai/deepagents) on
+[LangGraph](https://github.com/langchain-ai/langgraph):
+
+- **Tools**: `list_files`, `read_section`, `search_evidence`, `classify_file`, `set_field`,
+  `add_items`, `record_finding`, `link_entities`, `graph_search`, `finish`. All file text is
+  wrapped as untrusted content; tools refuse evidence ids that do not exist.
+- **Planning** (`write_todos`), **subagents** and **skills** (playbooks read from a
+  read-only `/skills/` folder).
+- **No shell**: `execute` and `delete` are removed by a middleware. The agent's file
+  system is a sandboxed workspace per job.
+- **Policy gateway middleware** on every model call (see [policy-gateway.md](policy-gateway.md)).
+
+## Knowledge graph (GraphRAG)
+
+A single SQLite file (`client/kb_data/graph.db`): nodes, edges with their source file
+and location, and full-text search. Questions find seed nodes, expand two hops, and
+the facts are given to the model as numbered citations `[G1]`. The read-only
+`servers/graph` MCP server exposes `graph_search`, `where_used`, `revisions` and
+`graph_stats` to any MCP host.
+
+## Models
+
+OpenRouter (your key), Ollama, any OpenAI-compatible server, or none. Set them in the
+first-run screen or **Settings → Model**, and use **Test connection**.

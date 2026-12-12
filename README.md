@@ -1,86 +1,119 @@
-# DEVAN
+# M2Lab Studio
 
-> Composable MCP-orchestrated agent framework for document intelligence and data pipelines. By [M2Lab.io](https://github.com/M2LabOrg).
+> Drop any file. An AI agent reads it, checks it, asks you when it's unsure, and makes it searchable with sources.
+> Open source, runs on your computer, works with your own OpenRouter key or a local model. By [M2Lab.io](https://github.com/M2LabOrg).
 
 [![Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![MCP](https://img.shields.io/badge/protocol-MCP-purple)](https://modelcontextprotocol.io)
+[![LangGraph](https://img.shields.io/badge/agents-LangGraph%20%2B%20Deep%20Agents-1f5f53)](studio/)
 
-| | |
-|---|---|
-| **Product site** | [devan-agent.netlify.app](https://devan-agent.netlify.app) — commercial front door |
-| **Developer docs** | [m2laborg.github.io/devan](https://m2laborg.github.io/devan/#top) — open-source landing page |
+<!-- Demo slot: replace with docs/assets/studio-demo.gif when the screen recording is ready -->
+![M2Lab Studio: a dropped pump assembly package, with the agent's steps, cited findings and the BOM it read](docs/assets/studio-job.png)
 
 ---
 
-## What is DEVAN?
+## Try it in one command
 
-DEVAN is a collection of **MCP (Model Context Protocol) servers** that give AI assistants first-class document intelligence and data pipeline capabilities. Each server is an independently deployable Python package exposing typed MCP tools — chain them together or use them standalone.
+```bash
+git clone https://github.com/M2LabOrg/devan.git && cd devan
+make demo            # Docker: builds, starts, adds sample files
+```
 
-## MCP Servers
+Open **http://localhost:5001/studio**. Pick a model (or "No AI for now"), and watch four sample drops get processed:
+a drawing whose title block disagrees with its revision table, a pump assembly whose BOM disagrees with the drawing,
+a DXF, and a supplier note that tries to trick the AI (it gets held for you).
+
+<details><summary>Without Docker</summary>
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -r client/requirements.txt -e "studio[demo,preview]"
+m2lab studio         # opens http://localhost:5001/studio
+```
+
+Or headless: `m2lab demo` watches `./inbox` and writes results to `./outbox`.
+</details>
+
+## What it does
+
+| | |
+|---|---|
+| **Any file** | PDF, DXF drawings, images, Excel/CSV, Word, text. The agent works out what each file is and follows the right playbook. Engineering drawings are one use case; data in general is the point. |
+| **Extraction first** | Title blocks, dimensions and tolerances, BOMs, revision tables, notes, tables. Every value keeps a pointer to where it came from. Exported to Excel, JSON and a cited report. |
+| **Review agent** | Flags missing information, inconsistencies (drawing vs BOM, title block vs revision table, a new file vs history) and standards issues. Every finding cites its evidence; uncited claims are rejected. |
+| **You stay in control** | When something looks wrong, the job pauses (LangGraph interrupt). Approve, correct or reject; nothing is published before you decide. Paused jobs survive restarts. |
+| **Ask your files** | Questions answered from a lightweight knowledge graph (GraphRAG on SQLite) plus the indexed text, with sources. |
+| **Recipes, not wiring** | Describe what you want ("check supplier datasheets, never send them to the cloud") and the agent drafts a readable step list you can reorder. Each step names the agent or MCP server doing it. |
+| **Watch it work** | Live steps, the agent's plan, every tool call and the knowledge graph, in a calm UI that also works on your phone. |
+
+<p>
+<img src="docs/assets/studio-review.png" width="49%" alt="A file held for review because it contains text that tries to instruct an AI">
+<img src="docs/assets/studio-graph.png" width="49%" alt="Knowledge graph of drawings, parts, materials and standards">
+</p>
+
+## Safe by default
+
+Every AI call, from the agent and from the chat, passes a **local policy gateway** you control in Settings
+(or `m2lab-policy.yaml`, see [the example](m2lab-policy.example.yaml)):
+
+- Personal data and secrets are hidden before anything leaves your computer (patterns from the Guardrail MCP server, plus your own).
+- Allow or block providers and models (free endpoints are blocked by default), local-only and no-AI modes, per-folder rules.
+- OpenRouter routing restricted to zero-data-retention providers that don't train on your data.
+- Budgets per file, and an audit log of every call (where it went, how much, what was hidden; never the content).
+- Dropped files are treated as untrusted: prompt-injection text is flagged and the file is held for you; the agent has no shell and cannot write outside its workspace.
+- Binds to `localhost`. Phone access is opt-in with a pairing code.
+
+Details: [docs/studio/security-model.md](docs/studio/security-model.md) · [docs/studio/policy-gateway.md](docs/studio/policy-gateway.md)
+
+> **Use at your own risk.** M2Lab Studio is free software provided "as is", without warranty (see [LICENSE](LICENSE)).
+> AI output can be wrong: check findings before you rely on them. You are responsible for the data you send to
+> third-party AI providers and for following their terms.
+
+## How it works
+
+```
+  inbox/ ──► read ──► hide personal data ──► quick checks ──► agent review ──► your approval ──► report + Excel ──► knowledge base + graph
+             (any     (Guardrail MCP)        (rules, history,  (Deep Agent with     (LangGraph       (cited)            (Indexer MCP,
+             file)                            cross-file)       subagents, skills)    interrupt)                           Graph MCP)
+```
+
+More: [docs/studio/README.md](docs/studio/README.md) (architecture, recipes, human review, models) ·
+[phone access](docs/studio/phone-access.md) · [the `m2lab` CLI](studio/README.md)
+
+## Models
+
+- **OpenRouter** with your own key: any model they offer. Default `anthropic/claude-sonnet-4.5`.
+- **Local**: Ollama, LM Studio, vLLM, llama.cpp or any OpenAI-compatible server.
+- **No AI**: extraction, rule checks, knowledge graph and search still work.
+
+## MCP servers
+
+M2Lab Studio is built on the DEVAN MCP servers in this repository. Each is an independent Python package you can also use from Claude Desktop or any MCP host.
 
 | Server | Description | Key formats |
 |--------|-------------|-------------|
-| [`document`](servers/document/) | Extract and reason over documents; index with OpenSearch | PDF, Word, Excel, PowerPoint, HTML |
-| [`data-modelling`](servers/data-modelling/) | Schema inference, transformation pipelines, typed structured output | Excel, CSV, XML |
-| [`excel-pipeline`](servers/excel-pipeline/) | Robust Excel extraction, canonical modelling, validation, and export | Excel |
-| [`excel-retriever`](servers/excel-retriever/) | Intelligent Excel analysis with table detection | Excel |
-| [`pdf-extractor`](servers/pdf-extractor/) | PDF extraction optimised for LLM and RAG pipelines | PDF |
-| [`prompt-engineering`](servers/prompt-engineering/) | Prompt library management and PDF processing | PDF |
-| [`guardrail`](servers/guardrail/) | Content moderation and safety guardrails for LLM outputs | — |
+| [`guardrail`](servers/guardrail/) | PII and secret detection and redaction, safety checks | — |
+| [`indexer`](servers/indexer/) | SQLite chunk index with cited answers | any text |
+| [`graph`](servers/graph/) | Read-only knowledge graph: search, where-used, revisions | — |
+| [`document`](servers/document/) | Extract and reason over documents | PDF, Word, Excel, PowerPoint, HTML |
+| [`data-modelling`](servers/data-modelling/) | Schema inference, transformation pipelines | Excel, CSV, XML |
+| [`excel-pipeline`](servers/excel-pipeline/) | Excel extraction, canonical modelling, validation | Excel |
+| [`excel-retriever`](servers/excel-retriever/) | Excel analysis with table detection | Excel |
+| [`pdf-extractor`](servers/pdf-extractor/) | PDF extraction for LLM and RAG pipelines | PDF |
+| [`prompt-engineering`](servers/prompt-engineering/) | Prompt library management | PDF |
 | [`webdesign`](servers/webdesign/) | React component and page generation | — |
-| [`webscraper`](servers/webscraper/) | Web scraping with Firecrawl and BeautifulSoup engines | HTML |
-
-## Quick start
-
-```bash
-# Clone the repo
-git clone https://github.com/M2LabOrg/devan.git
-cd devan
-
-# Install a server
-cd servers/document
-pip install -e .
-```
-
-Connect to Claude Desktop or any MCP-compatible host:
+| [`webscraper`](servers/webscraper/) | Web scraping (Firecrawl, BeautifulSoup) | HTML |
 
 ```json
-{
-  "mcpServers": {
-    "devan-document": {
-      "command": "python",
-      "args": ["-m", "mcp_project.server"]
-    }
-  }
-}
+{ "mcpServers": { "devan-document": { "command": "python", "args": ["-m", "mcp_project.server"] } } }
 ```
 
-## Architecture
-
-```
-  MCP Host (Claude Desktop / Claude Code / custom agent)
-       |  MCP tool calls
-       v
-  +-----------+        +-----------------+
-  |  document |        | data-modelling  |  ... 7 more servers
-  |  server   |        |    server       |
-  +-----------+        +-----------------+
-       |                        |
-  PDF, Word,              Excel, CSV,
-  Excel, PPTX,            schema inference,
-  HTML, OpenSearch        typed pipelines
-```
-
-## Requirements
-
-- Python ≥ 3.11
-- [MCP SDK](https://github.com/modelcontextprotocol/python-sdk) ≥ 1.27
-
-Each server lists its own dependencies in its `pyproject.toml`.
+The classic chat UI is still at http://localhost:5001/.
 
 ## Contributing
 
-Contributions are welcome! Please open an issue first to discuss what you'd like to change. See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
+Contributions are welcome! Please open an issue first to discuss what you'd like to change. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Licences of all dependencies: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (permissive only).
 
 ## Security
 

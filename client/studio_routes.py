@@ -86,7 +86,9 @@ def _guard():
             return None
         token = request.cookies.get("m2lab_pair", "")
         if not hmac.compare_digest(token, _pairing_code()):
-            return make_response("This M2Lab Studio needs a pairing code. Open the pairing link shown on your computer.", 401)
+            return make_response(
+                "This M2Lab Studio needs pairing. Open /pair?code=CODE. The code is in Settings → Phone on the "
+                "computer, in the app log, and in outbox/.state/pairing-code.", 401)
     # CSRF guard for the Studio API
     if request.path.startswith("/api/studio/") and request.method not in {"GET", "HEAD", "OPTIONS"}:
         if request.headers.get("X-M2Lab") != "1":
