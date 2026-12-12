@@ -325,6 +325,33 @@ def test_pipeline_plan_approval_edit_and_forecast(env, retail):
     assert "## Forecasts" in (s.outbox / job / "report.md").read_text()
 
 
+def test_folder_job_uses_forecast_recipe(env, retail):
+    """The watcher submits inbox/forecast/ as one folder job; it must still get the forecast plan."""
+    import shutil
+
+    from m2lab.pipeline import Pipeline
+    from m2lab.settings import load_settings
+    from m2lab.watcher import Inbox
+
+    s = load_settings()
+    s.hitl = "auto"
+    folder = s.inbox / "forecast"
+    folder.mkdir(parents=True, exist_ok=True)
+    for f in retail:
+        shutil.copy(f, folder / f.name)
+    pipe = Pipeline(s)
+    inbox = Inbox(s, lambda: pipe, ledger=pipe.ledger)
+    assert inbox.top_entry(folder / retail[0].name) == folder
+    job = inbox.submit(folder)
+    inbox.work_once()
+    row = pipe.ledger.get_job(job)
+    assert row["status"] == "needs_review" and "Approve the forecast plan" in row["review"]["reasons"]
+    assert len(pipe.pending_review(job)["forecast_plans"]) == len(retail)
+    pipe.resume(job, {"action": "approve"})
+    res = json.loads((s.outbox / job / "result.json").read_text())
+    assert pipe.ledger.get_job(job)["status"] == "done" and len(res["forecasts"]) == len(retail)
+
+
 def test_pipeline_reject_skips_forecast(env, retail):
     import shutil
 

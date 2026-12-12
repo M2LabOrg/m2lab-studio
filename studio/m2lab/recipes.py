@@ -210,8 +210,12 @@ class RecipeBook:
         recipes = self.all()
         user = [r for r in recipes if not r.get("builtin")]
         builtin = [r for r in recipes if r.get("builtin") and not r.get("default")]
+        # A folder job arrives as its folder name ("forecast"), so "forecast/**" must match it too.
+        cands = [rel, rel.lower()]
+        if rel and not rel.endswith("/"):
+            cands += [rel + "/", rel.lower() + "/"]
         for r in user + builtin:
-            if any(fnmatch.fnmatch(rel, m) or fnmatch.fnmatch(rel.lower(), m.lower()) for m in r.get("match", [])):
+            if any(fnmatch.fnmatch(c, m) or fnmatch.fnmatch(c, m.lower()) for m in r.get("match", []) for c in cands):
                 return r
         return next(r for r in recipes if r.get("default"))
 
