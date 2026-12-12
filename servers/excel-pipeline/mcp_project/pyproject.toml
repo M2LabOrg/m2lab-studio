@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Robust Excel data extraction, processing, modelling, and validation MCP server"
 requires-python = ">=3.10"
 dependencies = [
-    "mcp>=1.27.0,<2",
+    "mcp>=1.27.0,<3",
     "openpyxl>=3.1.0",
     "pandas>=2.0.0",
 ]
