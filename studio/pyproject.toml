@@ -33,11 +33,13 @@ dependencies = [
 
 [project.optional-dependencies]
 demo = ["reportlab>=4.2"]
+# Phone scanner: flatten page photos and read their text on this computer (Apache-2.0 / MIT / BSD)
+scan = ["rapidocr>=3.10", "onnxruntime>=1.20", "opencv-python-headless>=4.10", "numpy>=1.26"]
 # DXF preview images
 preview = ["matplotlib>=3.9"]
 # Optional tracing, only if you run your own Langfuse (MIT) and set LANGFUSE_* variables
 langfuse = ["langfuse>=3.0"]
-dev = ["pytest>=9.0.3", "reportlab>=4.2"]
+dev = ["pytest>=9.0.3", "reportlab>=4.2", "numpy>=1.26"]
 
 [project.scripts]
 m2lab = "m2lab.cli:main"

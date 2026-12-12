@@ -25,6 +25,7 @@ import re
 import secrets
 import sys
 import threading
+import time
 from pathlib import Path
 
 from flask import Blueprint, abort, jsonify, make_response, redirect, render_template, request, send_from_directory
@@ -165,7 +166,19 @@ def state():
         "watcher": _watcher_started,
         "phone_access": phone_access_enabled(),
         "allowed_extensions": sorted(ALLOWED_EXTENSIONS),
+        "scan": _scan_state(s),
     })
+
+
+def _scan_state(s) -> dict:
+    try:
+        from m2lab.expenses import Expenses
+        from m2lab.scan import ocr_available
+
+        trips = [{"slug": t["slug"], "name": t["name"], "count": t["count"]} for t in Expenses(s.expenses_db).trips()]
+        return {"ocr": ocr_available(), "trips": trips}
+    except Exception:  # never break the page for the scanner
+        return {"ocr": False, "trips": []}
 
 
 @bp.route("/api/studio/setup", methods=["POST"])
@@ -436,6 +449,172 @@ def upload():
     return jsonify({"saved": saved, "rejected": rejected})
 
 
+# ── phone scanner: clean a page photo, then file receipts / pages into the inbox ─────────
+SCAN_KINDS = {"receipt", "book", "note", "document"}
+MAX_SCAN_PAGES = 30
+
+
+def _photo_bytes(f, limit: int) -> bytes:
+    data = f.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"{f.filename or 'photo'} is larger than {limit // (1024 * 1024)} MB")
+    return data
+
+
+@bp.route("/api/studio/scan/clean", methods=["POST"])
+def scan_clean():
+    """One photo in, the cleaned page out (JPEG). The phone shows it before anything is filed."""
+    from m2lab import scan
+
+    s = S()
+    f = request.files.get("photo")
+    if not f:
+        return jsonify({"error": "No photo received."}), 400
+    try:
+        data = _photo_bytes(f, s.max_file_mb * 1024 * 1024)
+        im, info = scan.clean_page(data, crop=request.form.get("crop", "1") != "0")
+    except Exception as exc:  # not an image, too big, broken file
+        return jsonify({"error": f"Could not read this photo: {str(exc)[:120]}"}), 400
+    resp = make_response(scan.to_jpeg(im))
+    resp.headers["Content-Type"] = "image/jpeg"
+    resp.headers["X-Scan-Info"] = json.dumps(info.as_dict())
+    return resp
+
+
+@bp.route("/api/studio/scan", methods=["POST"])
+def scan_file():
+    """File scanned pages: each receipt becomes its own file; book pages and notes become one PDF.
+
+    Pages are re-encoded here (drops EXIF and GPS location). ``cleaned=1`` means the phone already sent
+    pages from /scan/clean; otherwise they are cleaned now.
+    """
+    from m2lab import expenses as exp
+    from m2lab import scan
+
+    s = S()
+    kind = request.form.get("kind", "document")
+    if kind not in SCAN_KINDS:
+        return jsonify({"error": "Unknown kind of scan."}), 400
+    photos = request.files.getlist("pages")[:MAX_SCAN_PAGES]
+    if not photos:
+        return jsonify({"error": "No pages received."}), 400
+    group_name = re.sub(r"[\x00-\x1f/\\]", " ", request.form.get("trip" if kind == "receipt" else "title", "")).strip()[:80]
+    group = exp.slug(group_name) if group_name else ("unfiled" if kind == "receipt" else kind)
+    cleaned = request.form.get("cleaned") == "1"
+    limit = s.max_file_mb * 1024 * 1024
+    pages = []
+    try:
+        for f in photos:
+            data = _photo_bytes(f, limit)
+            pages.append(scan.safe_reencode(data) if cleaned else scan.clean_page(data)[0])
+    except Exception as exc:
+        return jsonify({"error": f"Could not read a page: {str(exc)[:120]}"}), 400
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    staging = s.state_dir / "uploads"
+    staging.mkdir(parents=True, exist_ok=True)
+    out: list[tuple[Path, str]] = []
+    if kind == "receipt":
+        for i, im in enumerate(pages, start=1):
+            name = f"receipt--{group}--{stamp}" + (f"-{i}" if len(pages) > 1 else "") + ".jpg"
+            out.append((staging / f"{secrets.token_hex(6)}-{name}", name))
+            out[-1][0].write_bytes(scan.to_jpeg(im))
+        if group_name:
+            exp.Expenses(s.expenses_db).ensure_trip(group, group_name)
+    else:
+        name = f"{kind}--{group}--{stamp}.pdf"
+        out.append((staging / f"{secrets.token_hex(6)}-{name}", name))
+        out[0][0].write_bytes(scan.to_pdf(pages))
+    saved = []
+    for tmp, name in out:  # move in only once written: the watcher sees complete files
+        dest = s.inbox / name
+        s.inbox.mkdir(parents=True, exist_ok=True)
+        os.replace(tmp, dest)
+        saved.append(name)
+    return jsonify({"saved": saved, "ocr": scan.ocr_available()})
+
+
+@bp.route("/api/studio/scan/sample-photos/<int:n>")
+def scan_sample_photo(n: int):
+    """A sample receipt photo for trying the scanner without a receipt at hand (and for the demo)."""
+    from m2lab.samples import SAMPLE_RECEIPTS, make_receipt_photo
+    from m2lab.scan import to_jpeg
+
+    if not 0 <= n < len(SAMPLE_RECEIPTS):
+        abort(404)
+    resp = make_response(to_jpeg(make_receipt_photo(SAMPLE_RECEIPTS[n]["lines"], seed=n), quality=85))
+    resp.headers["Content-Type"] = "image/jpeg"
+    resp.headers["Content-Disposition"] = f'inline; filename="{SAMPLE_RECEIPTS[n]["file"]}.jpg"'
+    return resp
+
+
+# ── expense reports ─────────────────────────────────────────────────────────
+TRIP = re.compile(r"^[a-z0-9-]{1,60}$")
+EXPENSE_FILES = {"expense-report.xlsx", "expenses.csv", "expense-report.md"}
+
+
+def _expenses():
+    from m2lab.expenses import Expenses
+
+    return Expenses(S().expenses_db)
+
+
+@bp.route("/api/studio/expenses")
+def expenses_list():
+    return jsonify({"trips": _expenses().trips()})
+
+
+@bp.route("/api/studio/expenses/<trip>")
+def expenses_trip(trip: str):
+    if not TRIP.match(trip):
+        abort(404)
+    t = _expenses().trip(trip)
+    if not t["count"]:
+        return jsonify({"error": "No receipts in this trip yet."}), 404
+    return jsonify(t)
+
+
+@bp.route("/api/studio/expenses/<trip>", methods=["POST"])
+def expenses_trip_update(trip: str):
+    if not TRIP.match(trip):
+        abort(404)
+    data = request.get_json(force=True, silent=True) or {}
+    ex = _expenses()
+    rates = data.get("rates") if isinstance(data.get("rates"), dict) else None
+    hc = data.get("home_currency")
+    if hc is not None and not re.fullmatch(r"[A-Za-z]{3}|", str(hc)):
+        return jsonify({"error": "Use a 3-letter currency code, like EUR or GBP."}), 400
+    t = ex.set_trip(trip, name=data.get("name"), home_currency=hc, rates=rates)
+    ex.write_reports(trip, S().outbox)
+    return jsonify(t)
+
+
+@bp.route("/api/studio/expenses/items/<int:item_id>", methods=["POST", "DELETE"])
+def expenses_item(item_id: int):
+    ex = _expenses()
+    it = ex.item(item_id)
+    if not it:
+        abort(404)
+    if request.method == "DELETE":
+        ex.delete_item(item_id)
+    else:
+        it = ex.update_item(item_id, request.get_json(force=True, silent=True) or {})
+    for trip in {it["trip"], (ex.item(item_id) or it)["trip"]}:
+        if ex.trip(trip)["count"]:
+            ex.write_reports(trip, S().outbox)
+    return jsonify({"ok": True, "item": ex.item(item_id)})
+
+
+@bp.route("/api/studio/expenses/<trip>/download/<name>")
+def expenses_download(trip: str, name: str):
+    if not TRIP.match(trip) or name not in EXPENSE_FILES:
+        abort(404)
+    folder = S().outbox / "expenses" / trip
+    if not (folder / name).exists():
+        _expenses().write_reports(trip, S().outbox)
+    return send_from_directory(folder, name, as_attachment=True,
+                               download_name=f"{trip}-{name}" if not name.startswith(trip) else name)
+
+
 @bp.route("/api/studio/samples", methods=["POST"])
 def samples():
     try:
@@ -443,6 +622,11 @@ def samples():
     except ImportError:
         return jsonify({"error": "Sample generation needs the 'demo' extra (reportlab)."}), 500
     s = S()
+    if (request.get_json(force=True, silent=True) or {}).get("set") == "receipts":
+        from m2lab.samples import generate_receipts
+
+        made = generate_receipts(s.inbox)
+        return jsonify({"saved": [str(p.relative_to(s.inbox)) for p in made]})
     made = generate(s.inbox)  # each sample becomes its own job (the pump folder is one package)
     return jsonify({"saved": [str(p.relative_to(s.inbox)) for p in made]})
 
@@ -556,6 +740,11 @@ def connections():
                                  "indexer": "Makes processed files searchable in chat",
                                  "graph": "Links files, parts, revisions and standards",
                                  "document": "Optional extra tools for the agent"}[key]})
+    from m2lab.scan import ocr_available
+
+    out.append({"id": "ocr", "name": "Page scanner (OCR)", "installed": ocr_available(),
+                "used_for": "Flattens phone photos of pages and reads their text on this computer"
+                            + ("" if ocr_available() else ". Install with: pip install -e './studio[scan]'")})
     return jsonify(out)
 
 

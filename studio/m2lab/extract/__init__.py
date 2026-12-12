@@ -17,10 +17,28 @@ import json
 import re
 from pathlib import Path
 
-from . import parsers
+from . import parsers, receipts
 
 TEXT_CHUNK_CHARS = 900
 MAX_TEXT_CHARS = 400_000  # per file, guards memory on huge text files
+
+
+SCAN_NAME = re.compile(r"^(receipt|book|note|document)--([a-z0-9-]{1,60})--", re.I)
+
+
+def scan_info(rel_path: str) -> dict:
+    """What the phone scanner said about a file, from its name: ``receipt--lisbon-trip--20261212-0841.jpg``.
+
+    A folder of receipts dropped on the computer (``Lisbon trip/…``) groups by its folder name instead.
+    """
+    parts = str(rel_path).replace("\\", "/").split("/")
+    m = SCAN_NAME.match(parts[-1])
+    if m:
+        return {"kind": m.group(1).lower(), "group": m.group(2).lower()}
+    folders = [p for p in parts[:-1] if p.lower() not in {"receipts", "recibos", "scans", "inbox"}]
+    if folders:
+        return {"group": re.sub(r"[^a-z0-9]+", "-", folders[0].lower()).strip("-")[:60], "group_name": folders[0][:80]}
+    return {}
 
 
 def sha256_file(path: Path) -> str:
@@ -90,12 +108,17 @@ def extract_file(path: Path, file_id: str, out_dir: Path, rel_path: str | None =
     warnings: list[str] = []
     page_count = None
     dxf_dims: list[dict] = []
+    ocr_lines: list[dict] = []  # text read from page images, with boxes (scans and photos)
 
     try:
         if kind == "pdf":
             page_count, lines, metadata = _read_pdf(path, b, warnings)
             if render_previews:
                 previews = _render_pdf_previews(path, file_id, out_dir, warnings)
+            if not lines:  # a scan: read the page images
+                lines, ocr_lines = _ocr_pages([out_dir / p for p in previews], b, warnings)
+                if lines:
+                    warnings[:] = [w for w in warnings if not w.startswith("No text layer found")]
         elif kind == "dxf":
             lines, dxf_dims, metadata = _read_dxf(path, b, warnings)
             if render_previews:
@@ -109,7 +132,11 @@ def extract_file(path: Path, file_id: str, out_dir: Path, rel_path: str | None =
         elif kind == "image":
             metadata = _image_meta(path)
             previews = _copy_image_preview(path, file_id, out_dir, warnings)
-            warnings.append("Image file: text is read by the agent's vision model when one is connected.")
+            b.evidence.append({"id": b.new_id("I"), "kind": "image", "loc": "page 1",
+                               "text": f"Image {path.name}, {metadata.get('width', '?')} x {metadata.get('height', '?')} px"})
+            lines, ocr_lines = _ocr_pages([path], b, warnings)
+            if not lines:
+                warnings.append("Image file: text is read by the agent's vision model when one is connected.")
         elif kind in {"text"}:
             lines = _read_text(path, b)
         elif kind == "cad3d":
@@ -130,6 +157,14 @@ def extract_file(path: Path, file_id: str, out_dir: Path, rel_path: str | None =
     # Spreadsheet/CSV/Word tables can be a BOM too.
     for t in tables:
         bom.extend(_bom_from_table(t))
+
+    # receipts: merchant, date, total, currency, tax ... replace the drawing title block when it is clearly one
+    receipt = receipts.parse_receipt(lines, ocr_lines) if kind in {"image", "pdf", "text"} and lines else {"score": 0, "fields": {}}
+    said = scan_info(rel_path or path.name).get("kind")
+    # a drawing with a "TOTAL WEIGHT" is not a receipt; book pages the person called book pages are not either
+    is_receipt = said == "receipt" or said is None and receipt["score"] >= 0.6 and len(tb_raw) < 3
+    if is_receipt:
+        tb_raw = {}
 
     title_block = {}
     for field, v in tb_raw.items():
@@ -157,7 +192,19 @@ def extract_file(path: Path, file_id: str, out_dir: Path, rel_path: str | None =
         b.evidence.append({"id": t["id"], "kind": "table", "loc": t["loc"],
                            "text": f"Table {t['name']}: {t['row_count']} rows. Columns: {cols}"})
 
-    if kind == "pdf":
+    receipt_fields = {}
+    for field, v in receipt["fields"].items():
+        eid = b.new_id("RC")
+        receipt_fields[field] = {"value": v["value"], "evidence": eid, "loc": v["loc"], "confidence": v["confidence"]}
+        ev = {"id": eid, "kind": "receipt_field", "text": f"{field}: {v['value']}  ({v['line']})", "loc": v["loc"]}
+        if v.get("box"):
+            ev["box"] = v["box"]
+            receipt_fields[field]["box"] = v["box"]
+        b.evidence.append(ev)
+    if is_receipt:
+        title_block = receipt_fields
+
+    if kind == "pdf" and not ocr_lines:
         _locate_boxes(path, b.evidence, title_block, warnings)
 
     entities = parsers.find_entities(full_text)
@@ -192,7 +239,10 @@ def extract_file(path: Path, file_id: str, out_dir: Path, rel_path: str | None =
         "entities": entities,
         "previews": previews,
         "metadata": metadata,
-        "signals": {"drawing_score": score, "words": words, "lines": len(lines)},
+        "signals": {"drawing_score": score, "words": words, "lines": len(lines), "receipt_score": receipt["score"],
+                    "ocr": bool(ocr_lines)},
+        "receipt": receipt_fields,
+        "scan": scan_info(rel_path or path.name),
         "warnings": warnings,
     }
 
@@ -496,6 +546,34 @@ def _read_text(path: Path, b: _Builder, max_lines: int = 20000):
     if block:
         b.add_text("\n".join(block), f"lines {start}-{start + len(block) - 1}")
     return lines
+
+
+def _ocr_pages(images: list[Path], b: _Builder, warnings: list[str], max_pages: int = 30):
+    """Read the text of page images (photos, scans) with local OCR. Lines keep their box on the page."""
+    from .. import scan
+
+    if not images or not scan.ocr_available():
+        return [], []
+    lines: list[tuple[str, str]] = []
+    ocr_lines: list[dict] = []
+    for i, img in enumerate(images[:max_pages], start=1):
+        try:
+            found = scan.ocr_image(img)
+        except Exception as exc:
+            warnings.append(f"Could not read the text on page {i}: {type(exc).__name__}")
+            continue
+        loc = f"page {i}"
+        block: list[str] = []
+        for ln in found:
+            ln["page"] = i
+            lines.append((ln["text"], loc))
+            ocr_lines.append(ln)
+            block.append(ln["text"])
+        b.add_text("\n".join(block), loc)
+    if lines:
+        warnings.append(f"Text was read from the page image{'s' if len(images) > 1 else ''} with OCR; "
+                        "check important values against the image.")
+    return lines, ocr_lines
 
 
 def _image_meta(path: Path) -> dict:

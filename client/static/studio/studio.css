@@ -408,3 +408,58 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 5px; margin: 0 1px; b
   .st-bar .spacer { display: none; }
   .st-bar .btn { flex: 1; justify-content: center; }
 }
+
+/* ── scan (phone) ───────────────────────────────────────────────────────── */
+.scan-kinds { margin-bottom: 8px; }
+.scan-about { margin: 6px 0 14px; max-width: 60ch; }
+.scan-meta { max-width: 420px; margin-bottom: 14px; }
+.scan-meta .field input { width: 100%; }
+.scan-shoot { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 6px 0 10px; }
+.scan-cam { font-size: 16px; padding: 12px 22px; min-height: 48px; }
+.scan-cam svg { width: 20px; height: 20px; }
+.scan-cam svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
+.scan-pages { list-style: none; padding: 0; margin: 16px 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
+.scan-page { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px; display: grid; gap: 8px; box-shadow: var(--shadow); }
+.scan-page.busy .scan-thumb { opacity: .55; }
+.scan-page.busy .scan-thumb::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 0, color-mix(in srgb, var(--accent) 35%, transparent) 50%, transparent 100%);
+  background-size: 100% 40%; background-repeat: no-repeat; animation: scanline 1.2s linear infinite; }
+@keyframes scanline { from { background-position: 0 -40%; } to { background-position: 0 140%; } }
+@media (prefers-reduced-motion: reduce) { .scan-page.busy .scan-thumb::after { animation: none; } }
+.scan-thumb { position: relative; aspect-ratio: 3 / 4; background: var(--sunk); border-radius: var(--radius-sm); overflow: hidden; display: grid; place-items: center; }
+.scan-thumb img { max-width: 100%; max-height: 100%; object-fit: contain; transition: transform .2s; }
+.scan-thumb img.rot-90 { transform: rotate(90deg); } .scan-thumb img.rot-180 { transform: rotate(180deg); } .scan-thumb img.rot-270 { transform: rotate(270deg); }
+.scan-cap { display: grid; gap: 2px; }
+.scan-tools { display: flex; gap: 6px; align-items: center; }
+.scan-tools .btn { flex: 1; justify-content: center; white-space: nowrap; padding-inline: 8px; }
+.scan-go { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
+.scan-h { font-size: 17px; margin: 28px 0 10px; }
+
+/* ── expenses ───────────────────────────────────────────────────────────── */
+a.card.trip { display: block; color: inherit; text-decoration: none; }
+a.card.trip:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+.trip-total { font-family: var(--serif); font-size: 22px; font-weight: 600; margin: 4px 0; }
+.trip-total.big { font-size: 32px; }
+.trip-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 16px; margin: 8px 0 18px; }
+.rates { margin-bottom: 16px; }
+.rates summary { cursor: pointer; font-weight: 550; }
+.rates .field { display: flex; align-items: center; gap: 8px; }
+.rates input { max-width: 120px; }
+table.exp td, table.exp th { vertical-align: middle; }
+table.exp td:first-child { white-space: nowrap; }
+.phone-only { display: none; }
+table.exp .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+table.exp select { max-width: 140px; }
+.chip.warn { background: color-mix(in srgb, var(--warm) 18%, var(--panel)); color: var(--ink); }
+.chip.ok { background: color-mix(in srgb, var(--ok, #4f7a5a) 16%, var(--panel)); }
+.chip.sm { font-size: 11px; padding: 1px 7px; }
+.cats { list-style: none; padding: 0; margin: 0 0 18px; max-width: 520px; }
+.cats li { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--line); }
+@media (max-width: 760px) {
+  .nav.desk { display: none; }
+  .scan-pages { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .scan-cam { flex: 1 1 100%; justify-content: center; }
+  table.exp th:nth-child(3), table.exp td:nth-child(3), table.exp th:nth-child(5), table.exp td:nth-child(5) { display: none; }
+  table.exp .phone-only { display: block; }
+  .scan-kinds { flex-wrap: nowrap; }
+  .scan-kinds button { padding: 7px 11px; }
+}

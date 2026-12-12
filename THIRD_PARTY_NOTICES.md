@@ -54,6 +54,10 @@ Optional extras, installed only if you ask for them:
 | reportlab | BSD | `demo` (generates the sample PDFs) |
 | matplotlib | PSF-based (matplotlib licence) | `preview` (DXF preview images) |
 | langfuse | MIT | `langfuse` (tracing to your own Langfuse; off unless you set `LANGFUSE_*`) |
+| rapidocr 3.10 (bundles PaddleOCR PP-OCR models) | Apache-2.0 (code and models) | `scan` (reads text in photos and scans on your computer) |
+| onnxruntime 1.32 | MIT | `scan` (runs the OCR models on the CPU) |
+| opencv-python-headless 5.1 | Apache-2.0 | `scan` (finds and flattens the page in a photo) |
+| numpy, shapely, pyclipper, omegaconf | BSD-3-Clause, BSD-3-Clause, MIT, BSD-3-Clause | `scan` (pulled in by rapidocr) |
 
 Notable transitive packages: openai (Apache-2.0), anthropic (Apache-2.0),
 langsmith (MIT, tracing stays off unless you configure it), tiktoken (MIT),

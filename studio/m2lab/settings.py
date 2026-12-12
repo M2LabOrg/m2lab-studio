@@ -100,6 +100,10 @@ class Settings:
         return self.state_dir / "ledger.db"
 
     @property
+    def expenses_db(self) -> Path:
+        return self.state_dir / "expenses.db"
+
+    @property
     def checkpoint_db(self) -> Path:
         return self.state_dir / "checkpoints.db"
 

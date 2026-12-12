@@ -112,7 +112,7 @@
     }
     const skipped = localStorage.getItem("m2lab.setup") === "skipped";
     if (!app.state.setup_done && !skipped && r.name !== "settings") return viewSetup();
-    const views = { inbox: viewInbox, job: viewJob, ask: viewAsk, graph: viewGraph, recipes: viewRecipes, settings: viewSettings };
+    const views = { inbox: viewInbox, job: viewJob, scan: viewScan, expenses: viewExpenses, ask: viewAsk, graph: viewGraph, recipes: viewRecipes, settings: viewSettings };
     (views[r.name] || viewInbox)(r);
     document.title = `${({ job: "Result", inbox: "Inbox" })[r.name] || r.name[0].toUpperCase() + r.name.slice(1)} · ${app.state.product}`;
   }
@@ -222,7 +222,7 @@
         <div class="muted small">PDF, DXF, images, Excel, CSV, Word, text · up to ${h(app.state.settings.max_file_mb)} MB each</div>
         <div class="actions">
           <label class="btn primary">Choose files<input type="file" id="pick" multiple accept="${h(exts)}" class="sr-only"></label>
-          <label class="btn">Take a photo<input type="file" id="cam" accept="image/*" capture="environment" class="sr-only"></label>
+          <a class="btn" href="#/scan">Scan receipts or pages</a>
         </div>
       </div>
       <div class="jobs" id="jobs" aria-live="polite"></div>`;
@@ -231,7 +231,6 @@
     ["dragleave", "drop"].forEach((t) => drop.addEventListener(t, () => drop.classList.remove("over")));
     drop.addEventListener("drop", (e) => { e.preventDefault(); upload(Array.from(e.dataTransfer.files)); });
     $("#pick").addEventListener("change", (e) => upload(Array.from(e.target.files)));
-    $("#cam").addEventListener("change", (e) => upload(Array.from(e.target.files)));
     drawJobs();
     every(2500, drawJobs);
   }
@@ -280,6 +279,18 @@
     box.innerHTML = jobs.map(jobRow).join("");
   }
 
+  /* Files from the phone scanner are named receipt--lisbon-trip--20261212-084100.jpg; show them as people would say it. */
+  const SCAN_LABEL = { receipt: "Receipt", book: "Book pages", note: "Notes", document: "Scanned document" };
+  function niceName(name) {
+    const m = /^(receipt|book|note|document)--([a-z0-9-]+)--(?:sample-)?([\w-]*?)(?:\.\w+)?$/.exec(name || "");
+    if (!m) return name;
+    let group = m[2] === "unfiled" || m[2] === m[1] ? "" : m[2].replace(/-/g, " ");
+    group = group.charAt(0).toUpperCase() + group.slice(1);
+    const t = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})/.exec(m[3]);
+    const when = t ? ` · ${t[3]}/${t[2]} ${t[4]}:${t[5]}` : m[3] ? ` · ${m[3].replace(/-/g, " ")}` : "";
+    return `${SCAN_LABEL[m[1]]}${group ? (m[1] === "receipt" ? `, ${group}` : `: ${group}`) : ""}${when}`;
+  }
+
   function jobRow(j) {
     const c = j.counts || {};
     const issues = [["critical", "critical"], ["major", "major"]].filter(([k]) => c[k]).map(([k, l]) => `<span class="sev ${k}">${c[k]} ${l}</span>`).join("");
@@ -288,9 +299,280 @@
     return `
       <a class="job${attention}" href="#/job/${enc(j.id)}">
         <span class="dot ${h(dotCls)}" aria-hidden="true"></span>
-        <span><span class="name">${h(j.name)}</span><br><span class="status">${h(j.status_text)}${j.status_detail && j.status === "needs_review" ? ": " + h(j.status_detail) : ""}</span></span>
+        <span><span class="name">${h(niceName(j.name))}</span><br><span class="status">${h(j.status_text)}${j.status_detail && j.status === "needs_review" ? ": " + h(j.status_detail) : ""}</span></span>
         <span class="counts">${issues}<span>${h(ago(j.updated_at))}</span></span>
       </a>`;
+  }
+
+  /* ── scan (phone) ──────────────────────────────────────────────────────────
+     Snap receipts, book pages or notes. Each photo is cleaned on the computer
+     (page found, flattened, straightened, shadows evened out) and shown back
+     before anything is filed. Receipts go to a trip's expense report. */
+  const SCAN_KINDS = [
+    ["receipt", "Receipts", "Each photo is one receipt. They go to the trip's expense report after you check them."],
+    ["book", "Book pages", "All pages become one PDF. The text is read on this computer so you can search and ask about it."],
+    ["note", "Notes", "Printed or handwritten notes, whiteboards, letters. All pages become one PDF you can search."],
+    ["document", "Other", "Any other paper document: letters, forms, tickets. All pages become one PDF."],
+  ];
+  const scanState = { kind: localStorage.getItem("m2lab.scan.kind") || "receipt", pages: [], busy: false, sample: 0 };
+
+  function viewScan() {
+    const st = scanState;
+    const sc = app.state.scan || { ocr: false, trips: [] };
+    const trip = localStorage.getItem("m2lab.scan.trip") || "";
+    const kindInfo = SCAN_KINDS.find(([k]) => k === st.kind) || SCAN_KINDS[0];
+    main.innerHTML = `
+      <h1>Scan</h1>
+      <p class="lede">Snap receipts, book pages or notes with your phone. ${h(app.state.product)} flattens each page, reads it on this computer and files it.</p>
+      <div class="seg scan-kinds" role="group" aria-label="What are you scanning?">${SCAN_KINDS.map(([k, l]) => `<button type="button" data-kind="${k}" aria-pressed="${k === st.kind}">${h(l)}</button>`).join("")}</div>
+      <p class="small muted scan-about">${h(kindInfo[2])}</p>
+      <div class="scan-meta">
+        ${st.kind === "receipt"
+          ? `<label class="field">Trip<input type="text" id="scan-group" list="trips" value="${h(trip)}" placeholder="e.g. Lisbon, December" maxlength="80" autocomplete="off"></label>
+             <datalist id="trips">${(sc.trips || []).map((t) => `<option value="${h(t.name)}">`).join("")}</datalist>`
+          : `<label class="field">Title<input type="text" id="scan-group" value="" placeholder="${st.kind === "book" ? "e.g. Thinking in Systems, ch. 2" : "e.g. Workshop notes"}" maxlength="80" autocomplete="off"></label>`}
+      </div>
+      <div class="scan-shoot">
+        <label class="btn primary scan-cam"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+          <span>${st.pages.length ? "Take another" : "Take a photo"}</span><input type="file" id="scan-cam" accept="image/*" capture="environment" class="sr-only"></label>
+        <label class="btn">From photos<input type="file" id="scan-lib" accept="image/*" multiple class="sr-only"></label>
+        ${st.kind === "receipt" ? `<button class="btn ghost sm" type="button" id="scan-sample">Try a sample receipt</button>` : ""}
+      </div>
+      ${sc.ocr ? "" : `<p class="small muted">Text in photos is read by your AI model. To read it on this computer instead, install the scan extra (see Settings).</p>`}
+      <ol class="scan-pages" id="scan-pages" aria-live="polite"></ol>
+      <div class="scan-go" id="scan-go"></div>
+      <h2 class="scan-h">Recent scans</h2>
+      <div class="jobs" id="scan-jobs"></div>`;
+    $$("[data-kind]").forEach((b) => b.addEventListener("click", () => {
+      st.kind = b.dataset.kind; localStorage.setItem("m2lab.scan.kind", st.kind); viewScan();
+    }));
+    $("#scan-group").addEventListener("change", (e) => { if (st.kind === "receipt") localStorage.setItem("m2lab.scan.trip", e.target.value.trim()); });
+    $("#scan-cam").addEventListener("change", (e) => addPhotos(Array.from(e.target.files)));
+    $("#scan-lib").addEventListener("change", (e) => addPhotos(Array.from(e.target.files)));
+    $("#scan-sample")?.addEventListener("click", async () => {
+      const n = st.sample++ % 3;
+      const r = await fetch(`/api/studio/scan/sample-photos/${n}`, { credentials: "same-origin" });
+      if (!r.ok) return toast("Could not load the sample.");
+      addPhotos([new File([await r.blob()], `sample-receipt-${n + 1}.jpg`, { type: "image/jpeg" })]);
+    });
+    drawPages();
+    drawScanJobs();
+    every(3000, drawScanJobs);
+  }
+
+  async function addPhotos(files) {
+    const st = scanState;
+    for (const file of files.filter((f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic)$/i.test(f.name))) {
+      const page = { id: Math.random().toString(36).slice(2), original: file, cleaned: null, info: null, useOriginal: false,
+                     rotate: 0, url: URL.createObjectURL(file), state: "cleaning" };
+      st.pages.push(page);
+      drawPages();
+      const fd = new FormData();
+      fd.append("photo", file, file.name || "photo.jpg");
+      try {
+        const res = await fetch("/api/studio/scan/clean", { method: "POST", body: fd, headers: { "X-M2Lab": "1" }, credentials: "same-origin" });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Could not clean this photo");
+        page.info = JSON.parse(res.headers.get("X-Scan-Info") || "{}");
+        page.cleaned = await res.blob();
+        URL.revokeObjectURL(page.url);
+        page.url = URL.createObjectURL(page.cleaned);
+        page.state = "ready";
+      } catch (e) {
+        page.state = "ready"; page.useOriginal = true;
+        page.info = { notes: [e.message] };
+      }
+      drawPages();
+      announce(`Page ${st.pages.indexOf(page) + 1} ready`);
+    }
+  }
+
+  function pageNote(p) {
+    if (p.state === "cleaning") return "Finding the page…";
+    if (p.useOriginal) return "As taken";
+    const i = p.info || {};
+    if (i.cropped) return i.deskew_degrees ? `Flattened and straightened ${Math.abs(i.deskew_degrees).toFixed(1)}°` : "Flattened";
+    return (i.notes && i.notes[0]) || "Cleaned";
+  }
+
+  function drawPages() {
+    const st = scanState;
+    const box = $("#scan-pages");
+    if (!box) return;
+    const noun = st.kind === "receipt" ? "receipt" : "page";
+    box.innerHTML = st.pages.map((p, i) => `
+      <li class="scan-page${p.state === "cleaning" ? " busy" : ""}" data-pid="${p.id}">
+        <div class="scan-thumb"><img src="${p.useOriginal ? URL.createObjectURL(p.original) : p.url}" alt="${h(noun)} ${i + 1}" class="rot-${p.rotate}"></div>
+        <div class="scan-cap"><strong>${noun[0].toUpperCase() + noun.slice(1)} ${i + 1}</strong><span class="small muted">${h(pageNote(p))}</span></div>
+        <div class="scan-tools">
+          <button class="st-ic" type="button" data-rot aria-label="Rotate ${h(noun)} ${i + 1}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg></button>
+          ${p.cleaned ? `<button class="btn sm ghost" type="button" data-orig aria-pressed="${p.useOriginal}">${p.useOriginal ? "Use cleaned" : "Use original"}</button>` : ""}
+          <button class="st-ic" type="button" data-del aria-label="Remove ${h(noun)} ${i + 1}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        </div>
+      </li>`).join("");
+    $$(".scan-page", box).forEach((li) => {
+      const p = st.pages.find((x) => x.id === li.dataset.pid);
+      $("[data-rot]", li).addEventListener("click", () => { p.rotate = (p.rotate + 90) % 360; drawPages(); });
+      $("[data-orig]", li)?.addEventListener("click", () => { p.useOriginal = !p.useOriginal; drawPages(); });
+      $("[data-del]", li).addEventListener("click", () => { st.pages = st.pages.filter((x) => x !== p); drawPages(); });
+    });
+    const go = $("#scan-go");
+    const ready = st.pages.filter((p) => p.state === "ready").length;
+    const n = st.pages.length;
+    const label = st.kind === "receipt"
+      ? `Add ${n} receipt${n === 1 ? "" : "s"}` + (($("#scan-group")?.value || "").trim() ? ` to ${($("#scan-group").value || "").trim()}` : "")
+      : `Save ${n} page${n === 1 ? "" : "s"} as one PDF`;
+    go.innerHTML = n ? `<button class="btn primary" id="scan-send" type="button"${ready < n || st.busy ? " disabled" : ""}>${h(label)}</button>
+      <button class="btn ghost" id="scan-clear" type="button">Start over</button>` : "";
+    $("#scan-send")?.addEventListener("click", sendScan);
+    $("#scan-clear")?.addEventListener("click", () => { st.pages = []; viewScan(); });
+    const cam = $(".scan-cam span");
+    if (cam) cam.textContent = n ? "Take another" : "Take a photo";
+  }
+
+  async function rotated(blob, deg) {
+    if (!deg) return blob;
+    const bmp = await createImageBitmap(blob);
+    const c = document.createElement("canvas");
+    const swap = deg % 180 !== 0;
+    c.width = swap ? bmp.height : bmp.width; c.height = swap ? bmp.width : bmp.height;
+    const g = c.getContext("2d");
+    g.translate(c.width / 2, c.height / 2); g.rotate((deg * Math.PI) / 180);
+    g.drawImage(bmp, -bmp.width / 2, -bmp.height / 2);
+    return new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.9));
+  }
+
+  async function sendScan() {
+    const st = scanState;
+    if (st.busy) return;
+    st.busy = true; drawPages();
+    const group = ($("#scan-group")?.value || "").trim();
+    if (st.kind === "receipt") localStorage.setItem("m2lab.scan.trip", group);
+    const fd = new FormData();
+    fd.append("kind", st.kind);
+    fd.append(st.kind === "receipt" ? "trip" : "title", group);
+    const allCleaned = st.pages.every((p) => p.cleaned && !p.useOriginal);
+    fd.append("cleaned", allCleaned ? "1" : "0");
+    for (const [i, p] of st.pages.entries()) {
+      const src = p.useOriginal || !p.cleaned ? p.original : p.cleaned;
+      fd.append("pages", await rotated(src, p.rotate), `page-${i + 1}.jpg`);
+    }
+    try {
+      const r = await api("/scan", { method: "POST", body: fd });
+      const n = st.pages.length;
+      toast(st.kind === "receipt" ? `${n} receipt${n === 1 ? "" : "s"} sent. You'll be asked to check ${n === 1 ? "it" : "them"} in a moment.`
+        : "Pages saved. The text is being read now.");
+      st.pages = [];
+      if (!r.ocr && app.state.settings.provider === "none") setTimeout(() => toast("No OCR or AI model is set up, so the text can't be read yet."), 3300);
+    } catch (e) { toast(e.message); }
+    st.busy = false;
+    viewScan();
+  }
+
+  async function drawScanJobs() {
+    const box = $("#scan-jobs");
+    if (!box) return;
+    let jobs;
+    try { jobs = await api("/jobs"); } catch { return; }
+    if (!box.isConnected) return;
+    const mine = jobs.filter((j) => /^(receipt|book|note|document)--/.test(j.name)).sort((a, b) => b.created_at - a.created_at).slice(0, 8);
+    box.innerHTML = mine.length ? mine.map(jobRow).join("") : `<p class="small muted">Nothing scanned yet.</p>`;
+  }
+
+  /* ── expenses ──────────────────────────────────────────────────────────── */
+  const money = (v) => (v == null ? "" : Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  const totalsText = (t) => Object.entries(t || {}).map(([c, v]) => `${money(v)} ${c}`).join(" + ") || "0.00";
+
+  async function viewExpenses(r) {
+    if (r.arg) return viewTrip(r.arg);
+    let data;
+    try { data = await api("/expenses"); } catch (e) { main.innerHTML = `<div class="empty"><h1>Expenses</h1><p>${h(e.message)}</p></div>`; return; }
+    main.innerHTML = `
+      <h1>Expenses</h1>
+      <p class="lede">Receipts you scan go into a trip. Check them, then download the report as Excel or CSV.</p>
+      ${data.trips.length ? `<div class="cards">${data.trips.map((t) => `
+        <a class="card trip" href="#/expenses/${enc(t.slug)}">
+          <h3>${h(t.name)}</h3>
+          <p class="trip-total">${h(t.home_total != null ? `${money(t.home_total)} ${t.home_currency}` : totalsText(t.totals))}</p>
+          <p class="small muted">${t.count} receipt${t.count === 1 ? "" : "s"}${t.first ? ` · ${h(t.first)}${t.last !== t.first ? ` to ${h(t.last)}` : ""}` : ""}${t.unreviewed ? ` · ${t.unreviewed} not checked` : ""}</p>
+        </a>`).join("")}</div>`
+      : `<div class="empty card"><h2>No receipts yet</h2><p>Scan a receipt with your phone and it shows up here after you check it.</p>
+          <p><a class="btn primary" href="#/scan">Scan a receipt</a> <button class="btn" type="button" id="try-r">Try sample receipts</button></p></div>`}`;
+    $("#try-r")?.addEventListener("click", async (ev) => {
+      ev.target.disabled = true;
+      try { await api("/samples", { method: "POST", body: { set: "receipts" } }); toast("Three sample receipts from a Lisbon trip were added. Check them in the Inbox."); location.hash = "#/inbox"; }
+      catch (e) { toast(e.message); ev.target.disabled = false; }
+    });
+  }
+
+  async function viewTrip(slug) {
+    let t;
+    try { t = await api(`/expenses/${enc(slug)}`); } catch (e) {
+      main.innerHTML = `<a class="back" href="#/expenses">← Expenses</a><div class="empty"><h1>Not found</h1><p>${h(e.message)}</p></div>`; return;
+    }
+    const curs = Object.keys(t.totals).filter((c) => c !== "?");
+    const base = `/api/studio/expenses/${enc(slug)}/download/`;
+    const home = t.home_currency || (curs.length === 1 ? curs[0] : "");
+    main.innerHTML = `
+      <a class="back" href="#/expenses">← Expenses</a>
+      <h1>${h(t.name)}</h1>
+      <p class="row muted"><span>${t.count} receipt${t.count === 1 ? "" : "s"}${t.first ? ` · ${h(t.first)}${t.last !== t.first ? ` to ${h(t.last)}` : ""}` : ""}</span>
+        ${t.unreviewed ? `<span class="chip warn">${t.unreviewed} not checked by you</span>` : `<span class="chip ok">All checked</span>`}</p>
+      <div class="trip-head">
+        <div><div class="small muted">Total</div><div class="trip-total big">${h(t.home_total != null ? `${money(t.home_total)} ${t.home_currency}` : totalsText(t.totals))}</div>
+          ${t.home_total != null && curs.length > 1 ? `<div class="small muted">${h(totalsText(t.totals))}</div>` : ""}</div>
+        <div class="row">
+          <a class="btn primary sm" href="${base}expense-report.xlsx">Excel</a>
+          <a class="btn sm" href="${base}expenses.csv">CSV</a>
+          <a class="btn sm" href="${base}expense-report.md">Report</a>
+        </div>
+      </div>
+      ${curs.length > 1 || t.home_currency ? `
+      <details class="card rates"${t.missing_rates.length ? " open" : ""}><summary>Currencies${t.missing_rates.length ? `: add a rate for ${h(t.missing_rates.join(", "))}` : ""}</summary>
+        <form id="rates" class="stack">
+          <label class="field">Report in<input type="text" id="home" value="${h(home)}" maxlength="3" placeholder="EUR" autocapitalize="characters"></label>
+          ${curs.filter((c) => c !== home).map((c) => `<label class="field">1 ${h(c)} =<input type="number" step="any" min="0" data-rate="${h(c)}" value="${h(t.rates[c] ?? "")}" placeholder="rate"> <span class="muted">${h(home || "home currency")}</span></label>`).join("")}
+          <p class="small muted">Rates you type stay on this computer; use the rates your employer asks for.</p>
+          <button class="btn sm" type="submit">Save</button>
+        </form></details>` : ""}
+      <div class="table-wrap"><table class="exp">
+        <thead><tr><th>Date</th><th>Merchant</th><th>Category</th><th class="num">Amount</th><th>Paid with</th><th></th></tr></thead>
+        <tbody>${t.items.map((it) => `
+          <tr data-item="${it.id}">
+            <td>${h(it.date || "—")}</td>
+            <td><a href="#/job/${enc(it.job_id)}">${h(it.merchant || it.file)}</a>${it.reviewed ? "" : ' <span class="chip warn sm">not checked</span>'}<span class="phone-only small muted">${h(it.category || "")}</span></td>
+            <td><select data-cat aria-label="Category">${t.categories.map((c) => `<option${c === it.category ? " selected" : ""}>${h(c)}</option>`).join("")}</select></td>
+            <td class="num">${h(money(it.total))} ${h(it.currency)}${it.home_amount != null && it.currency !== t.home_currency ? `<br><span class="small muted">${h(money(it.home_amount))} ${h(t.home_currency)}</span>` : ""}</td>
+            <td>${h(it.payment || "")}</td>
+            <td><button class="st-ic" type="button" data-rm aria-label="Remove ${h(it.merchant || it.file)} from this trip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></td>
+          </tr>`).join("")}</tbody>
+      </table></div>
+      <h2 class="scan-h">By category</h2>
+      <ul class="cats">${Object.entries(t.by_category).map(([c, per]) => `<li><span>${h(c)}</span><span>${h(totalsText(per))}</span></li>`).join("")}</ul>
+      <p class="row"><a class="btn" href="#/scan">Scan another receipt</a></p>`;
+    $("#rates")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const rates = {};
+      $$("[data-rate]").forEach((i) => { if (i.value) rates[i.dataset.rate] = +i.value; });
+      try { await api(`/expenses/${enc(slug)}`, { method: "POST", body: { home_currency: $("#home").value.trim().toUpperCase(), rates } }); toast("Saved."); viewTrip(slug); }
+      catch (err) { toast(err.message); }
+    });
+    $$("tr[data-item]").forEach((tr) => {
+      const id = tr.dataset.item;
+      $("[data-cat]", tr).addEventListener("change", async (e) => {
+        try { await api(`/expenses/items/${id}`, { method: "POST", body: { category: e.target.value } }); toast("Category changed."); viewTrip(slug); } catch (err) { toast(err.message); }
+      });
+      $("[data-rm]", tr).addEventListener("click", async () => {
+        try { await api(`/expenses/items/${id}`, { method: "DELETE" }); toast("Removed from the trip. The receipt itself is still in the Inbox."); viewTrip(slug); }
+        catch (err) { toast(err.message); }
+      });
+    });
+  }
+
+  function expensesCard(result) {
+    const trips = (result && result.outputs && result.outputs.expenses) || [];
+    if (!trips.length) return "";
+    return `<div class="card"><h3>Expense report</h3><p class="small muted">This receipt was added to its trip.</p>
+      <div class="row">${trips.map((t) => `<a class="btn sm primary" href="#/expenses/${enc(t)}">Open the trip</a>`).join("")}</div></div>`;
   }
 
   // ── job page ──────────────────────────────────────────────────────────────
@@ -341,7 +623,7 @@
     }
     main.innerHTML = `
       <a class="back" href="#/inbox">← Inbox</a>
-      <h1>${h(job.name)}</h1>
+      <h1>${h(niceName(job.name))}</h1>
       <p class="row muted"><span class="dot ${h(dotCls)}" aria-hidden="true"></span><span>${h(job.status_text)}</span>${job.mode ? `<span class="chip">${h(job.mode)}</span>` : ""}</p>
       ${summary ? `<p class="summary">${h(summary)}</p>` : ""}
       ${done && job.status !== "skipped" ? nextPrompts(job, result) : ""}
@@ -352,7 +634,7 @@
         </div>
         <div class="stack">
           <div class="card" id="live"></div>
-          ${done && result ? downloadsCard(job) : ""}
+          ${done && result ? expensesCard(result) + downloadsCard(job) : ""}
         </div>
       </div>`;
     drawLive(js);
@@ -391,7 +673,7 @@
   }
 
   const TB_FIELDS = ["drawing_number", "title", "revision", "material", "scale", "drawn_by", "date"];
-  const DOC_TYPES = ["engineering_drawing", "bill_of_materials", "technical_document", "general_document", "data_file", "image", "unknown"];
+  const DOC_TYPES = ["engineering_drawing", "bill_of_materials", "technical_document", "receipt", "book_pages", "notes", "general_document", "data_file", "image", "unknown"];
 
   /* ── review studio ─────────────────────────────────────────────────────────
      While a job waits for a person, its page becomes a studio: pages on the left
@@ -402,9 +684,11 @@
   const SEV_ORDER = { critical: 0, major: 1, minor: 2, info: 3 };
   const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 
+  const RECEIPT_FIELDS = ["merchant", "date", "total", "currency", "tax", "category", "payment", "trip"];
   function reviewFields(f) {
     const tb = f.title_block || {};
-    const fields = TB_FIELDS.filter((k) => k in tb || f.doc_type === "engineering_drawing");
+    const fields = f.doc_type === "receipt" ? RECEIPT_FIELDS.filter((k) => k in tb || ["merchant", "date", "total", "currency"].includes(k))
+      : TB_FIELDS.filter((k) => k in tb || f.doc_type === "engineering_drawing");
     Object.keys(tb).forEach((k) => { if (!fields.includes(k)) fields.push(k); });
     return fields;
   }
@@ -453,7 +737,7 @@
         <header class="st-top">
           <a class="st-back" href="#/inbox" aria-label="Back to the inbox">←</a>
           <div class="st-name">
-            <h1 id="st-h">${h(job.name)}</h1>
+            <h1 id="st-h">${h(niceName(job.name))}</h1>
             <span class="st-state"><span class="dot needs_review" aria-hidden="true"></span>Waiting for your review</span>
           </div>
           ${picker}
