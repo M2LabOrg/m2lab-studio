@@ -46,6 +46,7 @@ EOF
 | python-dotenv | 1.2 | BSD-3-Clause | `.env` loading |
 | Flask / Flask-SocketIO | 3.1 / 5.7 | BSD-3-Clause / MIT | Web app (existing) |
 | requests / httpx | 2.34 / 0.29 | Apache-2.0 / BSD-3-Clause | HTTP |
+| numpy | 2.5 | BSD-3-Clause (and 0BSD, MIT, Zlib, CC0 parts) | Forecasting harness models and metrics |
 
 Optional extras, installed only if you ask for them:
 
@@ -54,6 +55,18 @@ Optional extras, installed only if you ask for them:
 | reportlab | BSD | `demo` (generates the sample PDFs) |
 | matplotlib | PSF-based (matplotlib licence) | `preview` (DXF preview images) |
 | langfuse | MIT | `langfuse` (tracing to your own Langfuse; off unless you set `LANGFUSE_*`) |
+| statsforecast 2.1 | Apache-2.0 | `forecast` (AutoETS, AutoARIMA, AutoTheta) |
+| chronos-forecasting 3.0 | Apache-2.0 | `forecast-foundation` (Chronos-2/3/Bolt runner) |
+| timesfm 3.0 | Apache-2.0 | `forecast-foundation` (TimesFM 2.5 runner) |
+| tabicl 2.2 | BSD-3-Clause | `forecast-foundation` (TabICL v2 tabular model) |
+| causalpfn 0.1.5 | CausalPFN License v1.0 (Apache-2.0 wording) | `forecast-foundation` (causal effect estimates) |
+
+The `forecast` extra pulls in statsmodels (BSD-3-Clause), scipy (BSD-3-Clause),
+coreforecast, utilsforecast and fugue (Apache-2.0), narwhals and formulaic (MIT),
+patsy, cloudpickle and threadpoolctl (BSD), and tqdm (MPL-2.0 and MIT; MPL only
+covers changes to tqdm's own files). `forecast-foundation` pulls in PyTorch
+(BSD-3-Clause), transformers, accelerate and huggingface-hub (Apache-2.0),
+safetensors (Apache-2.0), einops (MIT) and scikit-learn (BSD-3-Clause).
 
 Notable transitive packages: openai (Apache-2.0), anthropic (Apache-2.0),
 langsmith (MIT, tracing stays off unless you configure it), tiktoken (MIT),
@@ -64,6 +77,25 @@ certifi (MPL-2.0), regex (Apache-2.0 and CNRI-Python), typing-extensions (PSF-2.
 
 The existing MCP servers in `servers/` have their own dependency lists. See
 [docs/license-audit.md](docs/license-audit.md).
+
+## Forecasting foundation models (optional, downloaded only when you switch them on)
+
+Weights are not bundled. When you enable a backend with `M2LAB_FORECAST_BACKENDS`,
+the runner downloads them from Hugging Face on first use and they run on your
+machine. Licences checked on 12 December 2026 from the model cards:
+
+| Model | Owner | Weights licence | Status in M2Lab Studio |
+|---|---|---|---|
+| Chronos-2, Chronos-3, Chronos-Bolt | Amazon | Apache-2.0 | allowed (`chronos`) |
+| TimesFM 2.5 | Google | Apache-2.0 | allowed (`timesfm`) |
+| TabICL v2 | Inria (soda-inria) | BSD-3-Clause | allowed (`tabicl`) |
+| CausalPFN | vdblm | Apache-2.0 | allowed (`causalpfn`) |
+| Toto | Datadog | Apache-2.0 | compatible, no runner yet |
+| Mitra | AutoGluon (Amazon) | Apache-2.0 | compatible, no runner yet |
+| TabPFN 2.6 / 3 | Prior Labs | TabPFN licence: **non-commercial**, gated | blocked unless you set `M2LAB_ALLOW_NONCOMMERCIAL_MODELS=1`; reports then carry a warning |
+| Moirai 2.0 | Salesforce | CC-BY-NC-4.0 (**non-commercial**) | not supported |
+| TiRex | NXAI | NXAI community licence (commercial terms for larger companies) | not supported |
+| Do-PFN | (research code) | no clear licence for official weights found | not supported |
 
 ## Models and services
 

@@ -8,6 +8,7 @@
 * ``DV-1050_drive-shaft.dxf``       a CAD drawing with real DIMENSION entities
 * ``supplier-note.txt``             contains a prompt-injection attempt; the
                                     agent must treat it as data
+* ``forecast/``                     planning data for the forecasting harness
 
 All content is fictional.
 """
@@ -230,4 +231,10 @@ def generate(target: Path) -> list[Path]:
                   (make_injection_note, target / "supplier-note.txt")]:
         fn(p)
         made.append(p)
+    try:  # forecasting samples go to forecast/, which the "Forecast and plan" recipe watches
+        from .forecast.samples import generate as forecast_samples
+
+        made += forecast_samples(target / "forecast")
+    except ImportError:
+        pass
     return made

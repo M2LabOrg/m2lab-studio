@@ -118,6 +118,16 @@ def write_report(job: dict, path: Path) -> str:
         if x.get("recommendation"):
             L += [f"**Recommendation:** {x['recommendation']}", ""]
         L += [f"Evidence: {_cite(x['evidence'], ev)}", ""]
+    if job.get("forecasts"):
+        from .forecast.report import _text
+
+        L += ["## Forecasts", ""]
+        for fid, fc in job["forecasts"].items():
+            L += [f"### {_text(fc['file'])}: {_text(fc['target'])}, {fc['first_period']} to {fc['last_period']}", "",
+                  _text(fc["summary"]), "",
+                  f"Best model **{fc['best_label']}** (MASE {fc['mase']:.2f}). Full report: "
+                  f"[{fc['outputs'].get('report', '')}]({fc['outputs'].get('report', '')}) · "
+                  f"[HTML]({fc['outputs'].get('html', '')}) · [Excel]({fc['outputs'].get('excel', '')})", ""]
     if job.get("corrections"):
         L += ["## Corrections made by the agent", ""]
         for c in job["corrections"]:

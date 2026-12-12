@@ -176,3 +176,39 @@ def test_saved_key_not_sent_to_a_new_server(web, env):
     assert json.loads(saved.read_text())["api_key"]  # same provider: key kept
     web.post("/api/studio/setup", headers=H, json={"provider": "openai-compatible", "base_url": "http://attacker.example"})
     assert "api_key" not in json.loads(saved.read_text())
+
+
+def test_forecast_review_and_downloads(web, env):
+    """Forecast plan shows in the review, edits reach the pipeline, outputs are served with a strict CSP."""
+    from m2lab.forecast.samples import generate
+    from m2lab.pipeline import Pipeline
+    from m2lab.settings import load_settings
+    from m2lab.watcher import Inbox
+
+    s = load_settings()
+    folder = s.inbox / "forecast"
+    made = generate(folder)
+    pipe = Pipeline(s)
+    inbox = Inbox(s, lambda: pipe, ledger=pipe.ledger)
+    job = inbox.submit(made[0])
+    inbox.work_once()
+    detail = web.get(f"/api/studio/jobs/{job}").get_json()
+    plans = detail["job"]["review"]["forecast_plans"]
+    (fid, fp), = plans.items()
+    assert fp["plan"]["target"] == "units" and fp["steps"]
+    r = web.post(f"/api/studio/jobs/{job}/decision", headers=H, json={
+        "action": "approve", "forecast_plans": {fid: {"horizon": "4", "hierarchy": [], "drivers": ["price"],
+                                                      "scenarios": [{"name": "Up", "changes": ["price +5%"]}]},
+                                                "../x": {"horizon": 1}}})
+    assert r.status_code == 200
+    inbox.poll_decisions()
+    inbox.work_once()
+    detail = web.get(f"/api/studio/jobs/{job}").get_json()
+    fc = detail["result"]["forecasts"][fid]
+    assert detail["job"]["status"] == "done" and fc["horizon"] == 4 and fc["scenarios"][0]["name"] == "Up"
+    page = web.get(f"/api/studio/jobs/{job}/files/{fc['outputs']['html']}")
+    assert page.status_code == 200 and "script-src" not in page.headers["Content-Security-Policy"]
+    assert "default-src 'none'" in page.headers["Content-Security-Policy"]
+    assert web.get(f"/api/studio/jobs/{job}/files/{fc['outputs']['chart']}").status_code == 200
+    assert web.get(f"/api/studio/jobs/{job}/files/forecast/F1/../../result.json").status_code == 404
+    assert web.get(f"/api/studio/jobs/{job}/files/forecast/F1/secret.txt").status_code == 404

@@ -16,6 +16,7 @@ pip install -e "studio[demo,preview]"   # from the repository root
 | `m2lab run PATH...` | Process files or folders once and print a summary (`--hitl always` to review on the terminal) |
 | `m2lab ask "question"` | Ask the knowledge graph and knowledge base |
 | `m2lab samples DIR` | Write the sample files |
+| `m2lab forecast [FILE] --demo` | Build, backtest and explain a forecast (see [forecasting](../docs/studio/forecasting.md)) |
 | `m2lab doctor` | Check model, MCP servers and folders |
 
 Everything is configured from the Studio's first-run screen, or with environment
@@ -44,5 +45,6 @@ variables (see [`../.env.example`](../.env.example)). The main ones:
 | `graph_store.py` | Lightweight GraphRAG on SQLite (nodes, edges, FTS5, k-hop retrieval) |
 | `recipes.py` | Recipe catalogue, templates, drafting from a goal |
 | `watcher.py`, `ledger.py` | Safe inbox watching and the job ledger |
+| `forecast/` | Forecasting harness: detection, profiling, backtests, models, hierarchy, drivers, what-if, explanations, optional foundation backends |
 
 Tests: `cd studio && python -m pytest` (no network needed; the agent is tested with a scripted model).

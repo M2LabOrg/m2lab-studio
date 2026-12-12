@@ -334,7 +334,8 @@
       <h1>${h(job.name)}</h1>
       <p class="row muted"><span class="dot ${h(dotCls)}" aria-hidden="true"></span><span>${h(job.status_text)}</span>${job.mode ? `<span class="chip">${h(job.mode)}</span>` : ""}</p>
       ${showReview ? reviewCard(job.review, result) : ""}
-      ${summary ? `<p class="summary">${h(summary)}</p>` : ""}
+      ${summary && !(result && result.forecasts && Object.keys(result.forecasts).length) ? `<p class="summary">${h(summary)}</p>` : ""}
+      ${forecastCard(job, result)}
       ${done && job.status !== "skipped" ? nextPrompts(job, result) : ""}
       <div class="grid-2">
         <div class="stack">
@@ -368,7 +369,7 @@
       return `<li class="${h(s)}"><span class="marker" aria-hidden="true">${s === "done" ? "✓" : ""}</span>
         <div><div>${h(st.title)}</div><div class="worker">${h(st.worker)}</div>${live}</div></li>`;
     }).join("");
-    const planEv = [...evs].reverse().find((e) => e.kind === "plan");
+    const planEv = [...evs].reverse().find((e) => e.kind === "plan" && e.detail && Array.isArray(e.detail.todos));
     const plan = planEv ? `<h3>Agent plan</h3><ul class="plan">${planEv.detail.todos.map((t) => `<li class="${h(t.status)}">${h(t.content)}</li>`).join("")}</ul>` : "";
     const feed = evs.filter((e) => !["step", "recipe"].includes(e.kind)).slice(-80).reverse()
       .map((e) => `<li><time>${h(clock(e.ts))}</time><span>${h(e.title)}</span></li>`).join("");
@@ -401,14 +402,84 @@
         <h2 id="rv-h">Your review is needed</h2>
         <ul class="reasons">${(rv.reasons || []).map((x) => `<li>${h(x)}</li>`).join("")}</ul>
         ${(rv.critical || []).length ? `<p class="small"><span class="sev critical">Critical</span> ${rv.critical.map(h).join(" · ")}</p>` : ""}
+        ${forecastPlanForms(rv.forecast_plans)}
         <details><summary>Check or correct what was read</summary><div class="stack">${fileForms}</div></details>
         <label class="field">Note for the record (optional)<input type="text" id="rv-note" maxlength="500"></label>
         <div class="row">
-          <button class="btn primary" id="approve" type="button">Approve and publish</button>
+          <button class="btn primary" id="approve" type="button">${rv.forecast_plans ? "Approve and run the forecast" : "Approve and publish"}</button>
           <button class="btn danger" id="reject" type="button">Reject</button>
           <span class="small muted">Nothing is added to the knowledge base until you approve.</span>
         </div>
       </section>`;
+  }
+
+  // ── forecasting: the agent's plan as an editable step list, and the result card ──
+  function forecastPlanForms(plans) {
+    if (!plans) return "";
+    return Object.entries(plans).map(([fid, fp]) => {
+      const p = fp.plan, numeric = fp.numeric || [];
+      const cats = (fp.columns || []).filter((c) => !numeric.includes(c) && c !== p.date_column);
+      const box = (k, c, on) => `<label class="chk"><input type="checkbox" data-fk="${k}" value="${h(c)}"${on ? " checked" : ""}> ${h(c)}</label>`;
+      const scen = (p.scenarios || []).map((x) => `${x.name}: ${x.changes.join("; ")}`).join("\n");
+      return `
+        <fieldset class="stack fc-plan" data-fplan="${h(fid)}">
+          <legend><strong>Forecast plan for ${h(fp.file)}</strong></legend>
+          ${p.rationale ? `<p class="small muted">${h(p.rationale)}</p>` : ""}
+          <ol class="fc-steps">${(fp.steps || []).map((st) => `<li><strong>${h(st.title)}</strong> <span class="worker">${h(st.worker)}</span><div class="small muted">${h(st.detail)}</div></li>`).join("")}</ol>
+          <div class="tb-grid">
+            <label class="field small">Forecast<select data-fk="target">${numeric.map((c) => `<option${c === p.target ? " selected" : ""}>${h(c)}</option>`).join("")}</select></label>
+            <label class="field small">Periods ahead<input type="number" min="1" max="500" data-fk="horizon" value="${h(String(p.horizon))}"></label>
+          </div>
+          ${cats.length ? `<div class="field small">Split by (broadest first)<div class="row">${cats.map((c) => box("hierarchy", c, (p.hierarchy || []).includes(c))).join("")}</div></div>` : ""}
+          ${numeric.length > 1 ? `<div class="field small">Drivers<div class="row">${numeric.filter((c) => c !== p.target).map((c) => box("drivers", c, (p.drivers || []).includes(c))).join("")}</div></div>` : ""}
+          <label class="field small">What-if scenarios, one per line (name: change; change)
+            <textarea rows="3" data-fk="scenarios" placeholder="Price up: price +10%">${h(scen)}</textarea></label>
+        </fieldset>`;
+    }).join("");
+  }
+  function readForecastPlans() {
+    const out = {};
+    $$("fieldset[data-fplan]").forEach((fs) => {
+      const v = (k) => $(`[data-fk=${k}]`, fs);
+      const checked = (k) => $$(`input[data-fk=${k}]`, fs).filter((i) => i.checked).map((i) => i.value);
+      const scenarios = (v("scenarios")?.value || "").split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
+        const [name, rest] = l.includes(":") ? [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1)] : [l, l];
+        return { name: name.trim(), changes: rest.split(";").map((c) => c.trim()).filter(Boolean) };
+      });
+      out[fs.dataset.fplan] = { target: v("target")?.value, horizon: v("horizon")?.value, hierarchy: checked("hierarchy"),
+        drivers: checked("drivers"), scenarios };
+    });
+    return out;
+  }
+  function forecastCard(job, result) {
+    const fcs = (result && result.forecasts) || {};
+    const base = `/api/studio/jobs/${enc(job.id)}/files/`;
+    return Object.values(fcs).map((fc) => {
+      const o = fc.outputs || {};
+      const pct = (x) => (x === null || x === undefined ? "–" : `${x >= 0 ? "+" : ""}${x.toFixed(1)}%`);
+      return `
+      <section class="card stack fc-card" aria-label="Forecast for ${h(fc.target)}">
+        <h3>Forecast: ${h(fc.target)} · ${h(fc.first_period)} to ${h(fc.last_period)}</h3>
+        <div class="row">
+          <span class="chip">Best: ${h(fc.best_label)}</span>
+          <span class="chip" title="Below 1 beats the seasonal naive benchmark">MASE ${fc.mase.toFixed(2)}</span>
+          ${fc.mape !== null && fc.mape !== undefined ? `<span class="chip">MAPE ${fc.mape.toFixed(1)}%</span>` : ""}
+          ${fc.coverage_80 !== null && fc.coverage_80 !== undefined ? `<span class="chip" title="Share of past actuals inside the 80% range">80% range hit ${fc.coverage_80.toFixed(0)}%</span>` : ""}
+        </div>
+        ${o.chart ? `<img class="fc-chart" alt="History and forecast of ${h(fc.target)} with ranges" src="${base}${o.chart.split("/").map(enc).join("/")}">` : ""}
+        <p>${h(fc.summary.replace(/\s*\[FC\d+\]/g, ""))}</p>
+        ${(fc.scenarios || []).length ? `<table class="fc-table"><thead><tr><th>What-if</th><th>Total</th><th>vs baseline</th></tr></thead><tbody>
+          <tr><td>Baseline</td><td>${Math.round(fc.forecast_total).toLocaleString()}</td><td>–</td></tr>
+          ${fc.scenarios.map((sc) => sc.error ? `<tr><td>${h(sc.name)}</td><td colspan="2" class="muted">${h(sc.error)}</td></tr>`
+            : `<tr><td>${h(sc.name)}</td><td>${Math.round(sc.total).toLocaleString()}</td><td>${pct(sc.difference_pct)}</td></tr>`).join("")}
+        </tbody></table>` : ""}
+        <div class="row">
+          ${o.html ? `<a class="btn sm primary" target="_blank" rel="noopener" href="${base}${o.html.split("/").map(enc).join("/")}">Open full report</a>` : ""}
+          ${o.excel ? `<a class="btn sm" href="${base}${o.excel.split("/").map(enc).join("/")}?download=1">Excel</a>` : ""}
+          ${o.models_chart ? `<a class="btn sm ghost" target="_blank" rel="noopener" href="${base}${o.models_chart.split("/").map(enc).join("/")}">Model comparison</a>` : ""}
+        </div>
+      </section>`;
+    }).join("");
   }
 
   function findingsCard(result) {
@@ -489,6 +560,8 @@
     if (result && (result.findings || []).some((f) => f.severity === "critical")) out.push(`Explain the critical issues in ${job.name}`);
     const part = f0 && (f0.bom || [])[0];
     if (part && part.part_number) out.push(`Where is ${part.part_number} used?`);
+    const fc0 = result && result.forecasts && Object.values(result.forecasts)[0];
+    if (fc0) out.unshift(`What drives the ${fc0.target} forecast for ${fc0.first_period} to ${fc0.last_period}?`);
     out.push(`Summarise ${job.name}`);
     return `<div class="next" aria-label="Suggested next steps">${out.slice(0, 3).map((q) => `<button class="chip" type="button" data-ask="${h(q)}">${h(q)}</button>`).join("")}</div>`;
   }
@@ -537,7 +610,7 @@
       return e;
     }).filter((e) => Object.keys(e.title_block).length || e.doc_type);
     try {
-      await api(`/jobs/${enc(js.id)}/decision`, { method: "POST", body: { action, edits, note: $("#rv-note")?.value || "" } });
+      await api(`/jobs/${enc(js.id)}/decision`, { method: "POST", body: { action, edits, note: $("#rv-note")?.value || "", forecast_plans: readForecastPlans() } });
       toast(action === "approve" ? "Approved. Publishing now." : "Rejected. Nothing will be published.");
       $$("#approve, #reject").forEach((b) => { b.disabled = true; });
     } catch (e) { toast(e.message); }
