@@ -4,34 +4,34 @@ version = "1.0.0"
 description = "Unified Document MCP Server — Excel, PDF, and Word processing for LLM & RAG pipelines"
 requires-python = ">=3.10"
 dependencies = [
-    "mcp>=1.27.0",
+    "mcp>=2.3.0",
     # Excel
     "pandas>=2.3.3",
     "openpyxl>=3.1.5",
     # PDF (lightweight extraction; docling adds OCR/table detection but pulls in torch)
-    "pypdf>=6.10.2",
+    "pypdf>=7.3.1",
     # Word
     "python-docx>=1.2.0",
     # AI (OCR + figure descriptions)
-    "anthropic>=0.97.0",
+    "anthropic>=2.18.0",
 ]
 
 [project.optional-dependencies]
 # Full OCR + deep table extraction (installs torch ~2GB — not needed for Docker builds)
 docling = [
-    "docling>=2.91.0",
+    "docling>=2.157.0",
 ]
 opensearch = [
-    "opensearch-py>=3.1.0",
+    "opensearch-py>=3.2.0",
 ]
 parquet = [
-    "pyarrow>=24.0.0",
+    "pyarrow>=25.0.1",
     "pandas>=2.3.3",
 ]
 dev = [
-    "pytest>=9.0.3",
-    "black>=26.3.1",
-    "ruff>=0.15.12",
+    "pytest>=9.2.0",
+    "black>=26.10.1",
+    "ruff>=0.17.6",
 ]
 
 [tool.uv]
