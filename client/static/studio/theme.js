@@ -13,6 +13,11 @@
       b.setAttribute("aria-label", t === "dark" ? "Switch to light mode" : "Switch to dark mode");
       b.textContent = t === "dark" ? "Light mode" : "Dark mode";
     });
+    document.querySelectorAll("[data-theme-flip]").forEach((b) => {
+      b.setAttribute("aria-label", t === "dark" ? "Switch to light mode" : "Switch to dark mode");
+      b.title = t === "dark" ? "Light mode" : "Dark mode";
+    });
+    document.dispatchEvent(new CustomEvent("m2lab-theme", { detail: t }));
   }
   function set(t) { try { localStorage.setItem(KEY, t); } catch (e) { /* private mode: this visit only */ } apply(t); }
   root.dataset.theme = get();
@@ -20,7 +25,7 @@
   document.addEventListener("click", (e) => {
     const s = e.target.closest("[data-theme-set]");
     if (s) return set(s.dataset.themeSet);
-    if (e.target.closest("[data-theme-toggle]")) set(get() === "dark" ? "light" : "dark");
+    if (e.target.closest("[data-theme-toggle], [data-theme-flip]")) set(get() === "dark" ? "light" : "dark");
   });
   window.m2labTheme = { get, set, apply };
 })();

@@ -3294,6 +3294,7 @@
     reference: ["#a0567a", "References", "R"], concept: ["#5f7f6a", "Concepts", "•"], drawing: ["#b8641f", "Drawings", "⌗"],
     part: ["#c27a3a", "Parts", "◆"], revision: ["#8a4f9e", "Revisions", "r"], material: ["#7a6a12", "Materials", "m"],
     standard: ["#2f5f8f", "Standards", "S"], assembly: ["#b8641f", "Assemblies", "A"], supplier: ["#6e6c66", "Suppliers", "$"],
+    claim: ["#b5446e", "Claims", "!"], number: ["#2b7a8c", "Key numbers", "#"],
   };
   const colorOf = (t) => (KINDS[t] || ["#888"])[0];
   const kindName = (t) => (KINDS[t] || [0, t[0].toUpperCase() + t.slice(1) + "s"])[1];
@@ -3306,8 +3307,17 @@
     project: "#e08a00", document: "#1fa55a", file: "#7a8191", person: "#1d8fd8", journal: "#7d9a12", section: "#b08a3e",
     figure: "#0fb3a6", table: "#c9a400", formula: "#8b4fe0", reference: "#e0457f", concept: "#3fa572", drawing: "#e0701a",
     part: "#e08f3a", revision: "#8b4fe0", material: "#c9a400", standard: "#3a72d8", assembly: "#e0701a", supplier: "#7a8191",
+    claim: "#d6336c", number: "#1597b0",
   };
-  const col = (t) => LIGHT[t] || "#7a8191";
+  // brighter hues that glow on the dark theme
+  const GLOW = {
+    project: "#ffb547", document: "#5ee08a", file: "#a8b0bf", person: "#5cc8ff", journal: "#c6e06a", section: "#e8c98a",
+    figure: "#3ff0e0", table: "#f0d24a", formula: "#c58cff", reference: "#ff7ab8", concept: "#8fe0b0", drawing: "#ff9d4a",
+    part: "#ffb86b", revision: "#c58cff", material: "#f0d24a", standard: "#6fa8ff", assembly: "#ff9d4a", supplier: "#a8b0bf",
+    claim: "#ff6fa3", number: "#4fd8f0",
+  };
+  const isDark = () => document.documentElement.dataset.theme === "dark";
+  const col = (t) => (isDark() ? GLOW[t] || "#cfd6e4" : LIGHT[t] || "#7a8191");
   const _scripts = {};
   const loadScript = (src) => _scripts[src] || (_scripts[src] = new Promise((ok, fail) => {
     const s = document.createElement("script");
@@ -3404,6 +3414,12 @@
     const m = lookModel(data, scope, ui);
     let v = m.view();
     const dim = (n) => (m.focus || m.path) && !m.near.has(n.id);
+    const dark = isDark();
+    const ink = dark
+      ? { lit: "rgba(255,255,255,0.85)", faint: "rgba(140,160,200,0.08)", line: "rgba(140,170,220,0.22)", arrowLit: "rgba(255,255,255,0.85)", arrowFaint: "rgba(140,160,200,0.1)", arrow: "rgba(140,170,220,0.4)",
+          hub: "#ffffff", label: "rgba(220,230,245,0.85)", halo: "rgba(0,0,0,0.9)", ring: "#ffffff", glow: ["cc", "44"] }
+      : { lit: "rgba(40,50,70,0.65)", faint: "rgba(60,70,90,0.06)", line: "rgba(70,90,130,0.2)", arrowLit: "rgba(40,50,70,0.75)", arrowFaint: "rgba(60,70,90,0.08)", arrow: "rgba(70,90,130,0.35)",
+          hub: "#1d1d1f", label: "rgba(60,62,70,0.9)", halo: "rgba(255,255,255,0.95)", ring: "#1d1d1f", glow: ["55", "22"] };
     const fg = window.ForceGraph()(host)
       .width(box.clientWidth).height(box.clientHeight)
       .backgroundColor("rgba(0,0,0,0)")
@@ -3411,12 +3427,12 @@
       .nodeId("id").nodeLabel(() => "")
       .nodeRelSize(1)
       .nodeVal((n) => radiusOf(n) ** 2)
-      .linkColor((l) => (m.lit(l) ? "rgba(40,50,70,0.65)" : m.focus || m.path ? "rgba(60,70,90,0.06)" : "rgba(70,90,130,0.2)"))
+      .linkColor((l) => (m.lit(l) ? ink.lit : m.focus || m.path ? ink.faint : ink.line))
       .linkWidth((l) => (m.lit(l) ? 1.5 : 0.6))
       .linkCurvature(() => (scope.layout && scope.layout !== "cloud" ? 0 : 0.12))
       .linkDirectionalArrowLength((l) => (m.lit(l) ? 5 : 3))
       .linkDirectionalArrowRelPos(0.96)
-      .linkDirectionalArrowColor((l) => (m.lit(l) ? "rgba(40,50,70,0.75)" : m.focus || m.path ? "rgba(60,70,90,0.08)" : "rgba(70,90,130,0.35)"))
+      .linkDirectionalArrowColor((l) => (m.lit(l) ? ink.arrowLit : m.focus || m.path ? ink.arrowFaint : ink.arrow))
       .linkDirectionalParticles((l) => (m.lit(l) ? 4 : 1))
       .linkDirectionalParticleWidth((l) => (m.lit(l) ? 3 : 1.6))
       .linkDirectionalParticleSpeed(0.005)
@@ -3429,7 +3445,7 @@
         const c = col(n.type);
         ctx.globalAlpha = dim(n) ? 0.18 : 1;
         const g = ctx.createRadialGradient(n.x, n.y, r * 0.2, n.x, n.y, r * 2.6);
-        g.addColorStop(0, c + "55"); g.addColorStop(0.4, c + "22"); g.addColorStop(1, c + "00");
+        g.addColorStop(0, c + ink.glow[0]); g.addColorStop(dark ? 0.35 : 0.4, c + ink.glow[1]); g.addColorStop(1, c + "00");
         ctx.fillStyle = g; ctx.beginPath(); ctx.arc(n.x, n.y, r * 2.6, 0, Math.PI * 2); ctx.fill();
         const img = n.thumb && (k > 1.1 || HUBS.has(n.type) || m.near.has(n.id)) ? thumbImg(n.thumb) : null;
         if (img) {
@@ -3448,14 +3464,14 @@
         }
         if (n.thumb && !_thumbs[n.thumb] && (HUBS.has(n.type) || k > 0.9)) thumbImg(n.thumb);
         ctx.globalAlpha = dim(n) ? 0.18 : 1;
-        if (n === m.focus) { ctx.strokeStyle = "#1d1d1f"; ctx.lineWidth = 1.5 / k; ctx.beginPath(); ctx.arc(n.x, n.y, Math.max(r, n._w) * 1.3, 0, Math.PI * 2); ctx.stroke(); }
+        if (n === m.focus) { ctx.strokeStyle = ink.ring; ctx.lineWidth = 1.5 / k; ctx.beginPath(); ctx.arc(n.x, n.y, Math.max(r, n._w) * 1.3, 0, Math.PI * 2); ctx.stroke(); }
         const show = HUBS.has(n.type) || m.near.has(n.id) || k > 3.2 || (n.type === "person" && k > 1.4) || (opts.mini && k > 2.6);
         if (show && !dim(n)) {
           const fs = (HUBS.has(n.type) ? 13 : 11) / k, max = HUBS.has(n.type) ? 42 : 28;
           ctx.font = `${HUBS.has(n.type) ? 600 : 400} ${fs}px system-ui, sans-serif`;
           const txt = nodeName(n).slice(0, max) + (nodeName(n).length > max ? "…" : "");
-          ctx.fillStyle = HUBS.has(n.type) ? "#1d1d1f" : "rgba(60,62,70,0.9)";
-          ctx.shadowColor = "rgba(255,255,255,0.95)"; ctx.shadowBlur = 3;
+          ctx.fillStyle = HUBS.has(n.type) ? ink.hub : ink.label;
+          ctx.shadowColor = ink.halo; ctx.shadowBlur = dark ? 4 : 3;
           ctx.fillText(txt, n.x + Math.max(r, n._w || 0) + 3 / k, n.y + fs / 3);
           ctx.shadowBlur = 0;
         }
@@ -3488,7 +3504,7 @@
       if (!n || !v.nodes.includes(n)) return;
       m.setFocus(n, v.links); refresh();
       fg.centerAt(n.x + 60 / Math.max(1, fg.zoom()), n.y, 900); fg.zoom(Math.max(2.4, fg.zoom()), 900);
-      showNode(n.id, { focus: () => fg.zoomToFit(900, 80, (x) => m.near.has(x.id)), link: () => m.startLink(n) });
+      showNode(n.id, { focus: () => fg.zoomToFit(900, 80, (x) => m.near.has(x.id)), link: () => m.startLink(n), reload: opts.reload });
     }
     // follow the box when the window or the side bar changes size
     const ro = new ResizeObserver(() => { if (box.clientWidth) fg.width(box.clientWidth).height(box.clientHeight); });
@@ -3511,9 +3527,9 @@
     const pad = 24 * (window.devicePixelRatio || 1), out = document.createElement("canvas");
     out.width = canvas.width; out.height = canvas.height + pad * 1.6;
     const ctx = out.getContext("2d");
-    ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, out.width, out.height);
+    ctx.fillStyle = isDark() ? "#05070d" : "#ffffff"; ctx.fillRect(0, 0, out.width, out.height);
     ctx.drawImage(canvas, 0, 0);
-    ctx.fillStyle = "#6e6c66"; ctx.font = `${Math.round(pad * 0.55)}px system-ui, sans-serif`;
+    ctx.fillStyle = isDark() ? "#9aa3b2" : "#6e6c66"; ctx.font = `${Math.round(pad * 0.55)}px system-ui, sans-serif`;
     ctx.fillText(caption, pad * 0.7, canvas.height + pad);
     out.toBlob((blob) => {
       if (!blob) return toast("Could not make the picture.");
@@ -3524,6 +3540,56 @@
       setTimeout(() => URL.revokeObjectURL(a.href), 4000);
       toast("Picture saved to your Downloads.");
     }, "image/png");
+  }
+
+  /* "Deepen with AI": say which papers, which model and about what it costs; run only on the person's click. */
+  async function deepenDialog(what, done) {
+    const box = $("#gdeepbox");
+    if (!box) return;
+    box.hidden = false;
+    box.innerHTML = `<p class="muted small">Working out the cost…</p>`;
+    const qs = new URLSearchParams(what.job ? { job: what.job } : { project: what.project || "all" });
+    let info;
+    try { info = await api(`/graph/deepen?${qs}`); } catch (e) { box.innerHTML = `<p>${h(e.message)}</p><div class="row"><button class="btn sm" type="button" data-x>Close</button></div>`; $("[data-x]", box).onclick = () => { box.hidden = true; }; return; }
+    const close = () => { box.hidden = true; };
+    const money = (v) => (v == null ? "an unknown amount" : v < 0.01 ? "less than 1 cent" : `about $${v.toFixed(2)}`);
+    if (info.run && info.run.running) return watch();
+    const titles = info.docs.filter((d) => !d.done).map((d) => d.title);
+    if (!info.can) {
+      box.innerHTML = `<h3>Deepen with AI</h3><p class="small">${h(info.reason || (info.docs.length ? "Every paper here is already deepened. Its claims, key numbers and concepts are in the graph." : "There is no paper with enough text here yet."))}</p>
+        <div class="row"><span class="spacer"></span><button class="btn sm" type="button" data-x>Close</button></div>`;
+      $("[data-x]", box).onclick = close;
+      return;
+    }
+    box.innerHTML = `<h3>Deepen with AI</h3>
+      <p class="small">Studio reads ${titles.length === 1 ? `“${h(titles[0])}”` : `${titles.length} papers`} once more with <strong>${h(info.model)}</strong> and adds their key claims, numbers and concepts. Each one is linked to its section, figures and references.</p>
+      <p class="small">Cost: <strong>${money(info.est_usd)}</strong>${titles.length > 1 ? " in all" : ""}, counted in your monthly spend. It's saved in your graph, so you only pay once.</p>
+      ${titles.length > 1 ? `<details class="small"><summary>Which papers</summary><ul>${titles.slice(0, 30).map((t) => `<li>${h(t)}</li>`).join("")}</ul></details>` : ""}
+      <div class="row"><span class="spacer"></span><button class="btn sm ghost" type="button" data-x>Cancel</button><button class="btn sm primary" type="button" data-go>Deepen</button></div>`;
+    $("[data-x]", box).onclick = close;
+    $("[data-go]", box).onclick = async () => {
+      try { await api("/graph/deepen", { method: "POST", body: what.job ? { job: what.job } : { project: what.project || "all" } }); }
+      catch (e) { toast(e.message); return; }
+      watch();
+    };
+    function watch() {
+      const tick = async () => {
+        if (!box.isConnected || box.hidden) return;
+        let r;
+        try { r = (await api(`/graph/deepen?${qs}`)).run || {}; } catch { r = {}; }
+        if (r.running) {
+          box.innerHTML = `<h3>Deepening…</h3><p class="small">${r.done} of ${r.total} done${r.current ? `. Now reading “${h(r.current)}”` : ""}.</p><progress max="${r.total || 1}" value="${r.done}"></progress>`;
+          setTimeout(tick, 2500);
+          return;
+        }
+        box.innerHTML = `<h3>Done</h3><p class="small">${r.added || 0} new link${r.added === 1 ? "" : "s"} in your graph: claims, key numbers and concepts. Use the filters to show or hide them.</p>
+          ${(r.errors || []).length ? `<p class="small">${r.errors.map(h).join("<br>")}</p>` : ""}
+          <div class="row"><span class="spacer"></span><button class="btn sm primary" type="button" data-x>Show me</button></div>`;
+        $("[data-x]", box).onclick = close;
+        if (done) done();
+      };
+      tick();
+    }
   }
 
   /* "Graph used" under an Ask answer can open a small live graph of just those links. */
@@ -3565,10 +3631,12 @@
         <div class="g-ctl"><button type="button" class="btn sm ghost" id="gfit" title="Fit everything in view">Fit</button><button type="button" class="btn sm ghost" id="gplus" aria-label="Zoom in">+</button><button type="button" class="btn sm ghost" id="gminus" aria-label="Zoom out">−</button>
           <span class="g-sep" aria-hidden="true"></span>
           <div class="seg g-layout" role="group" aria-label="Layout">${LAYOUT_NAMES.map(([k, l]) => `<button type="button" data-layout="${k}" aria-pressed="${k === scope.layout}">${l}</button>`).join("")}</div>
+          <button type="button" class="btn sm ghost g-deep-btn" id="gdeep" title="Add key claims, numbers and concepts with AI. Shows the cost first.">✦ Deepen with AI</button>
           <button type="button" class="btn sm ghost" id="gsave" title="Save this view as a picture (PNG)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 19h14"/></svg><span class="sr-only">Save picture</span></button></div>
         <div class="g-time" id="gtime" hidden><button type="button" class="btn sm ghost" id="gplay" aria-label="Play: watch the graph grow">▶</button>
           <label class="sr-only" for="grange">Show the graph as it was</label><input type="range" id="grange" min="0" max="1000" value="1000"><span class="small" id="gwhen">Now</span></div>
         <p class="g-hint small" id="ghint" hidden></p>
+        <div class="card g-deep" id="gdeepbox" role="dialog" aria-label="Deepen with AI" hidden></div>
         <div class="side card" id="gside" hidden></div>
         <div class="g-chips" id="gchips" role="group" aria-label="Show these kinds"></div></div>`;
     let data = { nodes: [], edges: [] }, g = null, times = [];
@@ -3597,7 +3665,7 @@
       $("#gc").replaceWith(fresh);
       fresh.hidden = true;
       try {
-        g = await drawGlow(data, scope, { hot });
+        g = await drawGlow(data, scope, { hot, reload: () => load($("#gq").value.trim()) });
         timeline();
       } catch (e) { toast(e.message); look = "map"; box.classList.remove("glow-light"); fresh.hidden = false; g = drawGraph(data, scope); }
     }
@@ -3632,12 +3700,15 @@
         $("#grange").value = String(i); showStep(i);
       }, Math.max(350, Math.min(1200, 7000 / times.length)));
     });
+    const onTheme = () => { if (!$("#gbox")) return document.removeEventListener("m2lab-theme", onTheme); if (look === "glow") draw(!!$("#gq").value.trim()); };
+    document.addEventListener("m2lab-theme", onTheme);
     $$("[data-layout]").forEach((b) => b.addEventListener("click", () => {
       scope.layout = b.dataset.layout;
       localStorage.setItem("m2lab.graph.layout", scope.layout);
       $$("[data-layout]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
       g && g.relayout && g.relayout();
     }));
+    $("#gdeep").addEventListener("click", () => deepenDialog({ project: scope.project }, () => load($("#gq").value.trim())));
     $("#gsave").addEventListener("click", () => {
       const p = proj.list.find((x) => x.id === scope.project);
       g && g.picture && saveGraphPicture(g.picture(), `Knowledge graph · ${p && !p.builtin ? p.name : "All projects"} · ${new Date().toLocaleDateString()} · M2Lab Studio`);
@@ -3906,11 +3977,14 @@
           <button class="btn sm" type="button" data-ask="${h(`Tell me about ${nodeName(n)}${ev ? ` in ${docTitle(ev.file)}` : ""}. Cite where it appears.`)}">Ask about it</button>
           <button class="btn sm ghost" type="button" id="gfocus">Focus</button>
           <button class="btn sm ghost" type="button" id="glink" title="Pick another thing to see the path between them">How is it connected to…</button>
+          ${n.type === "document" && ev ? `<button class="btn sm ghost" type="button" id="gdeepone" title="Add this paper's key claims, numbers and concepts with AI. Shows the cost first.">✦ Deepen this paper</button>` : ""}
         </div>`;
       $$(".g-kind i", side).forEach((i) => { i.style.background = colorOf(i.dataset.c); });
       $("#gclose").addEventListener("click", () => { side.hidden = true; });
       $("#gfocus").addEventListener("click", () => act && act.focus());
       $("#glink").addEventListener("click", () => act && act.link());
+      const one = $("#gdeepone");
+      if (one) one.addEventListener("click", () => deepenDialog({ job: ev.job_id }, act && act.reload));
       $$("[data-gnode]", side).forEach((b) => b.addEventListener("click", () => showNode(b.dataset.gnode, act)));
     } catch (e) { side.innerHTML = `<p class="muted">${h(e.message)}</p>`; }
   }
@@ -4043,12 +4117,6 @@
 
       <h2 id="spending">Spending</h2>
       <div class="card stack" id="spend-card"><p class="small muted">Checking this month's spend…</p></div>
-
-      <h2>Appearance</h2>
-      <div class="card stack">
-        <div class="seg" role="group" aria-label="Theme">${[["light", "Light"], ["dark", "Dark"]].map(([v, l]) => `<button type="button" data-theme-set="${v}" aria-pressed="${(window.m2labTheme?.get() || "light") === v}">${l}</button>`).join("")}</div>
-        <p class="small muted">Light is the default. Your choice is kept in this browser.</p>
-      </div>
 
       <h2>Inbox</h2>
       <div class="card stack">

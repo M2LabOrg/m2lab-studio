@@ -131,6 +131,18 @@ class GraphStore:
                 continue
         return n
 
+    def drop_rules_edges(self, job_id: str) -> int:
+        """Forget the document structure Studio's rules wrote for one job (it is written again).
+        Drawings, parts and the AI's links stay."""
+        rels = ("has_section", "has_figure", "has_table", "has_formula", "cites", "refers_to")
+        with self._lock, self._conn() as c:
+            n = c.execute(f"DELETE FROM edges WHERE job_id=? AND origin='rules' AND rel IN ({','.join('?' * len(rels))})",
+                          (job_id, *rels)).rowcount
+            c.execute("DELETE FROM nodes WHERE id NOT IN (SELECT src FROM edges) AND id NOT IN (SELECT dst FROM edges)")
+            if self.fts:
+                c.execute("DELETE FROM nodes_fts WHERE id NOT IN (SELECT id FROM nodes)")
+        return n
+
     def merge(self, old_id: str, ntype: str, label: str) -> str:
         """Fold one node into another (created if needed): its links move over, the old node goes."""
         new_id = node_id(ntype, label)

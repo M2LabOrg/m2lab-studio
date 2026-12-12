@@ -1566,6 +1566,28 @@ def ask():
     return jsonify(r)
 
 
+@bp.route("/api/studio/graph/deepen", methods=["GET", "POST"])
+def graph_deepen():
+    """Deepen the graph with the model: GET says which papers, which model and about what cost;
+    POST starts it in the background (only when the person pressed the button and saw the cost)."""
+    from m2lab import graph_deep as gd
+
+    s = S()
+    data = request.get_json(force=True, silent=True) or {} if request.method == "POST" else request.args
+    project, job = str(data.get("project") or "all"), str(data.get("job") or "")
+    if job and not JOB_ID.match(job):
+        abort(404)
+    info = gd.plan(s, ledger(), projects(), project, job)
+    if request.method == "GET":
+        return jsonify({**info, "run": gd.RUN})
+    if gd.RUN.get("running"):
+        return jsonify({**info, "run": gd.RUN})
+    if not info["can"]:
+        return jsonify({**info, "error": info["reason"] or "Every paper here is already deepened."}), 409
+    run = gd.start(s, pol.load_policy(), GraphStore(s.graph_db), ledger(), projects(), project, job)
+    return jsonify({**info, "run": run})
+
+
 @bp.route("/api/studio/graph")
 def graph():
     s = S()

@@ -42,7 +42,7 @@ def test_a_paper_brings_its_people_sections_figures_formulas_and_references():
     facts = gb.document_facts(_paper())
     got = {(f["rel"], f["dst_type"], f["dst"]) for f in facts}
     title = "Cold case: The death of common guillemots in the Barents Sea"
-    assert all(f["src"] == title for f in facts)
+    assert all(f["src"] == title or f["src_type"] == "section" for f in facts)  # sections hold their figures
     assert ("authored_by", "person", "Michel d. S. Mesquita") in got
     assert ("authored_by", "person", "Kjell Einar Erikstad") in got
     assert ("published_in", "journal", "Significance") in got
@@ -131,3 +131,52 @@ def test_graph_page_has_the_new_tools():
     for bit in ('id="gproj"', 'id="gchips"', "How is it connected to", "function graphUsed", "Open in Graph",
                 "data-layout", "id=\"grange\"", "function saveGraphPicture", "linkDirectionalArrowLength"):
         assert bit in src
+
+
+def _paper2():
+    ev = [
+        {"id": "F1:T1", "role": "heading", "page": 1, "text": "[heading] Introduction"},
+        {"id": "F1:T2", "role": "paragraph", "page": 1, "text": "Colonies collapsed (see Figure 1), as Erikstad et al. (2013) showed.3"},
+        {"id": "F1:T3", "role": "caption", "page": 1, "text": "[caption] FIGURE 1 Counts of birds on Hornøya."},
+        {"id": "F1:T4", "role": "heading", "page": 2, "text": "[heading] Methods"},
+        {"id": "F1:T5", "role": "equation", "page": 2, "text": "[equation] N_{t+1} = N_t + r"},
+        {"id": "F1:T6", "role": "heading", "page": 2, "text": "[heading] References"},
+        {"id": "F1:T7", "role": "paragraph", "page": 2, "text": "1. Erikstad, K. E., Reiertsen, T. K. & Barrett, R. T. (2013) Seabird-fish interactions. "
+                                                                  "2. Wilks, D. (2011) Statistical methods. 3. Mesquita, M. d. S., Erikstad, K. E. & Sandvik, H. (2015) Climate."},
+    ]
+    return {"name": "paper.pdf", "doc_type": "general_document", "evidence": ev,
+            "title_block": {"title": {"value": "Cold case of the guillemots"}}}
+
+
+def test_sections_hold_their_figures_and_point_to_what_they_cite():
+    from m2lab.graph_build import document_facts
+
+    facts = {(f["src_type"], f["src"].split(" · ")[-1], f["rel"], f["dst_type"], f["dst"].split(" · ")[-1]) for f in document_facts(_paper2())}
+    assert ("section", "Introduction", "has_figure", "figure", "Figure 1") in facts
+    assert ("section", "Methods", "has_formula", "formula", "Formula 1") in facts
+    assert ("section", "Introduction", "cites", "reference", "Erikstad et al. 2013") in facts
+    assert ("section", "Introduction", "cites", "reference", "Mesquita et al. 2015") in facts  # the ".3" after "showed"
+    assert not any(f[0] == "document" and f[2] == "has_figure" for f in facts)
+
+
+def test_deepen_turns_the_answer_into_linked_facts():
+    from m2lab.graph_deep import _parse, facts_from
+
+    answer = _parse('''Here: {"claims": [{"text": "Climate, not only food, drove the 1986-7 collapse", "section": "Introduction",
+        "evidence": ["F1:T2"], "backed_by": ["Figure 1", "Erikstad et al. 2013", "Nobody 1999"]}],
+      "numbers": [{"value": "20%", "meaning": "share of the colony that survived", "section": "Introduction", "evidence": ["F1:T2"]}],
+      "concepts": [{"name": "teleconnections", "sections": ["Methods", "Nowhere"]}]}''')
+    facts = facts_from(_paper2(), answer)
+    rows = {(f["src_type"], f["rel"], f["dst_type"], f["dst"].split(" · ")[-1]) for f in facts}
+    assert ("section", "makes_claim", "claim", "Climate, not only food, drove the 1986-7 collapse") in rows
+    assert ("claim", "backed_by", "figure", "Figure 1") in rows
+    assert ("claim", "backed_by", "reference", "Erikstad et al. 2013") in rows
+    assert not any("Nobody" in f["dst"] for f in facts)
+    assert ("section", "reports", "number", "20%: share of the colony that survived") in rows
+    assert ("document", "about", "concept", "Teleconnections") in rows and ("section", "discusses", "concept", "Teleconnections") in rows
+    assert all(f["origin"] == "ai-deep" for f in facts)
+    # a broken answer still gives what can be read from it
+    broken = _parse('{"claims": [{"text": "Sea ice acts as a lid on the heat", "section": "Methods", "evidence": []},'
+                    ' {"text": "bad "quote" here"}], "numbers": [{"value": "95%", "meaning": "adult survival", "section": "x"}]')
+    assert [c["text"] for c in broken["claims"]] == ["Sea ice acts as a lid on the heat"] and broken["numbers"][0]["value"] == "95%"
+    assert next(f for f in facts if f["rel"] == "makes_claim")["props"]["page"] == 1
