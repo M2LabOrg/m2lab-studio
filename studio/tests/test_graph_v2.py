@@ -273,3 +273,15 @@ def test_graph_search_suggests_and_asks():
         assert bit in src, bit
     css = (root / "studio.css").read_text()
     assert ".g-search:focus-within" in css and ".g-sugg-r[aria-selected=\"true\"]" in css
+
+
+def test_pages_grow_and_kinds_have_all_and_none():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2] / "client" / "static" / "studio"
+    src, css = (root / "studio.js").read_text(), (root / "studio.css").read_text()
+    assert 'data-kinds="all"' in src and 'data-kinds="none"' in src and 'main.classList.add("is-wide")' in src
+    assert "main.is-wide { max-width: none; }" in css
+    # styles other features rely on must not be lost again in a rewrite
+    for rule in (".pair-link {", ".pair-code svg", ".pair-phones li", ".g-search:focus-within", ".g-chips-all"):
+        assert rule in css, rule

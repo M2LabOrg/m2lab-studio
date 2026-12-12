@@ -1214,3 +1214,49 @@ ul.lessons li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 }
 /* when the map is narrow, the kinds list sits under the toolbar instead of beside it */
 @media (max-width: 1100px) { #gbox .g-chips { top: 58px; } }
+/* Pages grow with the window: tools and tables use the width, reading columns keep their own limits */
+main { max-width: 1480px; }
+main.is-wide { max-width: none; }
+.ibx-main { max-width: 1280px; }
+.ws-main { max-width: 1100px; }
+/* Graph header: title, search, look and project on one row */
+.g-head { flex-wrap: wrap; align-items: center; gap: 12px 14px; }
+.g-head h1 { margin: 0; flex: none; }
+.g-head .g-search { flex: 1 1 320px; max-width: 640px; margin: 0 auto 0 12px; height: 44px; }
+.g-head .g-looks { margin-left: 0; }
+/* a calm pill dropdown with its own chevron, well inside the edge */
+.g-head .g-scope select { appearance: none; -webkit-appearance: none; height: 40px; padding: 0 38px 0 16px; border-radius: 999px; border: 1px solid var(--line); background-color: var(--panel); color: inherit; font: inherit; font-size: 14px; cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23888' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 15px center; background-size: 11px 8px; max-width: 240px; text-overflow: ellipsis; }
+.g-head .g-scope select:hover { border-color: color-mix(in srgb, var(--ink) 25%, var(--line)); }
+.g-head .g-looks button { height: 34px; }
+@media (max-width: 1200px) { .g-head .g-search { order: 5; flex-basis: 100%; max-width: none; margin: 0; } .g-head h1 { margin-right: auto; } }
+/* All / None above the kinds */
+.g-chips-all { display: flex; gap: 4px; margin: 0 0 6px; padding: 0 0 6px; border-bottom: 1px solid var(--line); }
+.g-chips-all button { flex: 1; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; padding: 4px 6px; border-radius: 8px; cursor: pointer; }
+.g-chips-all button:hover { background: var(--sunk); color: var(--ink); }
+.g-chips-all button[aria-pressed="true"] { background: var(--sunk); color: var(--ink); font-weight: 600; }
+/* use your phone (QR pairing) */
+.pair-link { display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; padding: 2px 4px; margin-left: 2px; font: inherit; font-size: 14px; color: var(--accent, #c9861f); cursor: pointer; border-radius: 6px; white-space: nowrap; }
+.pair-link:hover { background: var(--sunk); }
+.pair-link svg, .ws-phone svg, .pair-phones svg, .btn[data-pair] svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+.ws-phone { border: 0; background: none; padding: 0; }
+.btn[data-pair] { display: inline-flex; align-items: center; gap: 6px; }
+.pair-addr .btn { margin-top: 6px; }
+.pair-qr { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; padding: 14px; border-radius: 14px; background: var(--sunk); }
+.pair-code { background: #fff; border-radius: 12px; padding: 6px; line-height: 0; transition: opacity .3s; }
+.pair-code svg { width: 210px; height: 210px; display: block; }
+.pair-code.gone { opacity: .15; }
+.pair-how { flex: 1 1 200px; }
+.pair-how p { margin: 0; }
+.pair-left { font-variant-numeric: tabular-nums; color: var(--muted); }
+.pair-done { display: flex; align-items: center; gap: 12px; }
+.pair-done p { margin: 0; }
+.pair-tick { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 99px; background: #3d7a3d; color: #fff; font-weight: 700; flex: none; }
+.pair-h { margin: 14px 0 4px; font-size: 15px; }
+.pair-phones { list-style: none; margin: 0; padding: 0; }
+.pair-phones li { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid var(--line); }
+.pair-phones li:first-child { border-top: 0; }
+.pair-phones li span { flex: 1; display: flex; flex-direction: column; }
+.pair-phones small { color: var(--muted); }
+.pair-off ol { margin: 0; padding-left: 20px; }
