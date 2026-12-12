@@ -425,3 +425,15 @@ def test_upload_failure_says_which_file_and_why(web, env, monkeypatch):
     body = r.get_json()
     assert r.status_code == 422 and "paper.pdf" in body["error"] and "Permission denied" in body["error"]
     assert not list((env / "outbox" / ".state" / "uploads").iterdir())
+
+
+def test_light_favicon_everywhere(web):
+    """The Studio uses the light m2lab.io favicon, versioned so browsers drop the old dark one."""
+    from studio_routes import ICON_V
+
+    page = web.get("/studio").get_data(as_text=True)
+    assert f"/static/studio/icon.svg?v={ICON_V}" in page and f"/static/studio/favicon.ico?v={ICON_V}" in page
+    assert "<rect" not in web.get("/static/studio/icon.svg").get_data(as_text=True)  # gold strings, no dark plate
+    assert web.get("/favicon.ico").status_code == 200
+    icons = web.get("/studio/manifest.webmanifest").get_json()["icons"]
+    assert all(f"?v={ICON_V}" in i["src"] for i in icons) and any(i["purpose"] == "maskable" for i in icons)

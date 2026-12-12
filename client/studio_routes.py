@@ -115,7 +115,7 @@ def _guard():
         return make_response("Unknown host name. Add it to M2LAB_ALLOWED_HOSTS if you use one.", 403)
     # Phone access: any request that is not from this machine must be paired.
     if phone_access_enabled() and not _is_local(request.remote_addr):
-        if request.path.startswith("/pair") or request.path in {"/studio/manifest.webmanifest", "/studio/sw.js"} \
+        if request.path.startswith("/pair") or request.path in {"/studio/manifest.webmanifest", "/studio/sw.js", "/favicon.ico"} \
                 or request.path.startswith("/static/studio/"):
             return None
         if not _paired(request.cookies.get("m2lab_pair")):
@@ -157,14 +157,23 @@ def studio_page():
     return render_template("studio.html", product=PRODUCT_NAME)
 
 
+ICON_V = "20261212"  # change with the icon files so browsers fetch them again
+
+
+@bp.route("/favicon.ico")
+def favicon():
+    return send_from_directory(Path(__file__).parent / "static" / "studio", "favicon.ico", max_age=86400)
+
+
 @bp.route("/studio/manifest.webmanifest")
 def manifest():
     data = {
         "name": PRODUCT_NAME, "short_name": PRODUCT_NAME.split()[0], "start_url": "/studio", "display": "standalone",
         "background_color": "#fbfbfd", "theme_color": "#fbfbfd",
-        "icons": [{"src": "/static/studio/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"},
-                  {"src": "/static/studio/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
-                  {"src": "/static/studio/icon-180.png", "sizes": "180x180", "type": "image/png"}],
+        "icons": [{"src": f"/static/studio/icon.svg?v={ICON_V}", "sizes": "any", "type": "image/svg+xml", "purpose": "any"},
+                  {"src": f"/static/studio/icon-plate.svg?v={ICON_V}", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable"},
+                  {"src": f"/static/studio/icon-512.png?v={ICON_V}", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+                  {"src": f"/static/studio/icon-180.png?v={ICON_V}", "sizes": "180x180", "type": "image/png"}],
     }
     resp = make_response(json.dumps(data))
     resp.headers["Content-Type"] = "application/manifest+json"
