@@ -159,7 +159,9 @@ def plan(settings: Settings, ledger, projects, project: str = "all", job: str = 
     # the person's own models, the cheaper first: this is reading and linking, not hard reasoning
     mine = [m for m in dict.fromkeys([settings.model, settings.vision_model]) if m] if on else []
     options = [{"id": m, "est_usd": _cost(settings, m, todo), "role": "main" if m == settings.model else "eyes"} for m in mine]
-    options.sort(key=lambda o: (o["est_usd"] is None, o["est_usd"] or 0))
+    from .eyes import model_price
+
+    options.sort(key=lambda o: (o["est_usd"] is None, o["est_usd"] or 0, model_price(settings, o["id"])[0] or 0))
     pick = model if on and model_ok(settings, model) else (options[0]["id"] if options else "")
     est = _cost(settings, pick, todo) if pick else None
     return {"can": on and bool(todo), "model": pick, "models": options, "docs": [{k: d[k] for k in ("job", "title", "done")} for d in docs],
