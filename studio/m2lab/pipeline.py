@@ -411,7 +411,7 @@ class Pipeline:
         return {"forecast_plans": plans}
 
     def forecast_run(self, state: JobState) -> dict:
-        from .forecast import harness as fh
+        from .forecast import charts as fcharts, harness as fh
 
         job_id = state["job_id"]
         emit = self.ev(job_id)
@@ -446,7 +446,8 @@ class Pipeline:
                         "facts": r["facts"], "scenarios": [{k: s.get(k) for k in ("name", "total", "difference_pct", "error")}
                                                            for s in r["scenarios"]],
                         "anomalies": [a["label"] for a in r["profile"].get("anomalies", [])],
-                        "outputs": {k: f"{rel_dir}/{v}" for k, v in r.get("outputs", {}).items()}}
+                        "outputs": {k: f"{rel_dir}/{v}" for k, v in r.get("outputs", {}).items()},
+                        "chart": fcharts.chart_data(r)}
             n = 0
 
             def add(sev, cat, title, detail, rec=""):

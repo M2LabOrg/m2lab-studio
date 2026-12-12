@@ -9,9 +9,11 @@ from __future__ import annotations
 import math
 from xml.sax.saxutils import escape
 
-INK, MUTED, GRID = "#1f2328", "#6e7781", "#e6e8eb"
-HIST, FC, BAND95, BAND80, ANOM = "#1f2328", "#2563eb", "#dbe7fd", "#b8cffb", "#dc2626"
-PALETTE = ["#2563eb", "#d97706", "#059669", "#7c3aed", "#db2777", "#0891b2"]
+# Studio brand tokens (light). Forecast = brand gold; scenarios use the validated
+# categorical slots 2-4 (blue, green, violet) that pass the CVD checks next to it.
+INK, MUTED, GRID = "#1d1d1f", "#6e6e73", "#e3e3e8"
+HIST, FC, BAND95, BAND80, ANOM = "#424245", "#c9861f", "#f8eedb", "#f0d9ad", "#b3261e"
+PALETTE = ["#257de0", "#008a17", "#6a4ce2", "#ec4647", "#ee7fac", "#00b894"]
 
 
 def _nice_ticks(lo: float, hi: float, n: int = 5) -> list[float]:
@@ -166,3 +168,55 @@ def bar_chart(title: str, items: list[tuple[str, float]], ref: float | None = 1.
         s.append(f'<text x="{x + 4:.1f}" y="{T + row * len(items) + 16}" fill="{ANOM}">{escape(ref_label)} = {ref:g}</text>')
     s.append("</svg>")
     return "\n".join(s)
+
+
+def _r(v):
+    if v is None:
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(f):
+        return None
+    return round(f, 2) if abs(f) < 1e6 else round(f)
+
+
+def chart_data(r: dict, max_hist: int = 240, max_nodes: int = 60) -> dict:
+    """Compact series for the interactive chart in the Studio (numbers only; names stay text)."""
+    cut = max(0, len(r["history"]) - max_hist)
+    fc = r["forecast"]
+    bands = {str(k): {"low": [_r(x) for x in v["low"]], "high": [_r(x) for x in v["high"]]}
+             for k, v in fc["intervals"].items()}
+    hist = [_r(x) for x in r["history"][cut:]]
+    out = {
+        "target": r["plan"]["target"], "frequency": r.get("frequency_label") or r.get("frequency"),
+        "history": {"labels": r["history_labels"][cut:], "values": hist},
+        "forecast": {"labels": fc["labels"], "values": [_r(x) for x in fc["values"]], "bands": bands,
+                     "model": fc.get("model_label")},
+        "anomalies": [{"label": a["label"], "value": _r(r["history"][a["index"]])}
+                      for a in r["profile"].get("anomalies", []) if a["index"] >= cut],
+        "scenarios": [{"name": s["name"], "values": [_r(x) for x in s["forecast"]], "difference_pct": _r(s.get("difference_pct"))}
+                      for s in r.get("scenarios", []) if s.get("forecast")],
+    }
+    bt = r["backtest"]
+    out["models"] = [{"label": m["label"], "mase": _r(m.get("mase")), "mae": _r(m.get("mae")), "rmse": _r(m.get("rmse")),
+                      "mape": _r(m.get("mape")), "coverage_80": _r(m.get("coverage_80")), "family": m.get("family"),
+                      "best": k == r["best"]}
+                     for k in bt["ranking"] for m in [bt["models"][k]]]
+    h = r.get("hierarchy") or {}
+    if h.get("nodes") and h.get("history") is not None and h.get("forecast") is not None:
+        nodes = []
+        for i, name in enumerate(h["nodes"][:max_nodes]):
+            f = [_r(x) for x in h["forecast"][i]]
+            w80 = h.get("interval_80", [[]])[i] if h.get("interval_80") is not None else []
+            w95 = h.get("interval_95", [[]])[i] if h.get("interval_95") is not None else []
+            node = {"name": name, "level": h["node_level"][i], "history": [_r(x) for x in list(h["history"][i])[-len(hist):]],
+                    "forecast": f}
+            if len(w80) == len(f) and len(w95) == len(f):
+                node["bands"] = {"80": {"low": [_r(a - b) for a, b in zip(f, w80)], "high": [_r(a + b) for a, b in zip(f, w80)]},
+                                 "95": {"low": [_r(a - b) for a, b in zip(f, w95)], "high": [_r(a + b) for a, b in zip(f, w95)]}}
+            nodes.append(node)
+        out["levels"] = h.get("levels")
+        out["nodes"] = nodes
+    return out
