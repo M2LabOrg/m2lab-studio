@@ -338,10 +338,9 @@ def test_model():
     if not d.allowed:
         return jsonify({"ok": False, "message": f"Blocked by your policy: {d.reason}"})
     try:
-        from m2lab.llm import make_model
+        from m2lab.llm import gated_invoke
 
-        out = make_model(s, p, max_tokens=8).invoke("Reply with the single word: ready")
-        pol.audit({"purpose": "connection-test", "provider": s.provider, "model": s.model, "chars_sent": 40}, p)
+        out = gated_invoke(s, p, "Reply with the single word: ready", purpose="connection-test", max_tokens=8)
         return jsonify({"ok": True, "message": f"Connected to {s.describe_model()}: {str(out.content)[:40]}"})
     except Exception as exc:
         msg = pol.scrub(str(exc))[:200]

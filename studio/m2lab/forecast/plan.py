@@ -200,11 +200,6 @@ def refine_with_model(plan: dict, schema, settings, policy: dict, job_id: str = 
 
     if not settings.agent_enabled:
         return plan, "no model connected"
-    decision = pol.decide(policy, settings.provider, settings.model, rel_path)
-    if not decision.allowed:
-        pol.audit({"job": job_id, "provider": settings.provider, "model": settings.model, "blocked": True,
-                   "reason": decision.reason, "purpose": "forecast-plan"}, policy)
-        return plan, f"blocked by policy: {decision.reason}"
 
     class Scenario(BaseModel):
         name: str = Field(max_length=60)
@@ -218,25 +213,20 @@ def refine_with_model(plan: dict, schema, settings, policy: dict, job_id: str = 
         scenarios: list[Scenario] = []
         rationale: Optional[str] = ""
 
-    from ..llm import make_model
+    from ..llm import gated_invoke
 
     structure = json.dumps({"date_column": schema.date_column, "frequency": schema.frequency, "periods": schema.n_dates,
                             "numeric_columns": schema.numeric, "category_columns": schema.categories,
                             "layout": schema.layout}, indent=1)
     draft = json.dumps({k: plan[k] for k in ("target", "horizon", "drivers", "hierarchy", "scenarios")}, indent=1)
-    prompt, counts = pol.redact_text(REFINE_PROMPT.format(structure=pol.fence(structure, "table_structure"),
-                                                          draft=draft), policy)
-    budget = pol.Budget(policy)
-    budget.before_call()
+    prompt = REFINE_PROMPT.format(structure=pol.fence(structure, "table_structure"), draft=draft)
     try:
-        out: Draft = make_model(settings, policy, max_tokens=700).with_structured_output(Draft).invoke(prompt)
+        out: Draft = gated_invoke(settings, policy, prompt, purpose="forecast-plan", job_id=job_id, rel_path=rel_path,
+                                  max_tokens=700, schema=Draft)
+    except pol.PolicyViolation as exc:
+        return plan, f"blocked by policy: {exc}"
     except Exception as exc:
-        pol.audit({"job": job_id, "provider": settings.provider, "model": settings.model, "purpose": "forecast-plan",
-                   "chars_sent": len(prompt), "error": type(exc).__name__}, policy)
         return plan, f"model error: {type(exc).__name__}"
-    budget.after_call(0, 0)
-    pol.audit({"job": job_id, "provider": settings.provider, "model": settings.model, "purpose": "forecast-plan",
-               "chars_sent": len(prompt), "redactions": counts, "blocked": False}, policy)
     merged = {**plan, "target": out.target, "horizon": out.horizon, "drivers": out.drivers, "hierarchy": out.hierarchy,
               "scenarios": [s.model_dump() for s in out.scenarios] or plan["scenarios"],
               "rationale": (out.rationale or plan.get("rationale", ""))}

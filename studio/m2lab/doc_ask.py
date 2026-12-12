@@ -137,40 +137,31 @@ def answer_document(question: str, s: Settings, files: list[dict], history: list
     from langchain_core.messages import AIMessage, HumanMessage
 
     from .ask import message_text
-    from .llm import make_model
+    from .llm import gated_invoke
 
     ctx = "\n\n".join(f"[{p['id']}] ({p['loc'] or p['kind']})\n{p['text']}" for p in chosen)
-    context, counts = pol.redact_text(pol.fence(ctx, "passages"), policy)
     found = ""
     if findings:
         found = "Issues already found in this file (for context, not passages to cite):\n" + "\n".join(
             f"- {x.get('severity', '')}: {x.get('title', '')}" for x in findings[:12]) + "\n\n"
-    msgs = []
-    for h in (history or [])[-6:]:
-        text, _ = pol.redact_text(str(h.get("content", ""))[:2000], policy)
-        msgs.append(HumanMessage(text) if h.get("role") == "user" else AIMessage(text))
-    msgs.append(HumanMessage(DOC_PROMPT.format(names=names, findings=pol.redact_text(found, policy)[0],
-                                               question=pol.redact_text(question, policy)[0], context=context)))
+    msgs = [HumanMessage(str(h.get("content", ""))[:2000]) if h.get("role") == "user" else AIMessage(str(h.get("content", ""))[:2000])
+            for h in (history or [])[-6:]]
+    msgs.append(HumanMessage(DOC_PROMPT.format(names=names, findings=found, question=question,
+                                               context=pol.fence(ctx, "passages"))))
     budget = pol.Budget(policy)
 
     def call(tokens: int):
         # thinking models spend tokens before they answer: give room, and ask for little thinking where supported
-        return make_model(s, policy, max_tokens=tokens, reasoning={"effort": "low"}).invoke(msgs)
+        return gated_invoke(s, policy, msgs, purpose="ask_document", budget=budget, max_tokens=tokens,
+                            reasoning={"effort": "low"})
 
     try:
-        budget.before_call()
         resp = call(4000)
         if not message_text(resp).strip():
-            budget.before_call()
             resp = call(12000)
     except Exception as exc:
-        pol.audit({"purpose": "ask_document", "provider": s.provider, "model": s.model, "error": type(exc).__name__}, policy)
         return {"answer": f"The model could not answer ({type(exc).__name__}). Check Settings.", "sources": sources,
                 "mode": "error"}
-    usage = getattr(resp, "usage_metadata", None) or {}
-    pol.audit({"purpose": "ask_document", "provider": s.provider, "model": s.model, "chars_sent": len(context),
-               "redactions": counts, "input_tokens": usage.get("input_tokens"),
-               "output_tokens": usage.get("output_tokens"), "blocked": False}, policy)
     text = message_text(resp).strip()
     if not text:
         flat = [(" ".join(p["text"].split()), p["id"]) for p in chosen[:4]]

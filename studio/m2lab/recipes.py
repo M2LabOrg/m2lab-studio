@@ -302,7 +302,7 @@ def draft_with_model(goal: str, settings, policy: dict) -> dict:
     from pydantic import BaseModel, Field
 
     from . import policy as pol
-    from .llm import make_model
+    from .llm import gated_invoke
 
     decision = pol.decide(policy, settings.provider, settings.model)
     if not settings.agent_enabled or not decision.allowed:
@@ -320,13 +320,10 @@ def draft_with_model(goal: str, settings, policy: dict) -> dict:
         match: list[str] = []
         steps: list[Step]
 
-    goal_red, _ = pol.redact_text(goal[:2000], policy)
     catalog = "; ".join(f"{k} ({v['title']})" for k, v in STEPS.items())
-    model = make_model(settings, policy, max_tokens=800).with_structured_output(Draft)
-    pol.audit({"provider": settings.provider, "model": settings.model, "purpose": "recipe-draft",
-               "chars_sent": len(goal_red)}, policy)
     try:
-        d: Draft = model.invoke(DRAFT_PROMPT.format(catalog=catalog, goal=goal_red))
+        d: Draft = gated_invoke(settings, policy, DRAFT_PROMPT.format(catalog=catalog, goal=goal[:2000]),
+                                purpose="recipe-draft", max_tokens=800, schema=Draft)
     except Exception:
         return draft_offline(goal)
     steps = []

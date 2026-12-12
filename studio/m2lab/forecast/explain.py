@@ -196,28 +196,16 @@ def explain_with_model(facts: list[dict], settings, policy: dict, job_id: str = 
 
     if not settings.agent_enabled:
         return None, "no model connected"
-    decision = pol.decide(policy, settings.provider, settings.model)
-    if not decision.allowed:
-        pol.audit({"job": job_id, "provider": settings.provider, "model": settings.model, "blocked": True,
-                   "reason": decision.reason, "purpose": "forecast-explain"}, policy)
-        return None, f"blocked by policy: {decision.reason}"
-    from ..llm import make_model
+    from ..llm import gated_invoke
 
-    body, counts = pol.redact_text("\n".join(f"[{f['id']}] {f['text']}" for f in facts), policy)
-    budget = pol.Budget(policy)
-    budget.before_call()
-    model = make_model(settings, policy, max_tokens=500)
+    body = "\n".join(f"[{f['id']}] {f['text']}" for f in facts)
     try:
-        msg = model.invoke(EXPLAIN_PROMPT.format(facts=body))
+        msg = gated_invoke(settings, policy, EXPLAIN_PROMPT.format(facts=body), purpose="forecast-explain",
+                           job_id=job_id, max_tokens=500)
+    except pol.PolicyViolation as exc:
+        return None, f"blocked by policy: {exc}"
     except Exception as exc:
-        pol.audit({"job": job_id, "provider": settings.provider, "model": settings.model, "purpose": "forecast-explain",
-                   "chars_sent": len(body), "error": type(exc).__name__}, policy)
         return None, f"model error: {type(exc).__name__}"
-    usage = getattr(msg, "usage_metadata", None) or {}
-    budget.after_call(usage.get("input_tokens", 0), usage.get("output_tokens", 0))
-    pol.audit({"job": job_id, "provider": settings.provider, "model": settings.model, "purpose": "forecast-explain",
-               "chars_sent": len(body), "redactions": counts, "input_tokens": usage.get("input_tokens"),
-               "output_tokens": usage.get("output_tokens"), "blocked": False}, policy)
     text = str(getattr(msg, "content", "") or "").strip()[:2000]
     ok, why = validate_rewrite(text, facts)
     if on_event:

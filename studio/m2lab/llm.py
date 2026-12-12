@@ -7,7 +7,8 @@
 * Ollama / any OpenAI-compatible server -> ``langchain_openai.ChatOpenAI``
   pointed at the local ``/v1`` endpoint
 
-``GatewayMiddleware`` wraps every model call the agent and its subagents make:
+``GatewayMiddleware`` wraps every model call the agent and its subagents make, and ``gated_invoke``
+every one-off call (Ask, document chat, forecast plan and explanation, recipe drafts, connection test):
 policy check, redaction of outgoing messages, budget, audit line.
 """
 
@@ -16,7 +17,7 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from langchain.agents.middleware import AgentMiddleware
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from . import policy as pol
 from .settings import PRODUCT_NAME, Settings
@@ -139,3 +140,46 @@ class GatewayMiddleware(AgentMiddleware):
         response = await handler(request)
         self._after(response, counts, sent)
         return response
+
+
+def gated_invoke(settings: Settings, policy: dict, messages, *, purpose: str, job_id: str = "",
+                 rel_path: str | None = None, budget: pol.Budget | None = None, max_tokens: int | None = None,
+                 reasoning: dict | None = None, schema=None):
+    """One model call outside the agent, through the same gateway as ``GatewayMiddleware``.
+
+    Policy check (a blocked call is audited and raises ``PolicyViolation``), budget, redaction of every
+    message except the system prompt, and one audit line for the call, also when it fails. With ``schema``
+    (a pydantic model) the parsed object is returned, otherwise the model's message.
+    """
+    base = {"job": job_id, "purpose": purpose, "provider": settings.provider, "model": settings.model}
+    decision = pol.decide(policy, settings.provider, settings.model, rel_path)
+    if not decision.allowed:
+        pol.audit({**base, "blocked": True, "reason": decision.reason}, policy)
+        raise pol.PolicyViolation(decision.reason)
+    budget = budget or pol.Budget(policy)
+    budget.before_call()
+    if isinstance(messages, str):
+        messages = [HumanMessage(messages)]
+    counts: dict[str, int] = {}
+    msgs = [m if isinstance(m, SystemMessage) else m.model_copy(update={"content": _redact_content(m.content, policy, counts)})
+            for m in messages]
+    chars, images = _measure(msgs)
+    model = make_model(settings, policy, max_tokens=max_tokens, reasoning=reasoning)
+    if schema is not None:
+        model = model.with_structured_output(schema, include_raw=True)
+    try:
+        out = model.invoke(msgs)
+    except Exception as exc:
+        pol.audit({**base, "chars_sent": chars, "error": type(exc).__name__}, policy)
+        raise
+    raw = out.get("raw") if schema is not None else out
+    usage = dict(getattr(raw, "usage_metadata", None) or {})
+    budget.after_call(usage.get("input_tokens", 0) or 0, usage.get("output_tokens", 0) or 0)
+    pol.audit({**base, "chars_sent": chars, "images_sent": images, "redactions": counts,
+               "input_tokens": usage.get("input_tokens"), "output_tokens": usage.get("output_tokens"), "blocked": False},
+              policy)
+    if schema is None:
+        return out
+    if out.get("parsed") is None:
+        raise ValueError(f"The model's answer did not match the expected form: {out.get('parsing_error')}")
+    return out["parsed"]
