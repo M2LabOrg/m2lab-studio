@@ -311,6 +311,27 @@ class Pipeline:
                 "agent_stats": {k: result[k] for k in ("calls", "tokens_in", "tokens_out")}}
 
     def review_gate(self, state: JobState) -> dict:
+        """Hold the job for a person when something needs a look; apply what they decide."""
+        reasons = self._review_reasons(state)
+        if self.s.hitl == "off" or not reasons:
+            return {"review": {"action": "auto", "note": ""}}
+        payload = self._hold_for_review(state, reasons)
+        decision = interrupt(payload)  # ← pauses here until a human answers
+        decision = decision if isinstance(decision, dict) else {"action": str(decision)}
+        files, out_plans = self._apply_review_edits(state, decision)
+        # the reviewer's verdict on each issue, and the notes they put on the pages
+        verdicts = {v["finding_id"]: v for v in decision.get("verdicts", []) or [] if isinstance(v, dict) and v.get("finding_id")}
+        findings = [dict(x, review=verdicts[x["id"]]) if x.get("id") in verdicts else x for x in state["findings"]]
+        markups = [m for m in decision.get("markups", []) or [] if isinstance(m, dict)][:200]
+        self.ledger.event(state["job_id"], "review", f"You chose: {decision.get('action', 'approve')}",
+                          {"note": decision.get("note", "")[:500], "verdicts": len(verdicts), "markups": len(markups)})
+        return {"files": files, "findings": findings,
+                "review": {"action": decision.get("action", "approve"), "note": decision.get("note", "")[:500],
+                           "verdicts": list(verdicts.values()), "markups": markups},
+                "forecast_plans": out_plans}
+
+    def _review_reasons(self, state: JobState) -> list[str]:
+        """Why this job should wait for a person (empty: it can go on)."""
         reasons = []
         if any(x["severity"] == "critical" for x in state["findings"]):
             reasons.append("Critical issues were found")
@@ -332,8 +353,11 @@ class Pipeline:
                 reasons.append("Check what was read before it goes into the expense report")
             else:
                 reasons.append("This recipe asks you to approve every drop")
-        if self.s.hitl == "off" or not reasons:
-            return {"review": {"action": "auto", "note": ""}}
+        return reasons
+
+    def _hold_for_review(self, state: JobState, reasons: list[str]) -> dict:
+        """Record what the reviewer will see and mark the job as waiting."""
+        plans = state.get("forecast_plans") or {}
         payload = {
             "job_id": state["job_id"],
             "reasons": reasons,
@@ -363,8 +387,11 @@ class Pipeline:
         except OSError as exc:  # the review still works without the viewer
             log.warning("Could not save review data: %s", exc)
         self.ledger.set_status(state["job_id"], "needs_review", "; ".join(reasons))
-        decision = interrupt(payload)  # ← pauses here until a human answers
-        decision = decision if isinstance(decision, dict) else {"action": str(decision)}
+        return payload
+
+    def _apply_review_edits(self, state: JobState, decision: dict) -> tuple[list[dict], dict]:
+        """The reviewer's corrections to document types, title blocks and forecast plans."""
+        plans = state.get("forecast_plans") or {}
         files = state["files"]
         for edit in decision.get("edits", []) or []:
             for f in files:
@@ -389,16 +416,7 @@ class Pipeline:
                 out_plans[fid] = {**cur, "plan": new, "steps": fplan.describe(new), "edited": True}
                 self.ledger.event(state["job_id"], "forecast_plan", f"You changed the forecast plan for {cur['file']}",
                                   {"file_id": fid, "steps": out_plans[fid]["steps"]})
-        # the reviewer's verdict on each issue, and the notes they put on the pages
-        verdicts = {v["finding_id"]: v for v in decision.get("verdicts", []) or [] if isinstance(v, dict) and v.get("finding_id")}
-        findings = [dict(x, review=verdicts[x["id"]]) if x.get("id") in verdicts else x for x in state["findings"]]
-        markups = [m for m in decision.get("markups", []) or [] if isinstance(m, dict)][:200]
-        self.ledger.event(state["job_id"], "review", f"You chose: {decision.get('action', 'approve')}",
-                          {"note": decision.get("note", "")[:500], "verdicts": len(verdicts), "markups": len(markups)})
-        return {"files": files, "findings": findings,
-                "review": {"action": decision.get("action", "approve"), "note": decision.get("note", "")[:500],
-                           "verdicts": list(verdicts.values()), "markups": markups},
-                "forecast_plans": out_plans}
+        return files, out_plans
 
     # ── forecasting ─────────────────────────────────────────────────────────
     def _forecastable(self, state: JobState) -> list[tuple[dict, str]]:
