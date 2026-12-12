@@ -1117,3 +1117,13 @@ ul.lessons li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .g-live { position: absolute; inset: 0; }
 .g-head .g-scope { margin-left: 0; }
 .graph-box.glow-light { background: #ffffff; }
+/* graph: layout switch, save, timeline, and the small graph under an Ask answer */
+.g-ctl [hidden], .g-time[hidden], .ans-gbox[hidden] { display: none !important; }
+.g-sep { width: 1px; height: 18px; background: rgba(0, 0, 0, 0.12); margin: 0 4px; align-self: center; }
+.g-layout button { font-size: 12px; padding: 3px 9px; }
+#gsave svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vertical-align: -2px; }
+.g-time { position: absolute; left: 12px; bottom: 12px; z-index: 3; display: flex; align-items: center; gap: 8px;
+  background: rgba(255, 255, 255, 0.92); border: 1px solid rgba(0, 0, 0, 0.08); border-radius: 10px; padding: 4px 10px 4px 4px; }
+.g-time input[type=range] { width: 180px; accent-color: #1d1d1f; }
+.g-time #gwhen { min-width: 90px; color: #6e6c66; }
+.ans-gbox { position: relative; height: 280px; margin: 8px 0 4px; border: 1px solid rgba(0, 0, 0, 0.08); border-radius: 12px; background: #fff; overflow: hidden; }

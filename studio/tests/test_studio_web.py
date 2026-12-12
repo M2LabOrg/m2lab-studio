@@ -153,6 +153,11 @@ def test_job_flow_with_review(web, env, samples):
     assert web.get(f"/api/studio/jobs/{job}/source/F1?download=1").headers["Content-Disposition"].startswith("attachment")
     assert web.get(f"/api/studio/jobs/{job}/source/F9").status_code == 404
     assert web.get(f"/api/studio/jobs/{job}/source/..%2F..%2Fx").status_code == 404
+    # a small picture of a page, for the graph
+    th = web.get(f"/api/studio/jobs/{job}/thumb/F1/1")
+    assert th.status_code == 200 and th.mimetype == "image/jpeg" and th.data[:2] == b"\xff\xd8"
+    assert web.get(f"/api/studio/jobs/{job}/thumb/F9/1").status_code == 404
+    assert web.get(f"/api/studio/jobs/{job}/thumb/F1/0").status_code == 404
     assert web.post(f"/api/studio/jobs/{job}/decision", headers=H, json={"action": "explode"}).status_code == 400
     r = web.post(f"/api/studio/jobs/{job}/decision", headers=H,
                  json={"action": "approve", "edits": [{"file_id": "F1", "title_block": {"revision": "C"}}]})
@@ -190,6 +195,10 @@ def test_source_viewer_is_confined_to_the_inbox(web, env):
     html = web.get("/api/studio/jobs/job2/source/F3")  # never rendered as a page
     assert html.status_code == 200 and html.headers["Content-Disposition"].startswith("attachment")
     assert html.mimetype == "application/octet-stream" and "sandbox" in html.headers["Content-Security-Policy"]
+    # thumbnails follow the same rules: nothing outside the inbox, no symlinks, no pictures of web pages
+    assert web.get("/api/studio/jobs/job2/thumb/F1/1").status_code == 404
+    assert web.get("/api/studio/jobs/job2/thumb/F2/1").status_code == 404
+    assert web.get("/api/studio/jobs/job2/thumb/F3/1").status_code == 404
     txt = web.get("/api/studio/jobs/job2/source/F3?as=text")
     assert txt.mimetype == "text/plain" and "sandbox" in txt.headers["Content-Security-Policy"]
 
