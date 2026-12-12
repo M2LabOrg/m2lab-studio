@@ -28,6 +28,8 @@ import uuid
 import shutil
 from contextlib import AsyncExitStack
 
+import llm_gateway  # policy gateway: every chat LLM call passes the local policy
+
 # ── Audit logger for sandbox mode ──
 audit_logger = logging.getLogger('sandbox_audit')
 audit_logger.setLevel(logging.INFO)
@@ -41,8 +43,11 @@ audit_logger.addHandler(_audit_handler)
 load_dotenv(Path(__file__).parent.parent / '.env')
 
 app = Flask(__name__)
-app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'dev-secret-key-change-in-production')
-socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading')
+# A random key per run unless one is configured (never a known default).
+app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY') or __import__('secrets').token_hex(32)
+# Same-origin websockets by default; set CORS_ALLOWED_ORIGINS (comma separated) to widen.
+_cors = [o.strip() for o in os.environ.get('CORS_ALLOWED_ORIGINS', '').split(',') if o.strip()] or None
+socketio = SocketIO(app, cors_allowed_origins=_cors, async_mode='threading')
 
 # In-memory session storage for chat history (per-session, not persisted)
 chat_histories: Dict[str, List[Dict]] = {}
@@ -206,6 +211,13 @@ DEFAULT_LLM_PROVIDERS = [
         models=[]
     ),
     LLMProvider(
+        id="openrouter",
+        name="OpenRouter",
+        type="openrouter",
+        base_url="https://openrouter.ai/api/v1",
+        models=[]
+    ),
+    LLMProvider(
         id="github_copilot",
         name="GitHub Copilot",
         type="copilot",
@@ -298,6 +310,11 @@ def load_config():
             for s in cfg.get('mcp_servers', []):
                 if s.get('id') in _ALWAYS_ON_SERVERS:
                     s['enabled'] = True
+            # Add providers introduced after this config was written (e.g. OpenRouter)
+            known = {p.get('id') for p in cfg.get('llm_providers', [])}
+            for dp in DEFAULT_LLM_PROVIDERS:
+                if dp.id not in known:
+                    cfg.setdefault('llm_providers', []).append(asdict(dp))
             # Load GitHub Copilot token: .env takes priority over config.json
             for p in cfg.get('llm_providers', []):
                 if p['id'] == 'github_copilot':
@@ -417,40 +434,8 @@ def check_github_copilot_available(provider: dict):
 
 
 async def call_llm(provider: dict, model: str, messages: List[dict], tools: List[dict] = None):
-    """Call local LLM with OpenAI-compatible API"""
-    if provider['type'] == 'ollama':
-        # Ollama API
-        url = f"{provider['base_url']}/api/chat"
-        payload = {
-            "model": model,
-            "messages": messages,
-            "stream": False
-        }
-        if tools:
-            payload["tools"] = tools
-        
-        response = requests.post(url, json=payload)
-        return response.json()
-    
-    else:  # OpenAI-compatible (includes Azure Foundry and GitHub Copilot)
-        url = f"{provider['base_url'].rstrip('/')}/chat/completions"
-        headers = {"Content-Type": "application/json"}
-        # GitHub Copilot uses Bearer token
-        if provider.get('type') == 'copilot' and provider.get('api_key'):
-            headers["Authorization"] = f"Bearer {provider['api_key']}"
-        # Azure Foundry uses api-key header
-        elif provider.get('api_key'):
-            headers["api-key"] = provider['api_key']
-        payload = {
-            "model": model,
-            "messages": messages,
-            "max_tokens": 2048
-        }
-        if tools:
-            payload["tools"] = tools
-        
-        response = requests.post(url, json=payload, headers=headers)
-        return response.json()
+    """Call an LLM (through the policy gateway)."""
+    return await asyncio.to_thread(_call_llm_sync, provider, model, messages, tools)
 
 
 def _is_setup_needed():
@@ -807,12 +792,16 @@ def get_config():
             provider['available'] = available
             if models:
                 provider['models'] = models
+        elif provider['id'] == 'openrouter':
+            provider['available'] = bool(llm_gateway.openrouter_key(provider))
+            provider['models'] = llm_gateway.openrouter_models()
 
     # Mark which providers are compliant (localhost-only)
     for provider in config['llm_providers']:
         provider['compliant'] = provider['id'] in SANDBOX_APPROVED_IDS
 
-    return jsonify(config)
+    # API keys are write-only: never send them back to the browser
+    return jsonify(llm_gateway.mask_provider_keys(config))
 
 
 @app.route('/api/compliance', methods=['POST'])
@@ -913,6 +902,8 @@ def update_config():
             if server['id'] == 'guardrail_mcp':
                 server['enabled'] = True
 
+    # A masked key coming back from the browser must not overwrite the stored one
+    config = llm_gateway.keep_saved_keys(config, load_config())
     save_config(config)
     return jsonify({"status": "success"})
 
@@ -954,7 +945,7 @@ def configure_llm():
         if provider['id'] == provider_id:
             if base_url:
                 provider['base_url'] = base_url
-            if api_key:
+            if api_key and not llm_gateway.is_masked(api_key):
                 provider['api_key'] = api_key
             if deployment_name:
                 provider['deployment_name'] = deployment_name
@@ -1234,7 +1225,15 @@ def _subprocess_env() -> dict:
 
 
 def _call_llm_sync(provider: dict, model: str, messages: List[dict], tools=None) -> dict:
-    """Synchronous LLM call — safe to run in asyncio.to_thread."""
+    """Synchronous LLM call — safe to run in asyncio.to_thread.
+
+    Goes through the M2Lab policy gateway: policy check, redaction, audit.
+    """
+    return llm_gateway.guarded_call(provider, model, messages, tools, _send_llm_request)
+
+
+def _send_llm_request(provider: dict, model: str, messages: List[dict], tools=None, extra=None) -> dict:
+    extra = extra or {}
     if provider['type'] == 'ollama':
         url = f"{provider['base_url']}/api/chat"
         payload = {"model": model, "messages": messages, "stream": False}
@@ -1242,18 +1241,25 @@ def _call_llm_sync(provider: dict, model: str, messages: List[dict], tools=None)
             payload["tools"] = tools
         resp = requests.post(url, json=payload, timeout=300)
         return resp.json()
+    headers = {"Content-Type": "application/json"}
+    payload = {"model": model, "messages": messages, "max_tokens": min(2048, extra.get("max_tokens", 2048))}
+    if provider.get('type') == 'openrouter':
+        url = f"{llm_gateway.OPENROUTER_URL}/chat/completions"
+        headers["Authorization"] = f"Bearer {llm_gateway.openrouter_key(provider)}"
+        headers["HTTP-Referer"] = "https://github.com/M2LabOrg/devan"
+        headers["X-Title"] = "M2Lab Studio"
+        if extra.get("provider"):
+            payload["provider"] = extra["provider"]
     else:
         url = f"{provider['base_url'].rstrip('/')}/chat/completions"
-        headers = {"Content-Type": "application/json"}
         if provider.get('type') == 'copilot' and provider.get('api_key'):
             headers["Authorization"] = f"Bearer {provider['api_key']}"
         elif provider.get('api_key'):
             headers["api-key"] = provider['api_key']
-        payload = {"model": model, "messages": messages, "max_tokens": 2048}
-        if tools:
-            payload["tools"] = tools
-        resp = requests.post(url, json=payload, headers=headers, timeout=300)
-        return resp.json()
+    if tools:
+        payload["tools"] = tools
+    resp = requests.post(url, json=payload, headers=headers, timeout=300)
+    return resp.json()
 
 
 def _extract_tool_calls(response: dict, provider_type: str) -> List[dict]:
@@ -4003,11 +4009,21 @@ def scrape_engine_status():
     })
 
 
+# ── M2Lab Studio (new UI at /studio, inbox agent in the background) ─────────
+try:
+    import studio_routes
+    studio_routes.register(app)
+except Exception as _studio_exc:  # the classic app keeps working without it
+    logging.getLogger(__name__).warning("M2Lab Studio not loaded: %s", _studio_exc)
+
+
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', 5001))
     print("🚀 Starting MCP Client UI...")
     print(f"📁 Project root: {PROJECT_ROOT}")
     print(f"🔧 Config file: {config_file}")
-    print(f"\n🌐 Open http://localhost:{port} in your browser\n")
-    debug = os.environ.get('FLASK_DEBUG', '1') == '1'
-    socketio.run(app, debug=debug, host='0.0.0.0', port=port, allow_unsafe_werkzeug=True)
+    print(f"\n🌐 Open http://localhost:{port}/studio (new Studio) or http://localhost:{port} (classic chat)\n")
+    debug = os.environ.get('FLASK_DEBUG', '0') == '1'
+    # Localhost only by default. Docker sets HOST=0.0.0.0 and publishes the port on 127.0.0.1.
+    host = os.environ.get('HOST', '127.0.0.1')
+    socketio.run(app, debug=debug, host=host, port=port, allow_unsafe_werkzeug=True)

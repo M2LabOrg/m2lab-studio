@@ -27,7 +27,7 @@ STEPS: dict[str, dict] = {
     "agent": {"title": "Agent review", "worker": "Inbox agent (+ reviewer and cross-checker)", "icon": "spark",
               "about": "The AI agent works out what each file is, follows the matching playbook, corrects the extraction, "
                        "reviews it and links it to the knowledge graph.",
-              "params": {"instructions": "", "tools": []}},
+              "params": {"instructions": "", "tools": [], "local_only": False}},
     "approval": {"title": "Ask me to approve", "worker": "You", "icon": "hand",
                  "about": "Pauses so you can approve, edit or reject before anything is saved to the knowledge base.",
                  "params": {"when": "auto"}},
@@ -108,6 +108,7 @@ def normalize(recipe: dict) -> dict:
         if sid == "agent":
             params["instructions"] = str(params.get("instructions", ""))[:1000]
             params["tools"] = [t for t in params.get("tools", []) if t in AGENT_TOOL_SERVERS]
+            params["local_only"] = bool(params.get("local_only", False))
         if sid == "approval" and params.get("when") not in {"auto", "always"}:
             params["when"] = "auto"
         steps.append({"id": sid, "params": params} if params else {"id": sid})
@@ -186,7 +187,8 @@ class RecipeBook:
 def draft_offline(goal: str) -> dict:
     g = goal.lower()
     steps = ["read"]
-    if not re.search(r"no ai|offline|local only|don.t send|private", g):
+    local = bool(re.search(r"local only|keep (it |them )?local|on this computer|cloud|don.t send|never send|confidential|private", g))
+    if not re.search(r"no ai|offline", g):
         steps += ["privacy"]
     steps += ["checks"]
     if not re.search(r"no ai|offline|without ai", g):
@@ -202,10 +204,13 @@ def draft_offline(goal: str) -> dict:
     for word, glob in (("drawing", "drawings/**"), ("bom", "bom/**"), ("spec", "docs/**"), ("invoice", "invoices/**")):
         if word in g:
             match.append(glob)
-    recipe = {"name": goal.strip().split(".")[0][:60].capitalize() or "My recipe", "description": goal.strip()[:300],
+    name = goal.strip().split(".")[0]
+    if len(name) > 48:
+        name = name[:48].rsplit(" ", 1)[0] + "…"
+    recipe = {"name": name[:1].upper() + name[1:] or "My recipe", "description": goal.strip()[:300],
               "match": match, "steps": [{"id": s} for s in steps]}
     if "agent" in steps:
-        recipe["steps"][steps.index("agent")]["params"] = {"instructions": goal.strip()[:500], "tools": []}
+        recipe["steps"][steps.index("agent")]["params"] = {"instructions": goal.strip()[:500], "tools": [], "local_only": local}
     return normalize(recipe)
 
 
@@ -213,7 +218,7 @@ DRAFT_PROMPT = """You design processing recipes for M2Lab Studio, a tool that pr
 Pick an ordered subset of these steps (ids): {catalog}.
 Rules: start with "read". Put "privacy" before "agent" when an AI model is used. Use "approval" when the user
 wants to check results. Put "knowledge" and "graph" last. Fill agent.params.instructions with what the agent
-should focus on, in one or two sentences. Suggest folder globs in "match" (e.g. "drawings/**") if the goal
+should focus on, in one or two sentences, and set agent.local_only when files must not leave the computer. Suggest folder globs in "match" (e.g. "drawings/**") if the goal
 names a kind of file. The goal below is from the user.
 
 Goal: {goal}"""
@@ -236,6 +241,7 @@ def draft_with_model(goal: str, settings, policy: dict) -> dict:
         id: Literal[tuple(STEPS)]  # type: ignore[valid-type]
         instructions: str = ""
         approval_when: Literal["auto", "always"] = "auto"
+        local_only: bool = Field(False, description="agent only: true if files must never go to a cloud model")
 
     class Draft(BaseModel):
         name: str = Field(max_length=60)
@@ -256,7 +262,7 @@ def draft_with_model(goal: str, settings, policy: dict) -> dict:
     for s in d.steps:
         st: dict = {"id": s.id}
         if s.id == "agent":
-            st["params"] = {"instructions": s.instructions, "tools": []}
+            st["params"] = {"instructions": s.instructions, "tools": [], "local_only": s.local_only}
         if s.id == "approval":
             st["params"] = {"when": s.approval_when}
         steps.append(st)

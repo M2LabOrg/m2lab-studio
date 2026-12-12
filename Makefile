@@ -1,4 +1,4 @@
-.PHONY: setup start stop restart logs shell build
+.PHONY: setup start stop restart logs shell build studio demo
 
 ## First-time setup: choose model, build image, pull model
 setup:
@@ -30,3 +30,17 @@ build:
 ## Open a shell inside the running app container
 shell:
 	docker compose exec app /bin/bash
+
+## M2Lab Studio: build and start, then open http://localhost:5001/studio
+studio:
+	@mkdir -p inbox outbox
+	docker compose up -d --build
+	@echo ""
+	@echo "M2Lab Studio is running at http://localhost:$${PORT:-5001}/studio"
+	@echo "Drop files in ./inbox or drag them onto the page."
+
+## Studio with sample files already in the inbox
+demo: studio
+	@sleep 3
+	docker compose exec app m2lab samples /data/inbox
+	@echo "Sample files added. Watch them at http://localhost:$${PORT:-5001}/studio"

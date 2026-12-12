@@ -129,6 +129,8 @@ class Settings:
         for k, v in list(d.items()):
             if isinstance(v, Path):
                 d[k] = str(v)
+        # In Docker the inbox path is inside the container: show the host folder instead
+        d["inbox_label"] = os.environ.get("M2LAB_INBOX_LABEL", "")
         d["agent_enabled"] = self.agent_enabled
         d["model_label"] = self.describe_model()
         return d

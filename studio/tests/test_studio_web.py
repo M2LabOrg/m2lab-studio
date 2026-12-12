@@ -1,0 +1,140 @@
+"""Studio web API: CSRF guard, safe uploads and downloads, phone pairing, job flow."""
+
+from __future__ import annotations
+
+import io
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+flask = pytest.importorskip("flask")
+
+CLIENT = Path(__file__).resolve().parents[2] / "client"
+
+
+@pytest.fixture()
+def web(env, monkeypatch):
+    monkeypatch.setenv("M2LAB_EMBEDDED_WATCHER", "0")
+    sys.path.insert(0, str(CLIENT))
+    import studio_routes
+
+    app = flask.Flask(__name__, template_folder=str(CLIENT / "templates"), static_folder=str(CLIENT / "static"))
+    app.register_blueprint(studio_routes.bp)
+    app.testing = True
+    return app.test_client()
+
+
+H = {"X-M2Lab": "1"}
+
+
+def test_page_and_state(web):
+    page = web.get("/studio")
+    assert page.status_code == 200 and b"Content-Security-Policy" in page.data
+    st = web.get("/api/studio/state").get_json()
+    assert st["setup_done"] is False and st["settings"]["agent_enabled"] is False
+
+
+def test_csrf_header_required_for_writes(web):
+    assert web.post("/api/studio/setup", json={"provider": "none"}).status_code == 403
+    assert web.post("/api/studio/setup", json={"provider": "none"}, headers=H).status_code == 200
+
+
+def test_api_key_is_write_only(web, env):
+    r = web.post("/api/studio/setup", headers=H, json={"provider": "openrouter", "api_key": "sk-or-v1-" + "a" * 40,
+                                                       "model": "anthropic/claude-sonnet-4.5"})
+    assert r.status_code == 200
+    body = web.get("/api/studio/state").get_data(as_text=True)
+    assert "a" * 20 not in body and "has_api_key" in body
+    settings_file = env / "outbox" / ".state" / "settings.json"
+    assert oct(settings_file.stat().st_mode)[-3:] == "600"
+
+
+def test_setup_rejects_relative_inbox_and_bad_url(web):
+    assert web.post("/api/studio/setup", headers=H, json={"provider": "none", "inbox": "../etc"}).status_code == 400
+    assert web.post("/api/studio/setup", headers=H,
+                    json={"provider": "ollama", "base_url": "file:///etc/passwd"}).status_code == 400
+
+
+def test_upload_validation(web, env):
+    data = {"files": [(io.BytesIO(b"hello"), "../../evil.txt"), (io.BytesIO(b"MZ"), "tool.exe")]}
+    r = web.post("/api/studio/upload", headers=H, data=data, content_type="multipart/form-data").get_json()
+    assert r["saved"] == ["evil.txt"]  # path stripped, kept inside the inbox
+    assert any("tool.exe" in x for x in r["rejected"])
+    assert (env / "inbox" / "evil.txt").exists()
+    assert not (env / "evil.txt").exists()
+
+
+def test_downloads_are_restricted(web, env):
+    jobdir = env / "outbox" / "job1"
+    jobdir.mkdir(parents=True)
+    (jobdir / "report.md").write_text("ok")
+    (env / "outbox" / ".state").mkdir(exist_ok=True)
+    (env / "outbox" / ".state" / "settings.json").write_text("{}")
+    assert web.get("/api/studio/jobs/job1/files/report.md").status_code == 200
+    for bad in ("../.state/settings.json", "..%2F.state%2Fsettings.json", "settings.json", "previews/../../x.png"):
+        assert web.get(f"/api/studio/jobs/job1/files/{bad}").status_code == 404
+    assert web.get("/api/studio/jobs/..%2F.state/files/report.md").status_code == 404
+
+
+def test_phone_pairing(web, monkeypatch):
+    monkeypatch.setenv("M2LAB_PHONE_ACCESS", "1")
+    remote = {"REMOTE_ADDR": "192.168.1.50"}
+    assert web.get("/api/studio/state", environ_base=remote).status_code == 401
+    assert web.get("/pair?code=WRONG", environ_base=remote).status_code == 401
+    code = web.get("/api/studio/pairing").get_json()["code"]  # from this machine
+    r = web.get(f"/pair?code={code}", environ_base=remote)
+    assert r.status_code == 302 and "HttpOnly" in r.headers["Set-Cookie"]
+    web.set_cookie("m2lab_pair", code)
+    assert web.get("/api/studio/state", environ_base=remote).status_code == 200
+
+
+def test_job_flow_with_review(web, env, samples):
+    from m2lab.pipeline import Pipeline
+    from m2lab.settings import load_settings
+    from m2lab.watcher import Inbox
+
+    s = load_settings()
+    shutil.copy(samples / "DV-1042_mounting-bracket.pdf", s.inbox)
+    pipe = Pipeline(s)
+    inbox = Inbox(s, lambda: pipe, ledger=pipe.ledger)
+    job = inbox.submit(s.inbox / "DV-1042_mounting-bracket.pdf")
+    inbox.work_once()
+
+    jobs = web.get("/api/studio/jobs").get_json()
+    assert jobs[0]["status"] == "needs_review" and jobs[0]["status_text"] == "Waiting for your review"
+    detail = web.get(f"/api/studio/jobs/{job}").get_json()
+    assert any(e["kind"] == "step" for e in detail["events"])
+    assert detail["job"]["review"]["files"][0]["title_block"]["revision"] == "B"
+    assert web.post(f"/api/studio/jobs/{job}/decision", headers=H, json={"action": "explode"}).status_code == 400
+    r = web.post(f"/api/studio/jobs/{job}/decision", headers=H,
+                 json={"action": "approve", "edits": [{"file_id": "F1", "title_block": {"revision": "C"}}]})
+    assert r.status_code == 200
+    inbox.poll_decisions()
+    inbox.work_once()
+    detail = web.get(f"/api/studio/jobs/{job}").get_json()
+    assert detail["job"]["status"] == "done"
+    tb = detail["result"]["files"][0]["title_block"]["revision"]
+    assert tb["value"] == "C" and tb["by"] == "human"
+    assert web.get(f"/api/studio/jobs/{job}/files/extraction.xlsx").status_code == 200
+    # graph and ask (offline, extractive)
+    assert web.get("/api/studio/graph").get_json()["nodes"]
+    ans = web.post("/api/studio/ask", headers=H, json={"question": "DV-1042"}).get_json()
+    assert ans["mode"] in {"offline", "empty"} and "suggestions" in ans
+
+
+def test_recipes_and_policy(web):
+    r = web.get("/api/studio/recipes").get_json()
+    assert any(x["id"] == "smart-inbox" for x in r["recipes"])
+    d = web.post("/api/studio/recipes/draft", headers=H, json={"goal": "keep confidential files local, no AI"}).get_json()
+    assert d["steps"][0]["id"] == "read"
+    saved = web.post("/api/studio/recipes", headers=H,
+                     json={"name": "Mine", "steps": [{"id": "graph"}, {"id": "approval"}, {"id": "read"}]}).get_json()
+    assert [s["id"] for s in saved["steps"]] == ["read", "approval", "graph", "export"]
+    p = web.get("/api/studio/policy").get_json()["policy"]
+    p["mode"] = "local-only"
+    assert web.post("/api/studio/policy", headers=H, json={"policy": p}).status_code == 200
+    assert web.get("/api/studio/policy").get_json()["policy"]["mode"] == "local-only"
+    p["mode"] = "yolo"
+    assert web.post("/api/studio/policy", headers=H, json={"policy": p}).status_code == 400

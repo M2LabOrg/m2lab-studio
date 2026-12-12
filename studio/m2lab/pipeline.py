@@ -219,6 +219,9 @@ class Pipeline:
             self.ledger.event(job_id, "mode", "Offline mode: rules only. Connect a model in Settings for the full agent.", {})
             return {"mode": "offline", "mode_label": "Offline (rules only)"}
         decision = pol.decide(policy, self.s.provider, self.s.model, state.get("rel_root"))
+        if decision.allowed and self._params(state, "agent").get("local_only") and self.s.provider in pol.CLOUD_PROVIDERS:
+            decision = pol.Decision(allowed=False, reason="This recipe keeps files on this computer, and the model is a cloud model",
+                                    rule="recipe:local_only")
         if not decision.allowed and self.model is None:
             self.ledger.event(job_id, "gateway", f"Policy gateway: {decision.reason}", {"rule": decision.rule})
             pol.audit({"job": job_id, "provider": self.s.provider, "model": self.s.model, "blocked": True,
@@ -280,6 +283,9 @@ class Pipeline:
                        "confidence": f.get("doc_type_confidence"),
                        "title_block": {k: v["value"] for k, v in f["title_block"].items()}} for f in state["files"]],
             "critical": [x["title"] for x in state["findings"] if x["severity"] == "critical"],
+            # what was found so far, so the reviewer sees it before anything is published
+            "findings": [{k: x.get(k) for k in ("id", "severity", "category", "title", "detail", "evidence",
+                                                "recommendation", "origin")} for x in state["findings"][:100]],
         }
         self.ledger.update(state["job_id"], review=payload)
         self.ledger.set_status(state["job_id"], "needs_review", "; ".join(reasons))

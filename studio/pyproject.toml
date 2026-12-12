@@ -25,6 +25,7 @@ dependencies = [
     "ezdxf>=1.4.5",
     "openpyxl>=3.1.5",
     "python-docx>=1.2.0",
+    "pillow>=11.0",
     "pydantic>=2.8",
     "pyyaml>=6.0",
     "python-dotenv>=1.2.2",
@@ -32,6 +33,10 @@ dependencies = [
 
 [project.optional-dependencies]
 demo = ["reportlab>=4.2"]
+# DXF preview images
+preview = ["matplotlib>=3.9"]
+# Optional tracing, only if you run your own Langfuse (MIT) and set LANGFUSE_* variables
+langfuse = ["langfuse>=3.0"]
 dev = ["pytest>=9.0.3", "reportlab>=4.2"]
 
 [project.scripts]

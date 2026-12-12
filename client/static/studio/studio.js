@@ -1,0 +1,982 @@
+/* M2Lab Studio: a small, dependency-free single-page app.
+ *
+ * Security notes
+ *  - Every piece of text from the server or from files is escaped with h()
+ *    before it goes into innerHTML. Markdown is rendered from escaped text.
+ *  - No inline handlers or inline styles (the page has a strict CSP).
+ *  - State-changing requests send the X-M2Lab header (CSRF guard on the server).
+ */
+(() => {
+  "use strict";
+
+  // ── tiny helpers ──────────────────────────────────────────────────────────
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  const main = $("#main");
+  const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+  const h = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ESC[c]);
+  const enc = encodeURIComponent;
+
+  async function api(path, opts = {}) {
+    const init = { method: opts.method || "GET", headers: { "X-M2Lab": "1" }, credentials: "same-origin" };
+    if (opts.body instanceof FormData) init.body = opts.body;
+    else if (opts.body !== undefined) {
+      init.headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(opts.body);
+    }
+    const res = await fetch("/api/studio" + path, init);
+    let data = null;
+    try { data = await res.json(); } catch { /* not json */ }
+    if (!res.ok) throw new Error((data && data.error) || `Request failed (${res.status})`);
+    return data;
+  }
+
+  let toastTimer;
+  function toast(msg) {
+    const t = $("#toast");
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove("show"), 3200);
+  }
+  const announce = (msg) => { $("#sr").textContent = msg; };
+
+  function ago(ts) {
+    const s = Math.max(0, Date.now() / 1000 - ts);
+    if (s < 60) return "just now";
+    if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+    if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+    return new Date(ts * 1000).toLocaleDateString();
+  }
+  const clock = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const bytes = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
+  /* Safe, tiny markdown: escape first, then add a few tags. */
+  function md(text) {
+    const lines = h(text).split(/\r?\n/);
+    let out = "", inList = false;
+    const inline = (s) => s
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>")
+      .replace(/\[(G?\d+)\]/g, '<button class="cite" data-cite="$1" type="button">$1</button>');
+    for (const ln of lines) {
+      const li = ln.match(/^\s*[-*]\s+(.*)$/);
+      if (li) { if (!inList) { out += "<ul>"; inList = true; } out += `<li>${inline(li[1])}</li>`; continue; }
+      if (inList) { out += "</ul>"; inList = false; }
+      const hd = ln.match(/^(#{1,3})\s+(.*)$/);
+      if (hd) out += `<h3>${inline(hd[2])}</h3>`;
+      else if (ln.trim()) out += `<p>${inline(ln)}</p>`;
+    }
+    if (inList) out += "</ul>";
+    return out;
+  }
+
+  // ── app state, polling, routing ───────────────────────────────────────────
+  const app = { state: null, timers: [], view: "" };
+  const every = (ms, fn) => { const id = setInterval(fn, ms); app.timers.push(id); return id; };
+  const stopTimers = () => { app.timers.forEach(clearInterval); app.timers = []; };
+
+  async function loadState() {
+    app.state = await api("/state");
+    $("#model-pill").textContent = app.state.settings.model_label;
+    const n = app.state.stats.needs_review || 0;
+    const b = $("#badge-review");
+    b.hidden = !n;
+    b.textContent = n;
+    b.setAttribute("aria-label", `${n} waiting for review`);
+    return app.state;
+  }
+
+  function route() {
+    const raw = location.hash.replace(/^#\/?/, "") || "inbox";
+    const [path, query = ""] = raw.split("?");
+    const parts = path.split("/");
+    return { name: parts[0], arg: parts.slice(1).join("/"), q: new URLSearchParams(query) };
+  }
+
+  async function render() {
+    stopTimers();
+    const r = route();
+    $$(".nav").forEach((a) => a.toggleAttribute("aria-current", false));
+    const navName = r.name === "job" ? "inbox" : r.name;
+    const nav = $(`.nav[data-route="${navName}"]`);
+    if (nav) nav.setAttribute("aria-current", "page");
+    try {
+      await loadState();
+    } catch (e) {
+      main.innerHTML = `<div class="empty"><h1>Can't reach ${h("the Studio")}</h1><p>${h(e.message)}</p></div>`;
+      return;
+    }
+    const skipped = localStorage.getItem("m2lab.setup") === "skipped";
+    if (!app.state.setup_done && !skipped && r.name !== "settings") return viewSetup();
+    const views = { inbox: viewInbox, job: viewJob, ask: viewAsk, graph: viewGraph, recipes: viewRecipes, settings: viewSettings };
+    (views[r.name] || viewInbox)(r);
+    document.title = `${({ job: "Result", inbox: "Inbox" })[r.name] || r.name[0].toUpperCase() + r.name.slice(1)} · ${app.state.product}`;
+  }
+  window.addEventListener("hashchange", () => { render(); main.focus({ preventScroll: true }); window.scrollTo(0, 0); });
+
+  // Global click delegation for citation chips, prompt chips, etc.
+  document.addEventListener("click", (ev) => {
+    const ask = ev.target.closest("[data-ask]");
+    if (ask) { location.hash = `#/ask?q=${enc(ask.dataset.ask)}`; }
+  });
+
+  // ── first-run setup ───────────────────────────────────────────────────────
+  function viewSetup() {
+    const s = app.state.settings;
+    const st = { step: 1, provider: s.provider === "none" || !s.agent_enabled ? "openrouter" : s.provider };
+    const draw = () => {
+      const dots = [1, 2, 3].map((i) => `<span class="dot ${i <= st.step ? "done" : ""}"></span>`).join(" ");
+      let body = "";
+      if (st.step === 1) {
+        body = `
+          <h1>Welcome to ${h(app.state.product)}</h1>
+          <p class="lede">Drop any file (drawings, PDFs, spreadsheets, documents, images) and an AI agent reads it, checks it and makes it searchable. First, pick the brain.</p>
+          <div class="choice" role="group" aria-label="Model">
+            <button type="button" data-p="openrouter" aria-pressed="${st.provider === "openrouter"}"><strong>OpenRouter</strong><small>Your own key, hundreds of models. Recommended.</small></button>
+            <button type="button" data-p="ollama" aria-pressed="${st.provider === "ollama"}"><strong>A model on this computer</strong><small>Ollama or any OpenAI-compatible server. Nothing leaves your machine.</small></button>
+            <button type="button" data-p="none" aria-pressed="${st.provider === "none"}"><strong>No AI for now</strong><small>Extraction and rule checks only. You can connect a model later.</small></button>
+          </div>
+          <div class="stack" id="pfields">${providerFields(st.provider, s)}</div>
+          <p class="notice">${h(app.state.product)} is free software, provided as is: use it at your own risk. You are responsible for the data you send to third-party AI providers. Personal data and secrets are hidden before anything is sent, and every call is logged on this computer.</p>
+          <div class="row"><span class="spacer"></span><button class="btn primary" id="next" type="button">Continue</button></div>`;
+      } else if (st.step === 2) {
+        body = `
+          <h1>Your inbox folder</h1>
+          <p class="lede">Anything you put in this folder is processed automatically. You can also drag files onto the Studio, or send photos from your phone.</p>
+          ${s.inbox_label
+            ? `<p>Your inbox is <strong>${h(s.inbox_label)}</strong>. Put files there, or drop them here.</p><input type="hidden" id="inbox" value="">`
+            : `<label class="field">Folder on this computer<input type="text" id="inbox" value="${h(s.inbox)}" autocomplete="off" spellcheck="false"></label>`}
+          ${s.inbox_label ? "" : `<p class="small muted">Results are saved in <span class="mono">${h(s.outbox)}</span>.</p>`}
+          <div class="row"><button class="btn ghost" id="back" type="button">Back</button><span class="spacer"></span><button class="btn primary" id="next" type="button">Continue</button></div>`;
+      } else {
+        body = `
+          <h1>You're set</h1>
+          <p class="lede">Want to see it work? Add a few sample files: a drawing with a revision mix-up, a pump assembly whose BOM disagrees with the drawing, a DXF, and a note that tries to trick the AI.</p>
+          <div class="row"><button class="btn primary" id="samples" type="button">Try with sample files</button><button class="btn" id="own" type="button">I'll use my own files</button></div>`;
+      }
+      main.innerHTML = `<section class="setup" aria-labelledby="setup-h"><div class="row small muted" aria-hidden="true">${dots}</div><div class="card stack" id="setup-h">${body}</div></section>`;
+      $$(".choice button").forEach((b) => b.addEventListener("click", () => { st.provider = b.dataset.p; draw(); }));
+      $("#back")?.addEventListener("click", () => { st.step--; draw(); });
+      $("#next")?.addEventListener("click", async (ev) => {
+        ev.target.disabled = true;
+        try {
+          if (st.step === 1) await api("/setup", { method: "POST", body: collectProvider(st.provider) });
+          if (st.step === 2) await api("/setup", { method: "POST", body: { provider: app.state.settings.provider, inbox: $("#inbox").value } });
+          await loadState();
+          st.step++;
+          draw();
+        } catch (e) { toast(e.message); ev.target.disabled = false; }
+      });
+      $("#samples")?.addEventListener("click", async (ev) => {
+        ev.target.disabled = true;
+        ev.target.textContent = "Adding samples…";
+        try { await api("/samples", { method: "POST" }); localStorage.setItem("m2lab.setup", "done"); location.hash = "#/inbox"; render(); }
+        catch (e) { toast(e.message); ev.target.disabled = false; }
+      });
+      $("#own")?.addEventListener("click", () => { localStorage.setItem("m2lab.setup", "done"); location.hash = "#/inbox"; render(); });
+      $("h1", main)?.focus?.();
+    };
+    draw();
+  }
+
+  function providerFields(p, s) {
+    if (p === "openrouter") {
+      return `
+        <label class="field">OpenRouter API key
+          <input type="password" id="api_key" placeholder="${s.has_api_key && s.provider === "openrouter" ? h(s.api_key) + " (saved)" : "sk-or-…"}" autocomplete="off"></label>
+        <p class="small muted">Get one at openrouter.ai/keys. It is stored only on this computer and never shown again.</p>
+        <label class="field">Model<input type="text" id="model" value="${h(s.provider === "openrouter" ? s.model : "anthropic/claude-sonnet-4.5")}" spellcheck="false"></label>`;
+    }
+    if (p === "ollama" || p === "openai-compatible") {
+      return `
+        <label class="field">Server address<input type="url" id="base_url" value="${h(s.base_url || "http://localhost:11434")}" spellcheck="false"></label>
+        <label class="field">Model<input type="text" id="model" value="${h(s.provider === p ? s.model : "qwen3:8b")}" spellcheck="false"></label>
+        <p class="small muted">Ollama: run <span class="mono">ollama pull qwen3:8b</span> first. LM Studio, vLLM and llama.cpp servers work too.</p>`;
+    }
+    return "";
+  }
+  function collectProvider(p) {
+    const body = { provider: p };
+    if ($("#model")) body.model = $("#model").value;
+    if ($("#base_url")) body.base_url = $("#base_url").value;
+    if ($("#api_key") && $("#api_key").value.trim()) body.api_key = $("#api_key").value.trim();
+    if (p === "ollama" && body.base_url && !/11434/.test(body.base_url)) body.provider = "openai-compatible";
+    return body;
+  }
+
+  // ── inbox ─────────────────────────────────────────────────────────────────
+  const TERMINAL = new Set(["done", "rejected", "skipped", "failed"]);
+  const RUNNING = new Set(["queued", "extracting", "checking", "thinking", "publishing"]);
+
+  function viewInbox() {
+    const exts = app.state.allowed_extensions.join(",");
+    main.innerHTML = `
+      <h1>Inbox</h1>
+      <p class="lede">Drop anything here. The agent works out what each file is, checks it, and tells you what it found.</p>
+      <div class="drop" id="drop">
+        <div class="big">Drop files or a folder</div>
+        <div class="muted small">PDF, DXF, images, Excel, CSV, Word, text · up to ${h(app.state.settings.max_file_mb)} MB each</div>
+        <div class="actions">
+          <label class="btn primary">Choose files<input type="file" id="pick" multiple accept="${h(exts)}" class="sr-only"></label>
+          <label class="btn">Take a photo<input type="file" id="cam" accept="image/*" capture="environment" class="sr-only"></label>
+        </div>
+      </div>
+      <div class="jobs" id="jobs" aria-live="polite"></div>`;
+    const drop = $("#drop");
+    ["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+    ["dragleave", "drop"].forEach((t) => drop.addEventListener(t, () => drop.classList.remove("over")));
+    drop.addEventListener("drop", (e) => { e.preventDefault(); upload(Array.from(e.dataTransfer.files)); });
+    $("#pick").addEventListener("change", (e) => upload(Array.from(e.target.files)));
+    $("#cam").addEventListener("change", (e) => upload(Array.from(e.target.files)));
+    drawJobs();
+    every(2500, drawJobs);
+  }
+
+  async function upload(files) {
+    if (!files.length) return;
+    const fd = new FormData();
+    files.forEach((f) => fd.append("files", f, f.name));
+    if (files.length > 1) {
+      const d = new Date();
+      fd.append("folder", `drop-${d.toISOString().slice(0, 16).replace(/[-:T]/g, "")}`);
+    }
+    toast(`Uploading ${files.length} file${files.length > 1 ? "s" : ""}…`);
+    try {
+      const r = await api("/upload", { method: "POST", body: fd });
+      if (r.saved.length) toast(`Added ${r.saved.length} file${r.saved.length > 1 ? "s" : ""}. The agent will start in a moment.`);
+      if (r.rejected.length) setTimeout(() => toast(r.rejected.join(" · ")), 3300);
+      drawJobs();
+    } catch (e) { toast(e.message); }
+  }
+
+  async function drawJobs() {
+    const box = $("#jobs");
+    if (!box) return;
+    let jobs;
+    try { jobs = await api("/jobs"); } catch { return; }
+    if (!box.isConnected) return; // the user moved to another page meanwhile
+    const nReview = jobs.filter((j) => j.status === "needs_review").length;
+    const b = $("#badge-review");
+    b.hidden = !nReview; b.textContent = nReview;
+    if (!jobs.length) {
+      box.innerHTML = `
+        <div class="empty card">
+          <h2>Nothing here yet</h2>
+          <p>Drop a file above, or put files in <span class="mono">${h(app.state.settings.inbox_label || app.state.settings.inbox)}</span>.</p>
+          <p><button class="btn" id="try" type="button">Try with sample files</button></p>
+        </div>`;
+      $("#try", box).addEventListener("click", async (ev) => {
+        ev.target.disabled = true;
+        try { await api("/samples", { method: "POST" }); toast("Sample files added. Watch them being processed."); drawJobs(); }
+        catch (e) { toast(e.message); ev.target.disabled = false; }
+      });
+      return;
+    }
+    jobs.sort((a, b) => (b.status === "needs_review") - (a.status === "needs_review") || b.created_at - a.created_at);
+    box.innerHTML = jobs.map(jobRow).join("");
+  }
+
+  function jobRow(j) {
+    const c = j.counts || {};
+    const issues = [["critical", "critical"], ["major", "major"]].filter(([k]) => c[k]).map(([k, l]) => `<span class="sev ${k}">${c[k]} ${l}</span>`).join("");
+    const dotCls = RUNNING.has(j.status) ? "running" : j.status;
+    const attention = j.status === "needs_review" ? " attention" : "";
+    return `
+      <a class="job${attention}" href="#/job/${enc(j.id)}">
+        <span class="dot ${h(dotCls)}" aria-hidden="true"></span>
+        <span><span class="name">${h(j.name)}</span><br><span class="status">${h(j.status_text)}${j.status_detail && j.status === "needs_review" ? ": " + h(j.status_detail) : ""}</span></span>
+        <span class="counts">${issues}<span>${h(ago(j.updated_at))}</span></span>
+      </a>`;
+  }
+
+  // ── job page ──────────────────────────────────────────────────────────────
+  async function viewJob(r) {
+    const id = r.arg;
+    let data;
+    try { data = await api(`/jobs/${enc(id)}`); } catch (e) {
+      main.innerHTML = `<a class="back" href="#/inbox">← Inbox</a><div class="empty"><h1>Not found</h1><p>${h(e.message)}</p></div>`;
+      return;
+    }
+    const js = { id, data, lastEvent: 0, events: [], fileIdx: 0, tab: "title_block" };
+    js.events = data.events;
+    js.lastEvent = data.events.length ? data.events[data.events.length - 1].id : 0;
+    drawJob(js);
+    if (!TERMINAL.has(data.job.status)) {
+      every(1200, async () => {
+        let evs;
+        try { evs = await api(`/jobs/${enc(id)}/events?after=${js.lastEvent}`); } catch { return; }
+        if (!evs.length) return;
+        js.events.push(...evs);
+        js.lastEvent = evs[evs.length - 1].id;
+        const statusChanged = evs.some((e) => e.kind === "status");
+        if (statusChanged) {
+          js.data = await api(`/jobs/${enc(id)}`);
+          drawJob(js);
+          announce(js.data.job.status_text);
+          if (TERMINAL.has(js.data.job.status)) stopTimers();
+        } else {
+          drawLive(js);
+        }
+      });
+    }
+  }
+
+  function drawJob(js) {
+    const { job, result } = js.data;
+    const dotCls = RUNNING.has(job.status) ? "running" : job.status;
+    const summary = (result && result.summary) || job.summary || "";
+    const showReview = job.status === "needs_review" && job.review;
+    const done = TERMINAL.has(job.status);
+    main.innerHTML = `
+      <a class="back" href="#/inbox">← Inbox</a>
+      <h1>${h(job.name)}</h1>
+      <p class="row muted"><span class="dot ${h(dotCls)}" aria-hidden="true"></span><span>${h(job.status_text)}</span>${job.mode ? `<span class="chip">${h(job.mode)}</span>` : ""}</p>
+      ${showReview ? reviewCard(job.review, result) : ""}
+      ${summary ? `<p class="summary">${h(summary)}</p>` : ""}
+      ${done && job.status !== "skipped" ? nextPrompts(job, result) : ""}
+      <div class="grid-2">
+        <div class="stack">
+          ${result ? findingsCard(result) : `<div class="card"><h3>Working on it</h3><p class="muted">Findings appear here as soon as the checks run.</p></div>`}
+          ${result && result.files && result.files.length ? extractionCard(js) : ""}
+        </div>
+        <div class="stack">
+          <div class="card" id="live"></div>
+          ${done && result ? downloadsCard(job) : ""}
+        </div>
+      </div>`;
+    drawLive(js);
+    bindJob(js);
+  }
+
+  function drawLive(js) {
+    const box = $("#live");
+    if (!box) return;
+    const evs = js.events;
+    // steps from the recipe event, states from step events
+    const recipeEv = [...evs].reverse().find((e) => e.kind === "recipe");
+    const steps = (recipeEv && recipeEv.detail.steps) || [];
+    const stateOf = {};
+    evs.filter((e) => e.kind === "step").forEach((e) => { stateOf[e.detail.step] = e.detail.state; });
+    const lastAct = [...evs].reverse().find((e) => !["step", "status", "recipe"].includes(e.kind));
+    const stepsHtml = steps.map((st) => {
+      const s = stateOf[st.id] || "";
+      const waiting = s === "running" && js.data.job.status === "needs_review";
+      const live = waiting ? `<div class="live">Waiting for you (see above)</div>`
+        : s === "running" && lastAct ? `<div class="live">${h(lastAct.title)}</div>` : "";
+      return `<li class="${h(s)}"><span class="marker" aria-hidden="true">${s === "done" ? "✓" : ""}</span>
+        <div><div>${h(st.title)}</div><div class="worker">${h(st.worker)}</div>${live}</div></li>`;
+    }).join("");
+    const planEv = [...evs].reverse().find((e) => e.kind === "plan");
+    const plan = planEv ? `<h3>Agent plan</h3><ul class="plan">${planEv.detail.todos.map((t) => `<li class="${h(t.status)}">${h(t.content)}</li>`).join("")}</ul>` : "";
+    const feed = evs.filter((e) => !["step", "recipe"].includes(e.kind)).slice(-80).reverse()
+      .map((e) => `<li><time>${h(clock(e.ts))}</time><span>${h(e.title)}</span></li>`).join("");
+    const open = box.querySelector("details")?.open ? " open" : "";
+    box.innerHTML = `
+      <h3>How it's being processed</h3>
+      ${recipeEv ? `<p class="small muted">${h(recipeEv.title)}</p>` : ""}
+      <ol class="steps">${stepsHtml || "<li><span class='marker'></span><div class='muted'>Waiting its turn…</div></li>"}</ol>
+      ${plan}
+      <details${open}><summary>Activity (${evs.length})</summary><ul class="feed">${feed}</ul></details>`;
+  }
+
+  function reviewCard(rv, result) {
+    const files = rv.files || [];
+    const types = ["engineering_drawing", "bill_of_materials", "technical_document", "general_document", "data_file", "image", "unknown"];
+    const fileForms = files.map((f) => {
+      const tb = f.title_block || {};
+      const fields = ["drawing_number", "title", "revision", "material", "scale", "drawn_by", "date"]
+        .filter((k) => k in tb || f.doc_type === "engineering_drawing");
+      return `
+        <fieldset class="stack" data-file="${h(f.file_id)}">
+          <legend><strong>${h(f.name)}</strong> <span class="muted small">looks like</span>
+            <select data-k="doc_type" aria-label="File type for ${h(f.name)}">${types.map((t) => `<option value="${t}"${t === f.doc_type ? " selected" : ""}>${t.replace(/_/g, " ")}</option>`).join("")}</select>
+          </legend>
+          ${fields.length ? `<div class="tb-grid">${fields.map((k) => `<label class="field small">${h(k.replace(/_/g, " "))}<input type="text" data-k="${h(k)}" value="${h(tb[k] || "")}"></label>`).join("")}</div>` : ""}
+        </fieldset>`;
+    }).join("");
+    return `
+      <section class="card review stack" aria-labelledby="rv-h">
+        <h2 id="rv-h">Your review is needed</h2>
+        <ul class="reasons">${(rv.reasons || []).map((x) => `<li>${h(x)}</li>`).join("")}</ul>
+        ${(rv.critical || []).length ? `<p class="small"><span class="sev critical">Critical</span> ${rv.critical.map(h).join(" · ")}</p>` : ""}
+        <details><summary>Check or correct what was read</summary><div class="stack">${fileForms}</div></details>
+        <label class="field">Note for the record (optional)<input type="text" id="rv-note" maxlength="500"></label>
+        <div class="row">
+          <button class="btn primary" id="approve" type="button">Approve and publish</button>
+          <button class="btn danger" id="reject" type="button">Reject</button>
+          <span class="small muted">Nothing is added to the knowledge base until you approve.</span>
+        </div>
+      </section>`;
+  }
+
+  function findingsCard(result) {
+    const order = { critical: 0, major: 1, minor: 2, info: 3 };
+    const fs = [...(result.findings || [])].sort((a, b) => order[a.severity] - order[b.severity]);
+    if (!fs.length) return `<div class="card"><h3>Findings</h3><p class="muted">No issues found.</p></div>`;
+    return `<div class="card"><h3>Findings (${fs.length})</h3>${result.pending ? '<p class="small muted">Found so far. Nothing is saved until you decide.</p>' : ""}${fs.map((f) => `
+      <div class="finding">
+        <div class="row"><span class="sev ${h(f.severity)}">${h(f.severity)}</span><strong>${h(f.title)}</strong>${f.origin === "agent" ? '<span class="chip">agent</span>' : ""}</div>
+        ${f.detail ? `<p>${h(f.detail)}</p>` : ""}
+        ${f.recommendation ? `<p class="small"><strong>Suggested fix:</strong> ${h(f.recommendation)}</p>` : ""}
+        <div class="row">${(f.evidence || []).map((e) => `<button class="cite" type="button" data-ev="${h(e)}">${h(e)}</button>`).join("")}</div>
+      </div>`).join("")}</div>`;
+  }
+
+  const TABS = [["title_block", "Title block"], ["dimensions", "Dimensions"], ["bom", "BOM"], ["revisions", "Revisions"],
+    ["notes", "Notes"], ["tables", "Tables"], ["preview", "Preview"], ["about", "About"]];
+
+  function extractionCard(js) {
+    const files = js.data.result.files;
+    const f = files[js.fileIdx] || files[0];
+    const has = (k) => (k === "title_block" ? Object.keys(f.title_block || {}).length : k === "preview" ? (f.previews || []).length : k === "about" ? 1 : (f[k] || []).length);
+    const tabs = TABS.filter(([k]) => has(k));
+    if (!tabs.find(([k]) => k === js.tab)) js.tab = tabs[0][0];
+    const picker = files.length > 1
+      ? `<div class="seg" role="group" aria-label="File">${files.map((x, i) => `<button type="button" data-fi="${i}" aria-pressed="${i === js.fileIdx}">${h(x.name)}</button>`).join("")}</div>` : "";
+    return `
+      <div class="card" id="extract">
+        <div class="row"><h3>What was read</h3><span class="spacer"></span>${picker}</div>
+        <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" type="button" data-tab="${k}" aria-selected="${k === js.tab}">${l}</button>`).join("")}</div>
+        <div role="tabpanel">${tabBody(js, f)}</div>
+      </div>`;
+  }
+
+  function table(rows, cols) {
+    if (!rows.length) return `<p class="muted">Nothing found.</p>`;
+    return `<div class="table-wrap"><table><thead><tr>${cols.map((c) => `<th>${h(c.replace(/_/g, " "))}</th>`).join("")}</tr></thead>
+      <tbody>${rows.map((r) => `<tr>${cols.map((c) => `<td>${c === "evidence" ? `<button class="cite" type="button" data-ev="${h(r[c])}">${h(r[c])}</button>` : h(typeof r[c] === "object" && r[c] !== null ? JSON.stringify(r[c]) : r[c])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+  }
+
+  function tabBody(js, f) {
+    switch (js.tab) {
+      case "title_block": {
+        const rows = Object.entries(f.title_block).map(([k, v]) => ({ field: k.replace(/_/g, " "), value: v.value, by: v.by, where: v.loc, evidence: v.evidence }));
+        return table(rows, ["field", "value", "by", "where", "evidence"]);
+      }
+      case "dimensions": return table(f.dimensions, ["text", "type", "nominal", "tolerance", "fit", "loc", "evidence"].filter((c) => f.dimensions.some((d) => c in d)));
+      case "bom": return table(f.bom, ["item", "part_number", "description", "qty", "material", "loc", "evidence"].filter((c) => f.bom.some((d) => c in d)));
+      case "revisions": return table(f.revisions, ["rev", "description", "date", "by", "loc", "evidence"].filter((c) => f.revisions.some((d) => c in d)));
+      case "notes": return table(f.notes, ["number", "text", "loc", "evidence"].filter((c) => f.notes.some((d) => c in d)));
+      case "tables": return f.tables.map((t) => `<p class="small muted">${h(t.name || t.sheet || "Table")} · ${h(t.row_count ?? t.rows.length)} rows</p>${table(t.rows.map((r) => (Array.isArray(r) ? Object.fromEntries(r.map((v, i) => [t.columns?.[i] ?? `c${i + 1}`, v])) : r)), t.columns || Object.keys(t.rows[0] || {}))}`).join("");
+      case "preview": return f.previews.map((p) => `<img class="preview" alt="Preview of ${h(f.name)}" loading="lazy" src="/api/studio/jobs/${enc(js.id)}/files/${p.split("/").map(enc).join("/")}">`).join("");
+      default: return `
+        <dl class="small">
+          <dt class="muted">Type</dt><dd>${h((f.doc_type || "unknown").replace(/_/g, " "))} ${f.doc_type_confidence != null ? `(${Math.round(f.doc_type_confidence * 100)}% sure, by ${h(f.classified_by || "rules")})` : ""}</dd>
+          ${f.doc_type_rationale ? `<dt class="muted">Why</dt><dd>${h(f.doc_type_rationale)}</dd>` : ""}
+          ${f.skill ? `<dt class="muted">Playbook</dt><dd>${h(f.skill)}</dd>` : ""}
+          <dt class="muted">File</dt><dd>${h(f.kind)} · ${h(bytes(f.size || 0))}${f.page_count ? ` · ${h(f.page_count)} page(s)` : ""}</dd>
+          ${(f.warnings || []).length ? `<dt class="muted">Notes</dt><dd>${f.warnings.map(h).join("<br>")}</dd>` : ""}
+        </dl>`;
+    }
+  }
+
+  function downloadsCard(job) {
+    const base = `/api/studio/jobs/${enc(job.id)}/files/`;
+    return `<div class="card"><h3>Results</h3><div class="row">
+      <a class="btn sm" href="${base}report.md?download=1">Report</a>
+      <a class="btn sm" href="${base}extraction.xlsx?download=1">Excel</a>
+      <a class="btn sm" href="${base}result.json?download=1">JSON</a>
+      <button class="btn sm ghost" id="rerun" type="button">Run again</button></div></div>`;
+  }
+
+  function nextPrompts(job, result) {
+    const out = [];
+    const f0 = result && result.files && result.files[0];
+    const dn = f0 && f0.title_block && f0.title_block.drawing_number && f0.title_block.drawing_number.value;
+    if (dn) out.push(`What changed between revisions of ${dn}?`);
+    if (result && (result.findings || []).some((f) => f.severity === "critical")) out.push(`Explain the critical issues in ${job.name}`);
+    const part = f0 && (f0.bom || [])[0];
+    if (part && part.part_number) out.push(`Where is ${part.part_number} used?`);
+    out.push(`Summarise ${job.name}`);
+    return `<div class="next" aria-label="Suggested next steps">${out.slice(0, 3).map((q) => `<button class="chip" type="button" data-ask="${h(q)}">${h(q)}</button>`).join("")}</div>`;
+  }
+
+  function bindJob(js) {
+    $$("[data-tab]").forEach((b) => b.addEventListener("click", () => { js.tab = b.dataset.tab; refreshExtract(js); }));
+    $$("[data-fi]").forEach((b) => b.addEventListener("click", () => { js.fileIdx = +b.dataset.fi; refreshExtract(js); }));
+    main.addEventListener("click", evidenceClick(js));
+    $("#approve")?.addEventListener("click", () => decide(js, "approve"));
+    $("#reject")?.addEventListener("click", () => decide(js, "reject"));
+    $("#rerun")?.addEventListener("click", async () => {
+      try { const r = await api(`/jobs/${enc(js.id)}/rerun`, { method: "POST", body: {} }); location.hash = `#/job/${enc(r.job_id)}`; }
+      catch (e) { toast(e.message); }
+    });
+  }
+  function refreshExtract(js) {
+    const el = $("#extract");
+    if (!el) return;
+    el.outerHTML = extractionCard(js);
+    $$("[data-tab]").forEach((b) => b.addEventListener("click", () => { js.tab = b.dataset.tab; refreshExtract(js); }));
+    $$("[data-fi]").forEach((b) => b.addEventListener("click", () => { js.fileIdx = +b.dataset.fi; refreshExtract(js); }));
+    $(`[data-tab="${js.tab}"]`)?.focus();
+  }
+  let evidenceHandler;
+  function evidenceClick(js) {
+    if (evidenceHandler) main.removeEventListener("click", evidenceHandler);
+    evidenceHandler = (ev) => {
+      const b = ev.target.closest("[data-ev]");
+      if (!b) return;
+      const id = b.dataset.ev;
+      const files = (js.data.result && js.data.result.files) || [];
+      const f = files.find((x) => id.startsWith(x.file_id + ":"));
+      const loc = f && f.evidence[id];
+      toast(loc ? `${id}: ${f.name}, ${loc}` : `${id}: source location not available`);
+    };
+    return evidenceHandler;
+  }
+  async function decide(js, action) {
+    const edits = $$("fieldset[data-file]").map((fs) => {
+      const tb = {};
+      $$("input[data-k]", fs).forEach((i) => { if (i.value !== i.defaultValue) tb[i.dataset.k] = i.value; });
+      const sel = $("select[data-k=doc_type]", fs);
+      const e = { file_id: fs.dataset.file, title_block: tb };
+      if (sel && sel.value !== $("option[selected]", sel)?.value) e.doc_type = sel.value;
+      return e;
+    }).filter((e) => Object.keys(e.title_block).length || e.doc_type);
+    try {
+      await api(`/jobs/${enc(js.id)}/decision`, { method: "POST", body: { action, edits, note: $("#rv-note")?.value || "" } });
+      toast(action === "approve" ? "Approved. Publishing now." : "Rejected. Nothing will be published.");
+      $$("#approve, #reject").forEach((b) => { b.disabled = true; });
+    } catch (e) { toast(e.message); }
+  }
+
+  // ── ask ───────────────────────────────────────────────────────────────────
+  const chat = { history: [], turns: [] };
+  function viewAsk(r) {
+    main.innerHTML = `
+      <div class="ask-wrap">
+        <div id="thread" class="thread" aria-live="polite"></div>
+        <form class="composer" id="ask-form">
+          <label for="q" class="sr-only">Ask a question</label>
+          <textarea id="q" rows="1" placeholder="Ask about your files…"></textarea>
+          <button class="btn primary" type="submit" aria-label="Send">Ask</button>
+        </form>
+      </div>`;
+    drawThread();
+    const q = $("#q");
+    q.addEventListener("input", () => { q.style.height = "auto"; q.style.height = Math.min(200, q.scrollHeight) + "px"; });
+    q.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#ask-form").requestSubmit(); } });
+    $("#ask-form").addEventListener("submit", (e) => { e.preventDefault(); send(q.value); });
+    $("#thread").addEventListener("click", (e) => {
+      const c = e.target.closest("[data-cite]");
+      if (!c) return;
+      const turn = chat.turns[+c.closest("[data-turn]").dataset.turn];
+      const src = turn && (turn.sources || []).find((s) => s.ref === c.dataset.cite);
+      if (src) toast(`[${src.ref}] ${src.label}${src.where ? " · " + src.where : ""}`);
+    });
+    const pre = r.q.get("q");
+    if (pre) { history.replaceState(null, "", "#/ask"); send(pre); } else q.focus();
+  }
+  function drawThread() {
+    const t = $("#thread");
+    if (!chat.turns.length) {
+      const g = app.state.graph.nodes || {};
+      const n = Object.values(g).reduce((a, b) => a + b, 0);
+      t.innerHTML = `<div class="hello"><h1>Ask your files</h1>
+        <p class="muted">${n ? `Answers come from ${n} things linked in your knowledge graph and the text of processed files, with sources.` : "Process a few files first, then ask anything about them."}</p>
+        <div class="suggest">${["Which files have critical issues?", "What parts are used in the pump assembly?", "Which drawings reference ISO 2768?"].map((s) => `<button class="chip" type="button" data-ask="${h(s)}">${h(s)}</button>`).join("")}</div></div>`;
+      return;
+    }
+    t.innerHTML = chat.turns.map((x, i) => x.role === "user"
+      ? `<div class="msg user">${h(x.text)}</div>`
+      : `<div class="msg bot md" data-turn="${i}">${x.pending ? '<p class="muted">Looking through your files…</p>' : md(x.text)}
+          ${x.note ? `<p class="small muted">${h(x.note)}</p>` : ""}
+          ${(x.sources || []).length ? `<details><summary>${x.sources.length} source(s)</summary><ul class="small">${x.sources.map((s) => `<li><span class="cite">${h(s.ref)}</span> ${h(s.label)}${s.where ? ` · <span class="muted">${h(s.where)}</span>` : ""}</li>`).join("")}</ul></details>` : ""}
+          ${(x.suggestions || []).length ? `<div class="next">${x.suggestions.map((s) => `<button class="chip" type="button" data-ask="${h(s)}">${h(s)}</button>`).join("")}</div>` : ""}
+        </div>`).join("");
+    window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+  }
+  async function send(text) {
+    text = (text || "").trim();
+    if (!text) return;
+    $("#q").value = "";
+    chat.turns.push({ role: "user", text });
+    const bot = { role: "bot", pending: true };
+    chat.turns.push(bot);
+    drawThread();
+    try {
+      const r = await api("/ask", { method: "POST", body: { question: text, history: chat.history } });
+      Object.assign(bot, { pending: false, text: r.answer, sources: r.sources, suggestions: r.suggestions, note: r.mode === "offline" ? "No model connected: these are the matching facts, not a summary." : "" });
+      chat.history.push({ role: "user", content: text }, { role: "assistant", content: r.answer });
+    } catch (e) {
+      Object.assign(bot, { pending: false, text: e.message });
+    }
+    drawThread();
+    announce("Answer ready");
+  }
+  // In-page ask chips (when already on #/ask) should not navigate away.
+  document.addEventListener("click", (ev) => {
+    const a = ev.target.closest("[data-ask]");
+    if (a && route().name === "ask") { ev.stopImmediatePropagation(); send(a.dataset.ask); }
+  }, true);
+
+  // ── graph ─────────────────────────────────────────────────────────────────
+  const COLORS = { drawing: "#1f5f53", part: "#b8641f", file: "#6e6c66", material: "#7a6a12", standard: "#2f5f8f", revision: "#8a4f9e", document: "#3d7a3d" };
+  const colorOf = (t) => COLORS[t] || "#888";
+
+  async function viewGraph() {
+    main.innerHTML = `
+      <h1>Knowledge graph</h1>
+      <p class="lede">How your files, parts, drawings, revisions, materials and standards connect. Click a dot to see its links.</p>
+      <form class="row" id="gform" role="search"><label class="sr-only" for="gq">Search the graph</label>
+        <input type="text" id="gq" placeholder="Part number, drawing, material…"><button class="btn" type="submit">Search</button><button class="btn ghost" type="button" id="gall">Show all</button></form>
+      <div class="graph-box" id="gbox"><canvas id="gc" role="img" aria-label="Knowledge graph"></canvas><div class="legend" id="glegend"></div><div class="side card" id="gside" hidden></div></div>
+      <p class="small muted" id="gstat"></p>`;
+    const load = async (q) => {
+      const data = await api("/graph" + (q ? `?q=${enc(q)}` : ""));
+      drawGraph(data);
+    };
+    $("#gform").addEventListener("submit", (e) => { e.preventDefault(); load($("#gq").value.trim()); });
+    $("#gall").addEventListener("click", () => { $("#gq").value = ""; load(""); });
+    load("");
+  }
+
+  function drawGraph(data) {
+    const canvas = $("#gc"), box = $("#gbox");
+    const dpr = window.devicePixelRatio || 1;
+    const W = box.clientWidth, H = box.clientHeight;
+    canvas.width = W * dpr; canvas.height = H * dpr;
+    const ctx = canvas.getContext("2d");
+    ctx.scale(dpr, dpr);
+    const nodes = data.nodes.map((n, i) => ({ ...n, x: W / 2 + Math.cos(i) * (50 + i * 3), y: H / 2 + Math.sin(i) * (50 + i * 3), vx: 0, vy: 0 }));
+    const byId = Object.fromEntries(nodes.map((n) => [n.id, n]));
+    const edges = data.edges.filter((e) => byId[e.src] && byId[e.dst]);
+    const deg = {};
+    edges.forEach((e) => { deg[e.src] = (deg[e.src] || 0) + 1; deg[e.dst] = (deg[e.dst] || 0) + 1; });
+    $("#gstat").textContent = nodes.length ? `${nodes.length} things, ${edges.length} links` : "";
+    const types = [...new Set(nodes.map((n) => n.type))];
+    $("#glegend").innerHTML = types.map((t) => `<span><i data-c="${h(t)}"></i>${h(t)}</span>`).join("");
+    $$("#glegend i").forEach((i) => { i.style.background = colorOf(i.dataset.c); });
+    if (!nodes.length) {
+      ctx.fillStyle = getComputedStyle(document.body).color;
+      ctx.font = "15px system-ui";
+      ctx.textAlign = "center";
+      ctx.fillText("Nothing linked yet. Process some files from the Inbox.", W / 2, H / 2);
+      return;
+    }
+    let view = { x: 0, y: 0, k: 1 }, hover = null, selected = null, drag = null, alpha = 1;
+    const ink = getComputedStyle(document.body).color;
+    const line = getComputedStyle(document.documentElement).getPropertyValue("--line").trim() || "#ccc";
+    const radius = (n) => 4 + Math.min(8, (deg[n.id] || 0) * 1.2);
+
+    function tick() {
+      if (alpha < 0.01) return;
+      for (let i = 0; i < nodes.length; i++) {
+        const a = nodes[i];
+        for (let j = i + 1; j < nodes.length; j++) {
+          const b = nodes[j];
+          let dx = a.x - b.x, dy = a.y - b.y, d2 = dx * dx + dy * dy || 0.01;
+          const f = (500 / d2) * alpha;
+          a.vx += dx * f; a.vy += dy * f; b.vx -= dx * f; b.vy -= dy * f;
+        }
+        a.vx += (W / 2 - a.x) * 0.002 * alpha; a.vy += (H / 2 - a.y) * 0.002 * alpha;
+      }
+      edges.forEach((e) => {
+        const a = byId[e.src], b = byId[e.dst];
+        const dx = b.x - a.x, dy = b.y - a.y, d = Math.sqrt(dx * dx + dy * dy) || 1;
+        const f = ((d - 70) / d) * 0.05 * alpha;
+        a.vx += dx * f; a.vy += dy * f; b.vx -= dx * f; b.vy -= dy * f;
+      });
+      nodes.forEach((n) => {
+        if (n !== drag) { n.x += n.vx; n.y += n.vy; }
+        n.vx *= 0.6; n.vy *= 0.6;
+      });
+      alpha *= 0.985;
+    }
+    let userView = false;
+    function fit() {
+      if (userView) return;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      nodes.forEach((n) => { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x + 120); y1 = Math.max(y1, n.y); });
+      const k = Math.min(1.6, Math.min((W - 40) / Math.max(1, x1 - x0), (H - 70) / Math.max(1, y1 - y0)));
+      view = { k, x: 20 - x0 * k + (W - 40 - (x1 - x0) * k) / 2, y: 24 - y0 * k + (H - 70 - (y1 - y0) * k) / 2 };
+    }
+    function paint() {
+      fit();
+      // draw in screen space so dots and labels keep a readable size at any zoom
+      const X = (n) => n.x * view.k + view.x, Y = (n) => n.y * view.k + view.y;
+      ctx.clearRect(0, 0, W, H);
+      const focus = selected || hover;
+      const near = new Set();
+      if (focus) { near.add(focus.id); edges.forEach((e) => { if (e.src === focus.id) near.add(e.dst); if (e.dst === focus.id) near.add(e.src); }); }
+      ctx.lineWidth = 1;
+      edges.forEach((e) => {
+        const a = byId[e.src], b = byId[e.dst];
+        ctx.strokeStyle = focus && (a === focus || b === focus) ? ink : line;
+        ctx.beginPath(); ctx.moveTo(X(a), Y(a)); ctx.lineTo(X(b), Y(b)); ctx.stroke();
+      });
+      ctx.font = "12px system-ui, sans-serif";
+      nodes.forEach((n) => {
+        ctx.globalAlpha = focus && !near.has(n.id) ? 0.25 : 1;
+        ctx.fillStyle = colorOf(n.type);
+        ctx.beginPath(); ctx.arc(X(n), Y(n), radius(n), 0, Math.PI * 2); ctx.fill();
+        if (n === selected) { ctx.strokeStyle = ink; ctx.lineWidth = 2; ctx.stroke(); ctx.lineWidth = 1; }
+        if (near.has(n.id) || (!focus && (deg[n.id] > 1 || nodes.length < 25))) {
+          ctx.fillStyle = ink;
+          ctx.fillText(String(n.label).slice(0, 28), X(n) + radius(n) + 4, Y(n) + 4);
+        }
+      });
+      ctx.globalAlpha = 1;
+    }
+    let raf;
+    const loop = () => { tick(); paint(); raf = requestAnimationFrame(loop); };
+    loop();
+    app.timers.push(setInterval(() => { if (!document.body.contains(canvas)) cancelAnimationFrame(raf); }, 1000));
+
+    const toWorld = (e) => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left - view.x) / view.k, y: (e.clientY - r.top - view.y) / view.k }; };
+    const hit = (p) => nodes.find((n) => (n.x - p.x) ** 2 + (n.y - p.y) ** 2 < ((radius(n) + 4) / view.k) ** 2);
+    let pan = null, moved = false;
+    canvas.addEventListener("pointerdown", (e) => {
+      canvas.setPointerCapture(e.pointerId); moved = false;
+      const n = hit(toWorld(e));
+      userView = true;
+      if (n) { drag = n; alpha = Math.max(alpha, 0.3); } else pan = { x: e.clientX - view.x, y: e.clientY - view.y };
+    });
+    canvas.addEventListener("pointermove", (e) => {
+      const p = toWorld(e);
+      if (drag) { drag.x = p.x; drag.y = p.y; moved = true; return; }
+      if (pan) { view.x = e.clientX - pan.x; view.y = e.clientY - pan.y; moved = true; return; }
+      hover = hit(p) || null;
+      canvas.style.cursor = hover ? "pointer" : "grab";
+    });
+    canvas.addEventListener("pointerup", (e) => {
+      const n = hit(toWorld(e));
+      if (!moved) { selected = n || null; if (n) showNode(n.id); else $("#gside").hidden = true; }
+      drag = null; pan = null;
+    });
+    canvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      userView = true;
+      const r = canvas.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+      const k = Math.min(4, Math.max(0.3, view.k * (e.deltaY < 0 ? 1.1 : 0.9)));
+      view.x = mx - ((mx - view.x) * k) / view.k; view.y = my - ((my - view.y) * k) / view.k; view.k = k;
+    }, { passive: false });
+  }
+
+  async function showNode(id) {
+    const side = $("#gside");
+    side.hidden = false;
+    side.innerHTML = `<p class="muted">Loading…</p>`;
+    try {
+      const d = await api(`/graph/node?id=${enc(id)}`);
+      const lbl = (k) => d.labels[k] || k;
+      side.innerHTML = `
+        <div class="row"><span class="chip">${h(d.node.type)}</span><span class="spacer"></span><button class="btn ghost sm" type="button" id="gclose" aria-label="Close">✕</button></div>
+        <h3>${h(d.node.label)}</h3>
+        <ul class="small">${d.edges.slice(0, 40).map((e) => `<li>${h(lbl(e.src))} <span class="muted">${h(e.rel.replace(/_/g, " "))}</span> ${h(lbl(e.dst))}${e.file ? `<br><span class="muted">${h(e.file)}${e.loc ? ", " + h(e.loc) : ""}</span>` : ""}</li>`).join("")}</ul>
+        <button class="chip" type="button" data-ask="${h(`Tell me about ${d.node.label}`)}">Ask about it</button>`;
+      $("#gclose").addEventListener("click", () => { side.hidden = true; });
+    } catch (e) { side.innerHTML = `<p>${h(e.message)}</p>`; }
+  }
+
+  // ── recipes ───────────────────────────────────────────────────────────────
+  async function viewRecipes(r) {
+    const data = await api("/recipes");
+    const editing = r.arg ? data.recipes.find((x) => x.id === r.arg) : null;
+    if (r.arg === "new" || editing) return recipeEditor(data, editing || { name: "", description: "", match: [], steps: [{ id: "read" }, { id: "checks" }, { id: "export" }] });
+    main.innerHTML = `
+      <h1>Recipes</h1>
+      <p class="lede">A recipe is the list of steps your files go through. Each step names the agent or server doing the work. Describe what you want and the agent drafts one for you.</p>
+      <form class="composer" id="draft-form">
+        <label for="goal" class="sr-only">Describe what you want</label>
+        <textarea id="goal" rows="1" placeholder="e.g. Check supplier datasheets for missing specs and never send them to the cloud"></textarea>
+        <button class="btn primary" type="submit">Draft it</button>
+      </form>
+      <h2>Your recipes</h2>
+      <div class="cards">${data.recipes.map((x) => `
+        <a class="card recipe-card" href="#/recipes/${enc(x.id)}">
+          <div class="row"><strong>${h(x.name)}</strong>${x.default ? '<span class="chip">default</span>' : ""}</div>
+          <p class="small muted">${h(x.description)}</p>
+          ${x.match.length ? `<p class="small"><span class="muted">Used for</span> <span class="mono">${x.match.map(h).join(", ")}</span></p>` : ""}
+          <div class="flow">${x.steps_view.map((s) => `<span>${h(s.title)}</span>`).join("")}</div>
+        </a>`).join("")}
+        <a class="card recipe-card" href="#/recipes/new"><strong>+ Start from scratch</strong><p class="small muted">Pick steps yourself.</p></a>
+      </div>`;
+    $("#draft-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const goal = $("#goal").value.trim();
+      if (!goal) return;
+      const btn = $("#draft-form button");
+      btn.disabled = true; btn.textContent = "Drafting…";
+      try { const d = await api("/recipes/draft", { method: "POST", body: { goal } }); recipeEditor(data, d, true); }
+      catch (err) { toast(err.message); btn.disabled = false; btn.textContent = "Draft it"; }
+    });
+  }
+
+  function recipeEditor(data, recipe, drafted = false) {
+    const cat = data.catalog;
+    const rc = JSON.parse(JSON.stringify(recipe));
+    rc.steps = rc.steps.map((s) => ({ id: s.id, params: { ...(cat[s.id].params || {}), ...(s.params || {}) } }));
+    const draw = () => {
+      const used = new Set(rc.steps.map((s) => s.id));
+      main.innerHTML = `
+        <a class="back" href="#/recipes">← Recipes</a>
+        <h1>${h(rc.name || "New recipe")}</h1>
+        ${drafted ? `<p class="lede">The agent drafted this from your description. Check the steps, change anything, then save.</p>` : ""}
+        <div class="card stack">
+          <label class="field">Name<input type="text" id="rname" value="${h(rc.name)}"></label>
+          <label class="field">What it's for<input type="text" id="rdesc" value="${h(rc.description)}"></label>
+          <label class="field">Use it for files in (folder patterns, comma separated)<input type="text" id="rmatch" value="${h(rc.match.join(", "))}" placeholder="e.g. suppliers/**, *.pdf"></label>
+        </div>
+        <h2>Steps</h2>
+        <ol class="recipe-steps">${rc.steps.map((s, i) => {
+          const m = cat[s.id];
+          const locked = s.id === "read";
+          const extra = s.id === "agent"
+            ? `<label class="field small">Extra instructions for the agent<textarea data-param="instructions" data-i="${i}" rows="2">${h(s.params.instructions || "")}</textarea></label>
+               <label class="small"><input type="checkbox" data-local="${i}"${s.params.local_only ? " checked" : ""}> Keep these files on this computer (only use a local model)</label>
+               ${Object.entries(data.agent_tools).map(([k, v]) => `<label class="small"><input type="checkbox" data-tool="${h(k)}" data-i="${i}"${(s.params.tools || []).includes(k) ? " checked" : ""}> Let the agent use the ${h(v)}</label>`).join("")}`
+            : s.id === "approval"
+              ? `<div class="seg" role="group" aria-label="When to ask">${[["auto", "Only when something looks wrong"], ["always", "Every time"]].map(([v, l]) => `<button type="button" data-when="${v}" data-i="${i}" aria-pressed="${s.params.when === v}">${l}</button>`).join("")}</div>` : "";
+          return `<li>
+            <span class="n">${i + 1}</span>
+            <div><strong>${h(m.title)}</strong> <span class="small muted">· ${h(m.worker)}</span><div class="small muted">${h(m.about)}</div>${extra ? `<div class="stack">${extra}</div>` : ""}</div>
+            <div class="row">${locked ? "" : `
+              <button class="btn ghost sm" type="button" data-up="${i}" aria-label="Move ${h(m.title)} up"${i <= 1 ? " disabled" : ""}>↑</button>
+              <button class="btn ghost sm" type="button" data-down="${i}" aria-label="Move ${h(m.title)} down"${i === rc.steps.length - 1 ? " disabled" : ""}>↓</button>
+              <button class="btn ghost sm" type="button" data-rm="${i}" aria-label="Remove ${h(m.title)}">✕</button>`}</div>
+          </li>`;
+        }).join("")}</ol>
+        ${Object.keys(cat).some((k) => !used.has(k)) ? `<div class="row"><span class="muted small">Add a step:</span>${Object.entries(cat).filter(([k]) => !used.has(k)).map(([k, v]) => `<button class="chip" type="button" data-add="${k}">+ ${h(v.title)}</button>`).join("")}</div>` : ""}
+        <div class="row" id="ractions"><button class="btn primary" id="rsave" type="button">Save recipe</button>
+          ${recipe.id && !recipe.builtin ? '<button class="btn danger" id="rdel" type="button">Delete</button>' : ""}
+          ${recipe.builtin ? '<span class="small muted">Saving a built-in recipe keeps your changes; delete them to get the original back.</span>' : ""}</div>`;
+      const keep = () => {
+        rc.name = $("#rname").value; rc.description = $("#rdesc").value;
+        rc.match = $("#rmatch").value.split(",").map((s) => s.trim()).filter(Boolean);
+        $$("[data-param]").forEach((t) => { rc.steps[+t.dataset.i].params[t.dataset.param] = t.value; });
+        $$("[data-local]").forEach((c) => { rc.steps[+c.dataset.local].params.local_only = c.checked; });
+        $$("[data-tool]").forEach((c) => {
+          const p = rc.steps[+c.dataset.i].params; p.tools = (p.tools || []).filter((x) => x !== c.dataset.tool);
+          if (c.checked) p.tools.push(c.dataset.tool);
+        });
+      };
+      const mv = (i, d) => { keep(); const [s] = rc.steps.splice(i, 1); rc.steps.splice(i + d, 0, s); draw(); };
+      $$("[data-up]").forEach((b) => b.addEventListener("click", () => mv(+b.dataset.up, -1)));
+      $$("[data-down]").forEach((b) => b.addEventListener("click", () => mv(+b.dataset.down, 1)));
+      $$("[data-rm]").forEach((b) => b.addEventListener("click", () => { keep(); rc.steps.splice(+b.dataset.rm, 1); draw(); }));
+      $$("[data-add]").forEach((b) => b.addEventListener("click", () => { keep(); const id = b.dataset.add; rc.steps.push({ id, params: { ...(cat[id].params || {}) } }); draw(); }));
+      $$("[data-when]").forEach((b) => b.addEventListener("click", () => { keep(); rc.steps[+b.dataset.i].params.when = b.dataset.when; draw(); }));
+      $("#rsave").addEventListener("click", async () => {
+        keep();
+        if (!rc.name.trim()) { toast("Give the recipe a name."); $("#rname").focus(); return; }
+        try {
+          const saved = await api("/recipes", { method: "POST", body: { ...rc, id: recipe.id || undefined } });
+          const changed = saved.steps.map((s) => s.id).join() !== rc.steps.map((s) => s.id).join();
+          toast(changed ? "Saved. Steps were reordered so nothing is published before your approval." : "Saved.");
+          location.hash = "#/recipes";
+        } catch (e) { toast(e.message); }
+      });
+      $("#rdel")?.addEventListener("click", async () => {
+        try { await api(`/recipes/${enc(recipe.id)}`, { method: "DELETE" }); toast("Deleted."); location.hash = "#/recipes"; }
+        catch (e) { toast(e.message); }
+      });
+    };
+    draw();
+  }
+
+  // ── settings ──────────────────────────────────────────────────────────────
+  async function viewSettings() {
+    const s = app.state.settings;
+    const [pdata, conns, pairing] = await Promise.all([api("/policy"), api("/connections").catch(() => []), api("/pairing").catch(() => null)]);
+    const p = pdata.policy;
+    let provider = s.agent_enabled ? s.provider : "none";
+    main.innerHTML = `
+      <h1>Settings</h1>
+      <p class="lede">Everything is stored on this computer. Changes apply to the next file.</p>
+
+      <h2>Model</h2>
+      <div class="card stack">
+        <div class="seg" role="group" aria-label="Provider">${[["openrouter", "OpenRouter"], ["ollama", "Local"], ["none", "No AI"]].map(([v, l]) => `<button type="button" data-prov="${v}" aria-pressed="${(provider === "openai-compatible" ? "ollama" : provider) === v}">${l}</button>`).join("")}</div>
+        <div id="provf" class="stack">${providerFields(provider === "openai-compatible" ? "ollama" : provider, s)}</div>
+        <div class="row"><button class="btn primary" id="msave" type="button">Save</button><button class="btn" id="mtest" type="button">Test connection</button><span class="small muted" id="mres"></span></div>
+      </div>
+
+      <h2>Inbox</h2>
+      <div class="card stack">
+        ${s.inbox_label ? `<p class="small">Watched folder: <strong>${h(s.inbox_label)}</strong></p><input type="hidden" id="inbox" value="">`
+          : `<label class="field">Watched folder<input type="text" id="inbox" value="${h(s.inbox)}" spellcheck="false"></label>`}
+        <div class="field">Ask me to review
+          <div class="seg" role="group" aria-label="When to ask for review">${[["auto", "When something looks wrong"], ["always", "Every file"], ["off", "Never"]].map(([v, l]) => `<button type="button" data-hitl="${v}" aria-pressed="${s.hitl === v}">${l}</button>`).join("")}</div></div>
+        <label class="small"><input type="checkbox" id="vision"${s.vision ? " checked" : ""}> Let the model look at page images (needs a vision model; images are not redacted)</label>
+        <div class="row"><button class="btn primary" id="isave" type="button">Save</button></div>
+      </div>
+
+      <h2>Privacy and safety policy</h2>
+      <div class="card stack">
+        <p class="small muted">Every AI call, from the agent and from chat, passes this policy first. Saved in <span class="mono">${h(pdata.path)}</span>.</p>
+        <div class="field">Mode
+          <div class="seg" role="group" aria-label="Policy mode">${[["standard", "Standard"], ["local-only", "Local models only"], ["offline", "No AI at all"]].map(([v, l]) => `<button type="button" data-mode="${v}" aria-pressed="${p.mode === v}">${l}</button>`).join("")}</div></div>
+        <label class="small"><input type="checkbox" id="p-pii"${p.redaction.pii ? " checked" : ""}> Hide personal data (emails, phone numbers, IDs) before sending</label>
+        <label class="small"><input type="checkbox" id="p-sec"${p.redaction.secrets ? " checked" : ""}> Hide secrets (keys, passwords, tokens) before sending</label>
+        <label class="small"><input type="checkbox" id="p-zdr"${p.openrouter.zdr ? " checked" : ""}> OpenRouter: only providers with zero data retention</label>
+        <label class="small"><input type="checkbox" id="p-dc"${p.openrouter.data_collection === "deny" ? " checked" : ""}> OpenRouter: never route to providers that train on or store prompts</label>
+        <label class="field small">Blocked models (comma separated, * allowed)<input type="text" id="p-block" value="${h(p.models.block.join(", "))}"></label>
+        <label class="field small">Allowed models (empty = any)<input type="text" id="p-allow" value="${h(p.models.allow.join(", "))}" placeholder="e.g. anthropic/*, openai/gpt-5*"></label>
+        <label class="field small">Keep these folders on this computer (local models only)<input type="text" id="p-local" value="${h(p.folders.filter((f) => f.local_only).map((f) => f.match).join(", "))}" placeholder="e.g. confidential/**"></label>
+        <label class="field small">Never send these folders to any AI<input type="text" id="p-nollm" value="${h(p.folders.filter((f) => f.block_llm).map((f) => f.match).join(", "))}" placeholder="e.g. hr/**"></label>
+        <label class="field small">Extra patterns to hide (one regular expression per line)<textarea id="p-custom" rows="2">${h(p.redaction.custom_patterns.join("\n"))}</textarea></label>
+        <div class="row small"><label>AI calls per file <input type="number" id="p-calls" min="1" max="1000" value="${h(p.limits.max_calls_per_job)}"></label>
+          <label>Input tokens per file <input type="number" id="p-tok" min="1000" step="1000" value="${h(p.limits.max_input_tokens_per_job)}"></label></div>
+        <div class="row"><button class="btn primary" id="psave" type="button">Save policy</button></div>
+      </div>
+
+      <h2>Audit log</h2>
+      <div class="card"><p class="small muted">One line per AI call: where it went, how much was sent, what was hidden. Content is not logged.</p><div id="audit"></div></div>
+
+      <h2>Connected tools</h2>
+      <div class="card"><ul class="small plain">${conns.map((c) => `<li><span class="dot ${c.installed ? "done" : ""}" aria-hidden="true"></span> <strong>${h(c.name)}</strong>: ${h(c.used_for)} ${c.installed ? "" : '<span class="muted">(not installed)</span>'}</li>`).join("")}</ul></div>
+
+      <h2>Phone</h2>
+      <div class="card stack">${pairing && pairing.enabled
+        ? `<p>Phone access is on. Pairing code: <strong class="mono">${h(pairing.code)}</strong></p><p class="small muted">On your phone (same Wi-Fi), open <span class="mono">http://&lt;this computer's address&gt;:5001/pair?code=${h(pairing.code)}</span>, then "Add to Home Screen".</p>`
+        : `<p class="small">Phone access is off, so the Studio only answers this computer. ${h(pairing ? pairing.hint : "")}</p>`}</div>`;
+
+    $$("[data-prov]").forEach((b) => b.addEventListener("click", () => {
+      provider = b.dataset.prov;
+      $$("[data-prov]").forEach((x) => x.setAttribute("aria-pressed", x === b));
+      $("#provf").innerHTML = providerFields(provider, s);
+    }));
+    $("#msave").addEventListener("click", async () => {
+      try { await api("/setup", { method: "POST", body: collectProvider(provider) }); await loadState(); toast("Model saved."); }
+      catch (e) { toast(e.message); }
+    });
+    $("#mtest").addEventListener("click", async () => {
+      $("#mres").textContent = "Testing…";
+      try { const r = await api("/test-model", { method: "POST" }); $("#mres").textContent = r.message; } catch (e) { $("#mres").textContent = e.message; }
+    });
+    let hitl = s.hitl;
+    $$("[data-hitl]").forEach((b) => b.addEventListener("click", () => { hitl = b.dataset.hitl; $$("[data-hitl]").forEach((x) => x.setAttribute("aria-pressed", x === b)); }));
+    $("#isave").addEventListener("click", async () => {
+      try { await api("/setup", { method: "POST", body: { provider: app.state.settings.provider, inbox: $("#inbox").value, hitl, vision: $("#vision").checked } }); await loadState(); toast("Saved."); }
+      catch (e) { toast(e.message); }
+    });
+    let mode = p.mode;
+    $$("[data-mode]").forEach((b) => b.addEventListener("click", () => { mode = b.dataset.mode; $$("[data-mode]").forEach((x) => x.setAttribute("aria-pressed", x === b)); }));
+    const list = (id) => $(id).value.split(",").map((x) => x.trim()).filter(Boolean);
+    $("#psave").addEventListener("click", async () => {
+      const np = JSON.parse(JSON.stringify(p));
+      np.mode = mode;
+      np.redaction.pii = $("#p-pii").checked; np.redaction.secrets = $("#p-sec").checked;
+      np.redaction.custom_patterns = $("#p-custom").value.split("\n").map((x) => x.trim()).filter(Boolean);
+      np.openrouter.zdr = $("#p-zdr").checked; np.openrouter.data_collection = $("#p-dc").checked ? "deny" : "allow";
+      np.models.block = list("#p-block"); np.models.allow = list("#p-allow");
+      const other = p.folders.filter((f) => !f.local_only && !f.block_llm);
+      np.folders = [...other, ...list("#p-local").map((m) => ({ match: m, local_only: true })), ...list("#p-nollm").map((m) => ({ match: m, block_llm: true }))];
+      np.limits.max_calls_per_job = +$("#p-calls").value; np.limits.max_input_tokens_per_job = +$("#p-tok").value;
+      try { await api("/policy", { method: "POST", body: { policy: np } }); toast("Policy saved."); } catch (e) { toast(e.message); }
+    });
+    const audit = await api("/audit?limit=50").catch(() => []);
+    $("#audit").innerHTML = audit.length
+      ? table(audit.map((a) => ({ time: a.ts, purpose: a.purpose || "", where: `${a.provider || ""} ${a.model || ""}`, sent: a.chars_sent != null ? `${a.chars_sent} chars` : "", hidden: a.redactions ? Object.values(a.redactions).reduce((x, y) => x + y, 0) : 0, result: a.blocked ? "blocked" : "sent" })), ["time", "purpose", "where", "sent", "hidden", "result"])
+      : `<p class="muted">No AI calls yet.</p>`;
+  }
+
+  // ── boot ──────────────────────────────────────────────────────────────────
+  if ("serviceWorker" in navigator && location.protocol !== "file:") {
+    navigator.serviceWorker.register("/studio/sw.js", { scope: "/studio" }).catch(() => {});
+  }
+  render();
+})();
