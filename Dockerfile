@@ -1,4 +1,9 @@
-FROM python:3.11-slim
+# Pinned by digest so every build starts from the same base; Dependabot proposes updates.
+FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
+
+LABEL org.opencontainers.image.source="https://github.com/M2LabOrg/m2lab-studio" \
+      org.opencontainers.image.description="M2Lab Studio: drop files in, get cited extractions, reviews and forecasts back." \
+      org.opencontainers.image.licenses="Apache-2.0"
 
 # System dependencies for OpenCV (easyocr), PDF rendering (with a font, so previews don't warn), and build tools
 RUN apt-get update && apt-get install -y \

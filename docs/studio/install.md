@@ -72,8 +72,21 @@ Docker runs Studio in its own sealed box, in the background, and restarts it wit
 make demo
 ```
 
-The first build takes about 5 to 10 minutes. Then open http://localhost:5001/studio.
-`make stop` stops it, `make studio` starts it again, `make logs` shows what it is doing.
+The first time, it downloads Studio's ready-made image (Apple silicon, Intel and Linux are all covered).
+If the download isn't possible, it builds the image on your computer instead, which takes 5 to 10 minutes.
+Then open http://localhost:5001/studio.
+`make stop` stops it, `make studio` starts it again (and fetches any newer version), `make logs` shows what it is doing.
+Changed the code yourself? `make studio-build` builds from your copy.
+
+No copy of the repository at all? This runs the same image straight away, with `inbox` and `outbox` folders in the
+current folder:
+
+```bash
+docker run -d --name m2lab-studio --restart unless-stopped \
+  -p 127.0.0.1:5001:5001 -e M2LAB_PUBLISHED_ON=127.0.0.1 \
+  -v "$PWD/inbox:/data/inbox" -v "$PWD/outbox:/data/outbox" -v "$PWD/kb_data:/app/client/kb_data" \
+  ghcr.io/m2laborg/m2lab-studio:latest
+```
 
 If Docker is missing, stopped, or installed where your Terminal window can't see it yet, `make demo` tells you what
 to do instead of failing with a cryptic error.
