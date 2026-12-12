@@ -141,3 +141,66 @@ def test_folder_rules_keep_sources_from_the_model(env, monkeypatch):
     assert ask._file_allowed(policy, s, str(s.inbox / "open.txt"))
     assert not ask._file_allowed(policy, s, str(s.inbox / "private" / "salary.txt"))
     assert pol.decide(policy, "openrouter", "m", "private/chat").allowed is False  # a project's chats follow its folder rules
+
+
+def test_move_a_file_into_and_out_of_a_project(web, env):
+    """Moving keeps the file (never deletes it), keeps its job, and the watcher does not run it again."""
+    from m2lab.ledger import Ledger
+    from m2lab.settings import load_settings
+    from m2lab.watcher import Inbox, fingerprint, safe_entries
+
+    s = load_settings()
+    led = Ledger(s.ledger_db)
+    pid = web.post("/api/studio/projects", headers=H, json={"name": "Barents paper"}).get_json()["id"]
+    other = web.post("/api/studio/projects", headers=H, json={"name": "Other"}).get_json()["id"]
+    f = s.inbox / "paper.txt"
+    f.write_text("Cold case: the guillemots of the Barents Sea.")
+    fp = fingerprint(safe_entries(s, f)[0])
+    led.create_job("20261212-150000-paper-abc123", str(f), "paper.txt", fp)
+    led.set_status("20261212-150000-paper-abc123", "queued")
+    jid = "20261212-150000-paper-abc123"
+
+    busy = web.post(f"/api/studio/jobs/{jid}/move", headers=H, json={"project": pid})
+    assert busy.status_code == 409  # still being worked on
+    led.set_status(jid, "done")
+    assert web.post(f"/api/studio/jobs/{jid}/move", json={"project": pid}).status_code == 403  # CSRF header
+
+    r = web.post(f"/api/studio/jobs/{jid}/move", headers=H, json={"project": pid}).get_json()
+    assert r["project"] == pid and not f.exists() and (s.inbox / pid / "paper.txt").is_file()
+    assert [j["id"] for j in web.get(f"/api/studio/jobs?project={pid}").get_json()] == [jid]
+    inbox = Inbox(s, lambda: None, ledger=led)
+    assert inbox.submit(s.inbox / pid / "paper.txt") == jid  # already processed: no second run
+
+    # a name already taken in the target gets a number, nothing is overwritten
+    (s.inbox / other / "paper.txt").write_text("someone else's paper")
+    r = web.post(f"/api/studio/jobs/{jid}/move", headers=H, json={"project": other}).get_json()
+    assert r["name"] == "paper-2.txt" and (s.inbox / other / "paper.txt").read_text() == "someone else's paper"
+
+    # out of every project, back to the inbox
+    r = web.post(f"/api/studio/jobs/{jid}/move", headers=H, json={"project": "all"}).get_json()
+    assert r["project"] == "all" and (s.inbox / "paper-2.txt").is_file()
+    assert web.post(f"/api/studio/jobs/{jid}/move", headers=H, json={"project": "nope"}).status_code == 404
+    assert web.post("/api/studio/jobs/../../etc/move", headers=H, json={"project": pid}).status_code == 404
+
+
+def test_move_refuses_paths_outside_the_inbox(env, tmp_path):
+    from m2lab.projects import Projects
+
+    pr = Projects(env / "outbox" / ".state" / "projects.db", env / "inbox")
+    p = pr.create("Pump")
+    outside = tmp_path / "secret.txt"
+    outside.write_text("x")
+    with pytest.raises(ValueError):
+        pr.move_entry(outside, p["id"])
+    link = env / "inbox" / "link.txt"
+    link.symlink_to(outside)
+    with pytest.raises(ValueError):
+        pr.move_entry(link, p["id"])
+    deep = env / "inbox" / "pkg" / "inner.txt"
+    deep.parent.mkdir()
+    deep.write_text("x")
+    with pytest.raises(ValueError):
+        pr.move_entry(deep, p["id"])  # part of a dropped folder, not a drop of its own
+    with pytest.raises(ValueError):
+        pr.move_entry(env / "inbox" / p["folder"], "all")
+    assert outside.read_text() == "x"

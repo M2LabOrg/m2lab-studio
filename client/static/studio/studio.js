@@ -51,24 +51,52 @@
   const clock = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   const bytes = (n) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
-  /* Safe, tiny markdown: escape first, then add a few tags. */
+  /* Safe, small markdown: escape first, then add a few tags (headings, lists, tables, quotes, links). */
   function md(text, cite) {
     const lines = (cite ? cite(h(text)) : h(text)).split(/\r?\n/);
-    let out = "", inList = false;
+    let out = "", list = null;
     const inline = (s) => s
       .replace(/`([^`]+)`/g, "<code>$1</code>")
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
       .replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>")
+      .replace(/\[([^\]<>]{1,120})\]\((https?:\/\/[^\s()<>"]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
       .replace(/\[(G?\d+)\]/g, '<button class="cite" data-cite="$1" type="button">$1</button>');
-    for (const ln of lines) {
-      const li = ln.match(/^\s*[-*]\s+(.*)$/);
-      if (li) { if (!inList) { out += "<ul>"; inList = true; } out += `<li>${inline(li[1])}</li>`; continue; }
-      if (inList) { out += "</ul>"; inList = false; }
-      const hd = ln.match(/^(#{1,3})\s+(.*)$/);
-      if (hd) out += `<h3>${inline(hd[2])}</h3>`;
-      else if (ln.trim()) out += `<p>${inline(ln)}</p>`;
+    const close = () => { if (list) { out += `</${list}>`; list = null; } };
+    const item = (ln) => /^\s*(?:[-*•]|\d{1,3}[.)])\s+/.exec(ln);
+    const cells = (ln) => ln.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => inline(c.trim()));
+    for (let i = 0; i < lines.length; i++) {
+      const ln = lines[i];
+      if (/^\s*\|.*\|\s*$/.test(ln) && /^\s*\|?\s*:?-{3,}/.test(lines[i + 1] || "")) {
+        close();
+        const head = cells(ln);
+        const rows = [];
+        for (i += 2; i < lines.length && /^\s*\|/.test(lines[i]); i++) rows.push(cells(lines[i]));
+        i--;
+        out += `<div class="md-table"><table><thead><tr>${head.map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+        continue;
+      }
+      const ul = /^(\s*)[-*•]\s+(.*)$/.exec(ln), ol = /^(\s*)(\d{1,3})[.)]\s+(.*)$/.exec(ln);
+      if (ul || ol) {
+        const kind = ul ? "ul" : "ol", sub = (ul || ol)[1].length >= 2;
+        if (list !== kind && !(list && sub)) { close(); out += kind === "ol" && +ol[2] > 1 ? `<ol start="${+ol[2]}">` : `<${kind}>`; list = kind; }
+        out += `<li${sub ? ' class="sub"' : ""}>${inline(ul ? ul[2] : ol[3])}</li>`;
+        continue;
+      }
+      if (!ln.trim()) {  // a blank line inside a list keeps the list going when another item follows
+        if (list) { let k = i + 1; while (k < lines.length && !lines[k].trim()) k++; if (k < lines.length && item(lines[k])) continue; }
+        close();
+        continue;
+      }
+      close();
+      const hd = /^(#{1,4})\s+(.*)$/.exec(ln);
+      if (hd) { out += hd[1].length <= 2 ? `<h3>${inline(hd[2])}</h3>` : `<h4>${inline(hd[2])}</h4>`; continue; }
+      if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(ln)) { out += "<hr>"; continue; }
+      const bq = /^\s*&gt;\s?(.*)$/.exec(ln);
+      if (bq) { out += `<blockquote>${inline(bq[1])}</blockquote>`; continue; }
+      const lead = /^\s*(?:\*\*)?([^*]{2,60}?):(?:\*\*)?\s*$/.exec(ln);  // "Key points:" on its own line
+      out += lead ? `<p class="md-lead">${inline(ln.trim())}</p>` : `<p>${inline(ln)}</p>`;
     }
-    if (inList) out += "</ul>";
+    close();
     return out;
   }
 
@@ -294,6 +322,10 @@
       e.preventDefault(); e.stopPropagation();
       armConfirm(b, "Stop it?", async () => { b.disabled = true; await stopJob(b.dataset.stop); redraw && redraw(); });
     }));
+    $$("[data-move]", root).forEach((b) => b.addEventListener("click", async (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (await moveJob(b.dataset.move, b.dataset.title || "This file", b.dataset.from || "all")) redraw && redraw();
+    }));
     $$("[data-dismiss]", root).forEach((b) => b.addEventListener("click", (e) => {
       e.preventDefault(); e.stopPropagation();
       armConfirm(b, "Dismiss it?", async () => {
@@ -481,7 +513,7 @@
           </span>
           <span class="rj-time">${h(ago(j.updated_at))}</span>
         </a>
-        <span class="rj-acts">${again}${review ? `<button class="btn sm ghost rj-x" type="button" data-dismiss="${h(j.id)}" title="Reject without publishing anything">Dismiss</button><a class="btn sm primary rj-go" href="#/job/${enc(j.id)}">Review</a>` : ""}${askable(j) ? `<a class="btn sm ghost rj-ask" href="#/ask?job=${enc(j.id)}" aria-label="Ask about ${h(d.title)}" title="Ask about this file"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v10H9l-4 4z"/></svg><span>Ask</span></a>` : ""}</span>
+        <span class="rj-acts">${again}${review ? `<button class="btn sm ghost rj-x" type="button" data-dismiss="${h(j.id)}" title="Reject without publishing anything">Dismiss</button><a class="btn sm primary rj-go" href="#/job/${enc(j.id)}">Review</a>` : ""}${!running ? `<button type="button" class="btn sm ghost rj-ask rj-mv" data-move="${h(j.id)}" data-title="${h(d.title)}" data-from="${h(j.project || "all")}" aria-label="Move ${h(d.title)} to a project" title="Move to a project"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h6l2 2h10v10H3z"/><path d="M12 14h6M15 11l3 3-3 3"/></svg><span>Move</span></button>` : ""}${askable(j) ? `<a class="btn sm ghost rj-ask" href="#/ask?job=${enc(j.id)}" aria-label="Ask about ${h(d.title)}" title="Ask about this file"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v10H9l-4 4z"/></svg><span>Ask</span></a>` : ""}</span>
       </li>`;
   }
 
@@ -1123,9 +1155,7 @@
     box.innerHTML = `
       <div class="rd-log" id="rd-log" aria-live="polite">
         ${chat.turns.length ? chat.turns.map((t) => t.role === "user" ? `<div class="msg user">${h(t.text)}</div>`
-          : `<div class="msg bot md rd-ans">${t.pending ? '<p class="muted">Reading the document…</p>' : md(t.text, citeText(js))}
-              ${t.note ? `<p class="tiny muted">${h(t.note)}</p>` : ""}
-              ${(t.sources || []).length ? `<div class="rd-cites"><span class="tiny muted">Sources</span> ${citeChips(js, t.sources.map((x) => x.id))}</div>` : ""}</div>`).join("")
+          : `<div class="msg bot md rd-ans ans">${answerHtml(t, js)}</div>`).join("")
           : `<div class="rd-hello"><p><strong>Ask about ${h(niceName(f ? f.name : js.data.job.name))}</strong></p>
              <p class="st-hint">Answers use only this file and point to the page they came from.</p></div>`}
       </div>
@@ -1853,6 +1883,122 @@
   }
   const richText = (js, text, inert) => citeText(js, inert)(h(text));
 
+  /* ── answers: read like a short article ─────────────────────────────────────
+     Citations become small numbered markers in the text, and the places they point to are listed once,
+     underneath, as "Sources": the document's title, where in it (Page 3 · Box 1) and a short quote.
+     Works for answers about one file (evidence ids such as F1:T27) and about all files (refs such as [2], [G1]). */
+  const marker = (n, label) => `<button type="button" class="cn-n" data-n="${n}" title="${h(label)}" aria-label="Source ${n}: ${h(label)}">${n}</button>`;
+  const markers = (list) => `<sup class="cn">${list.map(([n, l]) => marker(n, l)).join("")}</sup>`;
+  function splitPlace(label) {
+    // "Page 2 · A number of reports and publications were…" is a place plus the start of a passage
+    const m = /^(.*?Page \d+)(?: · (.+))?$/.exec(label || "");
+    if (m && m[2] && (m[2].length > 24 || /…$/.test(m[2]))) return { where: m[1], snippet: m[2] };
+    return { where: label || "Source", snippet: "" };
+  }
+  const shortQuote = (t, n = 180) => { t = String(t || "").replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n).replace(/\s+\S*$/, "") + "…" : t; };
+  function docAnswer(js, text, sources) {
+    const used = [], byPlace = new Map();
+    const num = (id) => {
+      const i = evInfo(js, id);
+      if (!byPlace.has(i.label)) { byPlace.set(i.label, used.length + 1); used.push(i); }
+      return [byPlace.get(i.label), i.label];
+    };
+    const uniq = (xs) => xs.filter((x, k) => xs.findIndex((y) => y[0] === x[0]) === k);
+    const group = new RegExp(`\\s*[(\\[]\\s*(${EV_ID.source}(?:\\s*[,;]\\s*${EV_ID.source})*)\\s*[)\\]]`, "g");
+    const bare = new RegExp(`\\s*\\b(${EV_ID.source})\\b`, "g");
+    const cite = (esc) => esc
+      .replace(group, (_, ids) => markers(uniq(ids.split(/\s*[,;]\s*/).map(num))))
+      .replace(bare, (_, id) => markers([num(id)]));
+    const d = jobDoc(js.data.job, js.data.result);
+    const body = md(withTitle(text, js.data.job, d), cite);
+    if (!used.length) (sources || []).forEach((x) => num(x.id));  // nothing cited inline: list what was read
+    const items = used.map((i, k) => {
+      const p = splitPlace(i.label);
+      const q = shortQuote(i.text || p.snippet || ((sources || []).find((x) => x.id === i.id) || {}).excerpt);
+      return { n: k + 1, ev: i.id, title: p.where, quote: q };
+    });
+    return { body, items };
+  }
+  function filesAnswer(text, sources) {
+    const byRef = new Map((sources || []).map((x) => [String(x.ref), x]));
+    const used = [], byKey = new Map();
+    const fileOf = (where) => String(where || "").split(" (")[0];
+    const jobFor = (name) => name && wsJobs.find((j) => j.name === name || (j.source || "").endsWith("/" + name));
+    const num = (ref) => {
+      const x = byRef.get(ref);
+      if (!x) return null;
+      const key = `${x.label}|${x.where}`;
+      if (!byKey.has(key)) { byKey.set(key, used.length + 1); used.push(x); }
+      return [byKey.get(key), x.ref.startsWith("G") ? x.label : `${docTitle(x.label)}${x.where ? " · " + x.where : ""}`];
+    };
+    const cite = (esc) => esc.replace(/\s*\[((?:G?\d{1,3})(?:\s*[,;]\s*G?\d{1,3})*)\](?!\()/g, (m0, refs) => {
+      const got = refs.split(/\s*[,;]\s*/).map(num).filter(Boolean);
+      return got.length ? markers(got.filter((x, k) => got.findIndex((y) => y[0] === x[0]) === k)) : m0;
+    });
+    let t = String(text || "");
+    (sources || []).forEach((x) => { const f = x.ref.startsWith("G") ? fileOf(x.where) : x.label; if (f && /[._]/.test(f) && f.length > 8) t = t.split(f).join(docTitle(f)); });
+    const body = md(t, cite);
+    const items = used.map((x, k) => {
+      const fact = x.ref.startsWith("G");
+      const file = fact ? fileOf(x.where) : x.label;
+      const j = jobFor(file);
+      const place = fact ? `${docTitle(file)}${/\(([^)]+)\)/.test(x.where || "") ? " · " + /\(([^)]+)\)/.exec(x.where)[1] : ""}`
+        : [docTitle(file), x.where && !/^summary$/i.test(x.where) && !EV_ID.test(x.where) ? x.where : ""].filter(Boolean).join(" · ");
+      return { n: k + 1, href: j ? `#/job/${enc(j.id)}` : "", title: fact ? x.label : place, sub: fact ? place : "", quote: fact ? "" : shortQuote(x.excerpt) };
+    });
+    return { body, items };
+  }
+  function sourcesList(items) {
+    if (!items.length) return "";
+    const li = (x) => {
+      const inner = `<span class="src-n" aria-hidden="true">${x.n}</span><span class="src-t">${h(x.title)}</span>${x.sub ? `<span class="src-s">${h(x.sub)}</span>` : ""}${x.quote ? `<span class="src-q">“${h(x.quote)}”</span>` : ""}`;
+      const tag = x.ev ? `<button type="button" class="src" data-ev="${h(x.ev)}" title="Show it in the document">${inner}</button>`
+        : x.href ? `<a class="src" href="${h(x.href)}" title="Open the file">${inner}</a>` : `<span class="src">${inner}</span>`;
+      return `<li data-n="${x.n}"${x.n > 5 ? ' class="more"' : ""}>${tag}</li>`;
+    };
+    return `<div class="srcs${items.length > 5 ? " folded" : ""}"><p class="srcs-h">Sources</p><ol>${items.map(li).join("")}</ol>
+      ${items.length > 5 ? `<button type="button" class="linkish small srcs-all">Show all ${items.length} sources</button>` : ""}</div>`;
+  }
+  /* One answer: text, sources and a copy button. `js` is set when the answer is about one file. */
+  function answerHtml(t, js) {
+    if (t.pending) return `<p class="muted">${js ? "Reading the document…" : "Looking through your files…"}</p>`;
+    const a = js ? docAnswer(js, t.text, t.sources) : filesAnswer(t.text, t.sources);
+    return `<div class="ans-body">${a.body}</div>
+      ${t.note ? `<p class="small muted ans-note">${h(t.note)}</p>` : ""}
+      ${sourcesList(a.items)}
+      <div class="ans-tools"><button type="button" class="ans-copy" title="Copy the answer and its sources"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg><span>Copy</span></button></div>`;
+  }
+  function answerText(box) {
+    const body = $(".ans-body", box).cloneNode(true);
+    $$(".cn", body).forEach((c) => { c.textContent = $$(".cn-n", c).map((b) => `[${b.dataset.n}]`).join(""); });
+    $$("li", body).forEach((li) => { li.prepend(li.parentElement.tagName === "OL" ? `${[...li.parentElement.children].indexOf(li) + 1}. ` : "- "); });
+    $$("p, li, h3, h4, blockquote, tr", body).forEach((el) => el.append("\n"));
+    let out = body.textContent.replace(/\n{3,}/g, "\n\n").trim();
+    const srcs = $$(".srcs li", box).map((li) => `[${li.dataset.n}] ${[$(".src-t", li), $(".src-s", li), $(".src-q", li)].filter(Boolean).map((e) => e.textContent).join(" · ")}`);
+    if (srcs.length) out += "\n\nSources\n" + srcs.join("\n");
+    return out;
+  }
+  document.addEventListener("click", async (e) => {
+    const n = e.target.closest(".cn-n");
+    if (n) {
+      e.preventDefault(); e.stopPropagation();
+      const box = n.closest(".ans");
+      const li = box && $(`.srcs li[data-n="${n.dataset.n}"]`, box);
+      if (!li) return;
+      li.closest(".srcs").classList.remove("folded");
+      li.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      li.classList.remove("flash"); void li.offsetWidth; li.classList.add("flash");
+      return;
+    }
+    const all = e.target.closest(".srcs-all");
+    if (all) { all.closest(".srcs").classList.remove("folded"); all.remove(); return; }
+    const cp = e.target.closest(".ans-copy");
+    if (cp) {
+      try { await navigator.clipboard.writeText(answerText(cp.closest(".ans"))); $("span", cp).textContent = "Copied"; setTimeout(() => { if (cp.isConnected) $("span", cp).textContent = "Copy"; }, 1600); }
+      catch { toast("Copying is blocked in this browser. Select the text instead."); }
+    }
+  });
+
   function findingsCard(result, js) {
     const order = { critical: 0, major: 1, minor: 2, info: 3 };
     const fs = [...(result.findings || [])].sort((a, b) => order[a.severity] - order[b.severity]);
@@ -2001,24 +2147,72 @@
   const curProject = () => proj.list.find((p) => p.id === proj.id) || proj.list[0] || { id: "all", name: "All files", builtin: true, keep_history: true };
   function setProject(id) { proj.id = id; localStorage.setItem("m2lab.project", id); }
   function projectSelect(id = "proj-sel") {
-    return `<label class="proj-pick"><span class="sr-only">Project</span>
+    return `<div class="proj-row"><label class="proj-pick"><span class="sr-only">Project</span>
       <select id="${id}" aria-label="Project">${proj.list.map((p) => `<option value="${h(p.id)}"${p.id === proj.id ? " selected" : ""}>${h(p.name)}</option>`).join("")}
-        <option value="__new">+ New project…</option></select></label>`;
+        <option value="__new">+ New project…</option></select></label>
+      <button type="button" class="btn sm proj-new" data-newproj title="Start a new project: its own files and chats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>New project</span></button></div>`;
+  }
+  /* Start a project: ask for a name, make its folder, switch to it. Resolves to the project, or null. */
+  async function newProject() {
+    const name = await askText("New project", "Name it after the work, for example “Pump redesign” or “Lisbon trip”. Its files go in a folder of the same name in your inbox, and its chats only look at those files.", "Create project");
+    if (!name) return null;
+    try {
+      const p = await api("/projects", { method: "POST", body: { name } });
+      await loadProjects(); setProject(p.id); proj.justMade = p.id;
+      toast(`Project “${p.name}” created. Add files to it, or drop new ones on the chat.`);
+      return p;
+    } catch (e) { toast(e.message); return null; }
   }
   function bindProjectSelect(sel, onChange) {
     sel.addEventListener("change", async () => {
       if (sel.value === "__new") {
         sel.value = proj.id;
-        const name = await askText("New project", "Name it after the work, for example “Pump redesign” or “Lisbon trip”. Its files go in a folder of the same name in your inbox.", "Create project");
-        if (!name) return;
-        try {
-          const p = await api("/projects", { method: "POST", body: { name } });
-          await loadProjects(); setProject(p.id);
-          toast(`Project “${p.name}” created. Files you add now go to its folder.`);
-        } catch (e) { toast(e.message); return; }
+        if (!(await newProject())) return;
       } else setProject(sel.value);
       onChange();
     });
+    sel.closest(".proj-row")?.querySelector("[data-newproj]")?.addEventListener("click", async () => { if (await newProject()) onChange(); });
+  }
+  /* Move a file into a project, or out of every project. The file is moved, never deleted. */
+  function moveSheet(title, from) {
+    return new Promise((resolve) => {
+      const d = document.createElement("div");
+      d.className = "sheet";
+      const opts = proj.list.map((p) => `<label class="mv-opt${p.id === from ? " now" : ""}"><input type="radio" name="mv" value="${h(p.id)}"${p.id === from ? " disabled" : ""}>
+          <span>${p.builtin ? "No project" : h(p.name)}<small>${p.id === from ? "It is here now" : p.builtin ? "Back to the inbox, outside every project" : ""}</small></span></label>`).join("");
+      d.innerHTML = `<form class="card sheet-card stack" role="dialog" aria-modal="true" aria-labelledby="sheet-h">
+          <h2 id="sheet-h">Move to a project</h2>
+          <p class="small muted">“${h(title)}” moves to the project's folder. Nothing is deleted: its results, review and chats stay as they are.</p>
+          <div class="mv-list" role="radiogroup" aria-labelledby="sheet-h">${opts}
+            <label class="mv-opt"><input type="radio" name="mv" value="__new"><span>New project…<small>Name it on the next step</small></span></label></div>
+          <div class="row"><button class="btn primary" type="submit" disabled>Move file</button><button class="btn ghost" type="button" data-x>Cancel</button></div>
+        </form>`;
+      document.body.appendChild(d);
+      const done = (v) => { d.remove(); resolve(v); };
+      const ok = $("[type=submit]", d);
+      $$("input[name=mv]", d).forEach((r) => r.addEventListener("change", () => { ok.disabled = false; }));
+      $("form", d).addEventListener("submit", async (e) => {
+        e.preventDefault();
+        let to = ($("input[name=mv]:checked", d) || {}).value;
+        if (!to) return;
+        d.hidden = true;
+        if (to === "__new") { const pid = proj.id; const p = await newProject(); setProject(pid); proj.justMade = null; if (!p) { d.hidden = false; return; } to = p.id; }
+        done(to);
+      });
+      $("[data-x]", d).addEventListener("click", () => done(""));
+      d.addEventListener("keydown", (e) => { if (e.key === "Escape") done(""); });
+      ($("input[name=mv]:not([disabled])", d) || ok).focus();
+    });
+  }
+  async function moveJob(id, title, from) {
+    const to = await moveSheet(title, from);
+    if (!to) return false;
+    try {
+      await api(`/jobs/${enc(id)}/move`, { method: "POST", body: { project: to } });
+      const p = proj.list.find((x) => x.id === to);
+      toast(p && !p.builtin ? `Moved to “${p.name}”.` : "Moved out of the project. It is still in your inbox.");
+      return true;
+    } catch (e) { toast(e.message); return false; }
   }
   /* A small in-page prompt (no browser dialogs). Resolves to the text, or "" when cancelled. */
   function askText(title, help, okLabel, value = "") {
@@ -2080,7 +2274,7 @@
             <summary class="ws-h">Chats</summary>
             <label class="ws-temp small"><input type="checkbox" id="ws-temp"${chat.saved ? "" : " checked"}> Temporary chat <span class="muted">(not saved)</span></label>
             <ol class="ws-chats" id="ws-chats"></ol>
-            <details class="ws-pset small"><summary>Project settings</summary><div class="stack" id="ws-pset"></div></details>
+            <details class="ws-pset small" id="ws-psetd"><summary>${curProject().builtin ? "Projects" : "Files and settings"}</summary><div class="stack" id="ws-pset"></div></details>
           </details>
         </aside>
         <section class="ws-main ask-wrap" id="ws-main">
@@ -2112,6 +2306,7 @@
       }
       drawChats();
     });
+    if (proj.justMade === proj.id) { $("#ws-psetd").open = true; $("#ws-hist").open = true; proj.justMade = null; }
     drawProjectSettings();
     drawThread();
     drawChats();
@@ -2216,19 +2411,62 @@
     }));
   }
 
-  function drawProjectSettings() {
+  async function drawProjectSettings() {
     const box = $("#ws-pset");
     if (!box) return;
     const p = curProject();
-    box.innerHTML = `
-      ${p.builtin ? `<p class="muted">“All files” looks at everything in your inbox. Make a project to keep work and chats apart.</p>`
-        : `<p class="muted">Folder: <span class="mono">${h((app.state.settings.inbox_label || app.state.settings.inbox) + "/" + p.folder)}</span></p>`}
-      <label class="ws-temp"><input type="checkbox" id="ws-keep"${p.keep_history ? " checked" : ""}> Save new chats in this project</label>
-      <p class="muted">Chats are kept on this computer only. Turn this off to make every new chat temporary.</p>
-      <div class="row">
-        <button class="btn sm" type="button" id="ws-clear">Delete all chats</button>
-        ${p.builtin ? "" : `<button class="btn sm ghost" type="button" id="ws-rename">Rename</button><button class="btn sm danger" type="button" id="ws-delp">Remove project</button>`}
-      </div>`;
+    let files = [];
+    if (!p.builtin) {
+      try { files = collapseRepeats(await api(`/jobs?limit=200&project=${enc(p.id)}`)).map((g) => g.job); } catch { /* offline */ }
+      if (!box.isConnected) return;
+    }
+    const fileRow = (j) => {
+      const t = docTitle(j.name, j.doc && j.doc.title);
+      const busy = RUNNING.has(j.status);
+      return `<li><a href="#/job/${enc(j.id)}" class="pf-name" title="${h(j.name)}">${h(t)}</a>${busy ? `<span class="muted pf-busy">${h(j.status_text)}</span>` : `
+        <button type="button" class="linkish" data-move="${h(j.id)}" data-title="${h(t)}" data-from="${h(p.id)}">Move</button>
+        <button type="button" class="linkish" data-unlink="${h(j.id)}" aria-label="Remove ${h(t)} from this project">Remove</button>`}</li>`;
+    };
+    box.innerHTML = p.builtin
+      ? `<p class="muted">“All files” looks at everything in your inbox. A project keeps a piece of work apart: its own files, and chats that only look at those files.</p>
+         <button class="btn sm primary" type="button" id="ws-newp"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New project</button>
+         ${proj.list.length > 1 ? `<p class="muted">Your projects: ${proj.list.filter((x) => !x.builtin).map((x) => `<button type="button" class="linkish" data-gop="${h(x.id)}">${h(x.name)}</button>`).join(", ")}</p>` : ""}
+         <label class="ws-temp"><input type="checkbox" id="ws-keep"${p.keep_history ? " checked" : ""}> Save new chats here</label>
+         <div class="row"><button class="btn sm" type="button" id="ws-clear">Delete all chats</button></div>`
+      : `<p class="pf-h">Files in this project <span class="ws-count">${files.length || ""}</span></p>
+         ${files.length ? `<ul class="pf-list">${files.map(fileRow).join("")}</ul>` : `<p class="muted">No files yet. Add some from your inbox, or drop new files on the chat.</p>`}
+         <button class="btn sm" type="button" id="ws-addf"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add files from your inbox</button>
+         <p class="muted">Removing a file only takes it out of the project. It stays in your inbox with its results.</p>
+         <p class="pf-h">Settings</p>
+         <p class="muted">Folder: <span class="mono">${h((app.state.settings.inbox_label || app.state.settings.inbox) + "/" + p.folder)}</span></p>
+         <label class="ws-temp"><input type="checkbox" id="ws-keep"${p.keep_history ? " checked" : ""}> Save new chats in this project</label>
+         <p class="muted">Chats are kept on this computer only. Turn this off to make every new chat temporary.</p>
+         <div class="row">
+           <button class="btn sm" type="button" id="ws-clear">Delete all chats</button>
+           <button class="btn sm ghost" type="button" id="ws-rename">Rename</button><button class="btn sm danger" type="button" id="ws-delp">Remove project</button>
+         </div>`;
+    $("#ws-newp")?.addEventListener("click", async () => { if (await newProject()) render(); });
+    $$("[data-gop]", box).forEach((b) => b.addEventListener("click", () => { setProject(b.dataset.gop); proj.justMade = b.dataset.gop; render(); }));
+    bindStopButtons(box, () => { drawProjectSettings(); drawWork(); });
+    $$("[data-unlink]", box).forEach((b) => b.addEventListener("click", (e) => {
+      e.preventDefault();
+      armConfirm(b, "Remove it?", async () => {
+        b.disabled = true;
+        try { await api(`/jobs/${enc(b.dataset.unlink)}/move`, { method: "POST", body: { project: "all" } }); toast("Removed from the project. The file is still in your inbox."); }
+        catch (err) { toast(err.message); }
+        drawProjectSettings(); drawWork();
+      });
+    }));
+    $("#ws-addf")?.addEventListener("click", async () => {
+      const ids = await pickFiles(p);
+      if (!ids.length) return;
+      let ok = 0;
+      for (const id of ids) {
+        try { await api(`/jobs/${enc(id)}/move`, { method: "POST", body: { project: p.id } }); ok++; } catch (err) { toast(err.message); }
+      }
+      if (ok) toast(`Added ${ok} file${ok > 1 ? "s" : ""} to “${p.name}”.`);
+      drawProjectSettings(); drawWork();
+    });
     $("#ws-keep").addEventListener("change", async (e) => {
       try { await api(`/projects/${enc(p.id)}`, { method: "POST", body: { keep_history: e.target.checked } }); await loadProjects(); toast(e.target.checked ? "New chats will be saved." : "New chats won't be saved."); }
       catch (err) { toast(err.message); }
@@ -2250,6 +2488,34 @@
       if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Click again: chats are deleted, files stay"; return; }
       try { await api(`/projects/${enc(p.id)}`, { method: "DELETE" }); setProject("all"); await loadProjects(); toast("Project removed. Its folder and files are still in your inbox."); render(); }
       catch (err) { toast(err.message); }
+    });
+  }
+  /* Choose files from the inbox (or other projects) to add to this project. Resolves to job ids. */
+  async function pickFiles(p) {
+    let jobs = [];
+    try { jobs = collapseRepeats(await api("/jobs?limit=300")).map((g) => g.job).filter((j) => j.project !== p.id && !RUNNING.has(j.status)); } catch (e) { toast(e.message); return []; }
+    return new Promise((resolve) => {
+      const d = document.createElement("div");
+      d.className = "sheet";
+      const pname = (id) => { const x = proj.list.find((q) => q.id === id); return !x || x.builtin ? "" : x.name; };
+      d.innerHTML = `<form class="card sheet-card stack" role="dialog" aria-modal="true" aria-labelledby="sheet-h">
+          <h2 id="sheet-h">Add files to “${h(p.name)}”</h2>
+          <p class="small muted">The files you pick move into this project. Nothing is copied or deleted, and their results stay.</p>
+          ${jobs.length ? `<input type="search" placeholder="Find a file" aria-label="Find a file" id="pf-q">
+            <ul class="mv-list pf-pick">${jobs.map((j) => `<li><label class="mv-opt"><input type="checkbox" value="${h(j.id)}"><span>${h(docTitle(j.name, j.doc && j.doc.title))}<small>${h([pname(j.project) && "In " + pname(j.project), ago(j.updated_at)].filter(Boolean).join(" · "))}</small></span></label></li>`).join("")}</ul>`
+            : `<p class="muted">Every file is already in this project, or still being worked on. Drop new files on the chat to add them.</p>`}
+          <div class="row"><button class="btn primary" type="submit" disabled>Add to project</button><button class="btn ghost" type="button" data-x>Cancel</button></div>
+        </form>`;
+      document.body.appendChild(d);
+      const done = (v) => { d.remove(); resolve(v); };
+      const ok = $("[type=submit]", d);
+      const picked = () => $$("input[type=checkbox]:checked", d).map((c) => c.value);
+      d.addEventListener("change", () => { const n = picked().length; ok.disabled = !n; ok.textContent = n > 1 ? `Add ${n} files` : "Add to project"; });
+      $("#pf-q", d)?.addEventListener("input", (e) => { const q = e.target.value.toLowerCase(); $$(".pf-pick li", d).forEach((li) => { li.hidden = !li.textContent.toLowerCase().includes(q); }); });
+      $("form", d).addEventListener("submit", (e) => { e.preventDefault(); done(picked()); });
+      $("[data-x]", d).addEventListener("click", () => done([]));
+      d.addEventListener("keydown", (e) => { if (e.key === "Escape") done([]); });
+      ($("#pf-q", d) || ok).focus();
     });
   }
 
@@ -2285,7 +2551,7 @@
         let evs = [];
         try { evs = await api(`/jobs/${enc(j.id)}/events?after=0`); } catch { /* ignore */ }
         detail = `<ol class="ws-evs">${evs.filter((e) => !["step", "recipe"].includes(e.kind)).slice(-5).map((e) => `<li><time>${h(clock(e.ts))}</time> ${h(e.title)}</li>`).join("")}</ol>
-          <a class="btn sm${j.status === "needs_review" ? " primary" : ""}" href="#/job/${enc(j.id)}">${j.status === "needs_review" ? "Review now" : "Open"}</a>`;
+          <div class="ws-jacts"><a class="btn sm${j.status === "needs_review" ? " primary" : ""}" href="#/job/${enc(j.id)}">${j.status === "needs_review" ? "Review now" : "Open"}</a>${RUNNING.has(j.status) ? "" : `<button type="button" class="btn sm ghost" data-move="${h(j.id)}" data-title="${h(docTitle(j.name, j.doc && j.doc.title))}" data-from="${h(j.project || "all")}">Move to project</button>`}</div>`;
       }
       const ask = askable(j) && !opts.activeOnly;
       return `<li class="ws-job${j.status === "needs_review" ? " attention" : ""}${wsOpen.has(j.id) ? " open" : ""}${ask ? " askable" : ""}"${ask ? ` draggable="true" data-dragjob="${h(j.id)}" title="Drag onto the chat to ask about it"` : ""}>
@@ -2312,7 +2578,7 @@
       wsOpen.has(id) ? wsOpen.delete(id) : wsOpen.add(id);
       drawWork(opts);
     }));
-    bindStopButtons(box, () => drawWork(opts));
+    bindStopButtons(box, () => { drawWork(opts); drawProjectSettings(); });
   }
 
   function drawThread() {
@@ -2338,13 +2604,9 @@
     }
     t.innerHTML = chat.turns.map((x, i) => x.role === "user"
       ? `<div class="msg user">${h(x.text)}</div>`
-      : x.job ? `<div class="msg bot md" data-turn="${i}"><p class="tiny muted">About ${h(jobDoc(x.job.data.job, x.job.data.result).title)}</p>${x.pending ? '<p class="muted">Reading the document…</p>' : md(x.text, citeText(x.job))}
-          ${x.note ? `<p class="small muted">${h(x.note)}</p>` : ""}
-          ${(x.sources || []).length ? `<div class="rd-cites"><span class="tiny muted">Sources</span> ${citeChips(x.job, x.sources.map((s2) => s2.id))}</div>` : ""}</div>`
-      : `<div class="msg bot md" data-turn="${i}">${x.pending ? '<p class="muted">Looking through your files…</p>' : md(x.text)}
-          ${x.note ? `<p class="small muted">${h(x.note)}</p>` : ""}
-          ${(x.sources || []).length ? `<details><summary>${x.sources.length} source(s)</summary><ul class="small">${x.sources.map((s) => `<li><span class="cite">${h(s.ref)}</span> ${h(s.label)}${s.where ? ` · <span class="muted">${h(s.where)}</span>` : ""}</li>`).join("")}</ul></details>` : ""}
-          ${(x.suggestions || []).length ? `<div class="next">${x.suggestions.map((s) => `<button class="chip" type="button" data-ask="${h(s)}">${h(s)}</button>`).join("")}</div>` : ""}
+      : `<div class="msg bot md ans" data-turn="${i}">${x.job ? `<p class="ans-about"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7z M14 3v5h5"/></svg>${h(jobDoc(x.job.data.job, x.job.data.result).title)}</p>` : ""}
+          ${answerHtml(x, x.job)}
+          ${!x.pending && (x.suggestions || []).length ? `<div class="next">${x.suggestions.map((s) => `<button class="chip" type="button" data-ask="${h(s)}">${h(s)}</button>`).join("")}</div>` : ""}
         </div>`).join("");
     window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
   }
