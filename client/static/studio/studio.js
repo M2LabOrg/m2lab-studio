@@ -177,7 +177,7 @@
     studioJob = null;
     const r = route();
     $$(".nav, .gear").forEach((a) => a.toggleAttribute("aria-current", false));
-    const navName = r.name === "job" ? "inbox" : r.name;
+    const navName = r.name === "job" ? "inbox" : r.name === "expenses" ? "scan" : r.name;
     $$(`.nav[data-route="${navName}"], .gear[data-route="${navName}"]`).forEach((a) => a.setAttribute("aria-current", "page"));
     try {
       await loadState();
@@ -188,7 +188,7 @@
     if (isPhone()) {
       if (r.name !== "scan") history.replaceState(null, "", "#/scan");
       $$(".nav").forEach((a) => a.toggleAttribute("aria-current", a.dataset.route === "scan"));
-      viewScan();
+      drawScan();
       document.title = `Scan · ${app.state.product}`;
       return;
     }
@@ -197,7 +197,7 @@
     if (!app.state.setup_done && !skipped && r.name !== "settings") return viewSetup();
     const views = { inbox: viewInbox, job: viewJob, scan: viewScan, expenses: viewExpenses, ask: viewAsk, graph: viewGraph, recipes: viewRecipes, settings: viewSettings, projects: viewProjects };
     (views[r.name] || viewInbox)(r);
-    document.title = `${({ job: "Result", inbox: "Inbox" })[r.name] || r.name[0].toUpperCase() + r.name.slice(1)} · ${app.state.product}`;
+    document.title = `${({ job: "Result", inbox: "Inbox", expenses: "Scan" })[r.name] || r.name[0].toUpperCase() + r.name.slice(1)} · ${app.state.product}`;
   }
   window.addEventListener("hashchange", () => { render(); main.focus({ preventScroll: true }); window.scrollTo(0, 0); });
 
@@ -644,48 +644,99 @@
      (page found, flattened, straightened, shadows evened out) and shown back
      before anything is filed. Receipts go to a trip's expense report. */
   const SCAN_KINDS = [
-    ["receipt", "Receipts", "Each photo is one receipt. They go to the trip's expense report after you check them."],
-    ["book", "Book pages", "All pages become one PDF. The text is read on this computer so you can search and ask about it."],
-    ["note", "Notes", "Printed or handwritten notes, whiteboards, letters. All pages become one PDF you can search."],
-    ["document", "Other", "Any other paper document: letters, forms, tickets. All pages become one PDF."],
+    ["receipt", "Receipts", "Each photo is one receipt. They go to the trip's expense report after you check them.", "One per photo, into a trip"],
+    ["book", "Book pages", "All pages become one PDF. The text is read on this computer so you can search and ask about it.", "Pages become one searchable PDF"],
+    ["note", "Notes", "Printed or handwritten notes, whiteboards, letters. All pages become one PDF you can search.", "Handwriting and whiteboards too"],
+    ["document", "Other", "Any other paper document: letters, forms, tickets. All pages become one PDF.", "Letters, forms, tickets"],
   ];
+  const KIND_ICON = {
+    receipt: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>`,
+    book: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5C5.5 4.5 8.5 4.5 12 6.5c3.5-2 6.5-2 9-1v13c-2.5-1-5.5-1-9 1-3.5-2-6.5-2-9-1z"/><path d="M12 6.5v13"/></svg>`,
+    note: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h10l4 4v12H5z"/><path d="M15 4v4h4M8 12h8M8 16h5"/></svg>`,
+    document: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7l8-4 8 4v10l-8 4-8-4z"/><path d="M4 7l8 4 8-4M12 11v10"/></svg>`,
+  };
   const scanState = { kind: localStorage.getItem("m2lab.scan.kind") || "receipt", pages: [], busy: false, sample: 0 };
 
-  function viewScan() {
+  async function viewScan(r) {
+    if (isPhone()) return drawScan();
+    const tab = (r && r.q && r.q.get("tab")) || "";
+    if (tab === "receipts") return viewReceipts();
+    try { await loadProjects(); } catch { /* the picker falls back to the Inbox */ }
+    drawScan();
+  }
+
+  function scanTabs(which, trips) {
+    if (isPhone()) return "";
+    return `<div class="seg sc-tabs" role="tablist" aria-label="Scan or receipts">
+      <a role="tab" href="#/scan" aria-selected="${which === "scan"}">Scan</a>
+      <a role="tab" href="#/scan?tab=receipts" aria-selected="${which === "receipts"}">Receipts${trips ? ` <span class="sc-count">${trips}</span>` : ""}</a></div>`;
+  }
+
+  function drawScan() {
     const st = scanState;
     const sc = app.state.scan || { ocr: false, trips: [] };
     const trip = localStorage.getItem("m2lab.scan.trip") || "";
     const kindInfo = SCAN_KINDS.find(([k]) => k === st.kind) || SCAN_KINDS[0];
+    const phone = isPhone();
+    const where = localStorage.getItem("m2lab.scan.project") || "all";
+    const projOpts = (proj.list || []).filter((p) => p.id);
     main.innerHTML = `
-      <h1>Scan</h1>
-      <p class="lede">${isPhone()
-        ? `Snap receipts, book pages or notes. They go to the computer that runs ${h(app.state.product)}, which reads and files them. Check the results there.`
-        : `Snap receipts, book pages or notes with your phone. ${h(app.state.product)} flattens each page, reads it on this computer and files it. <button type="button" class="pair-link" data-pair>${PHONE_ICON}<span>Use your phone</span></button>`}</p>
-      <div class="seg scan-kinds" role="group" aria-label="What are you scanning?">${SCAN_KINDS.map(([k, l]) => `<button type="button" data-kind="${k}" aria-pressed="${k === st.kind}">${h(l)}</button>`).join("")}</div>
-      <p class="small muted scan-about">${h(kindInfo[2])}</p>
-      <div class="scan-meta">
-        ${st.kind === "receipt"
-          ? `<label class="field">Trip<input type="text" id="scan-group" list="trips" value="${h(trip)}" placeholder="e.g. Lisbon, December" maxlength="80" autocomplete="off"></label>
-             <datalist id="trips">${(sc.trips || []).map((t) => `<option value="${h(t.name)}">`).join("")}</datalist>`
-          : `<label class="field">Title<input type="text" id="scan-group" value="" placeholder="${st.kind === "book" ? "e.g. Thinking in Systems, ch. 2" : "e.g. Workshop notes"}" maxlength="80" autocomplete="off"></label>`}
+      <div class="sc-head">
+        <div><h1>Scan</h1>
+          <p class="lede">${phone
+            ? `Snap receipts, book pages or notes. They go to the computer that runs ${h(app.state.product)}, which reads and files them. Check the results there.`
+            : `Paper in, searchable files out. ${h(app.state.product)} flattens each page, reads it on this computer and files it. <button type="button" class="pair-link" data-pair>${PHONE_ICON}<span>Use your phone</span></button>`}</p></div>
+        ${scanTabs("scan", (sc.trips || []).length)}
       </div>
-      <div class="scan-shoot">
-        <label class="btn primary scan-cam"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
-          <span>${st.pages.length ? "Take another" : "Take a photo"}</span><input type="file" id="scan-cam" accept="image/*" capture="environment" class="sr-only"></label>
-        <label class="btn">From photos<input type="file" id="scan-lib" accept="image/*" multiple class="sr-only"></label>
-        ${st.kind === "receipt" ? `<button class="btn ghost sm" type="button" id="scan-sample">Try a sample receipt</button>` : ""}
-      </div>
-      ${sc.ocr || isPhone() ? "" : `<p class="small muted">Text in photos is read by your AI model. To read it on this computer instead, install the scan extra (see Settings).</p>`}
-      <ol class="scan-pages" id="scan-pages" aria-live="polite"></ol>
-      <div class="scan-go" id="scan-go"></div>
-      <h2 class="scan-h">${isPhone() ? "Sent from this phone" : "Recent scans"}</h2>
-      <div class="jobs" id="scan-jobs"></div>`;
-    $$("[data-kind]").forEach((b) => b.addEventListener("click", () => {
-      st.kind = b.dataset.kind; localStorage.setItem("m2lab.scan.kind", st.kind); viewScan();
+      <div class="sc-grid">
+        <div class="sc-main">
+          <div class="sc-kinds" role="radiogroup" aria-label="What are you scanning?">${SCAN_KINDS.map(([k, l, , short]) => `
+            <button type="button" class="sc-kind" role="radio" data-kind="${k}" aria-checked="${k === st.kind}">
+              <span class="sc-kind-i">${KIND_ICON[k]}</span><span class="sc-kind-t"><strong>${h(l)}</strong><small>${h(short)}</small></span></button>`).join("")}</div>
+          <div class="sc-drop" id="sc-drop">
+            <div class="sc-drop-art" aria-hidden="true">${KIND_ICON[st.kind]}</div>
+            <p class="sc-drop-h">${phone ? "Point, shoot, done." : "Drop photos here"}</p>
+            <p class="small muted sc-drop-sub">${h(kindInfo[2])}</p>
+            <div class="scan-shoot">
+              <label class="btn primary scan-cam"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+                <span>${st.pages.length ? "Take another" : "Take a photo"}</span><input type="file" id="scan-cam" accept="image/*" capture="environment" class="sr-only"></label>
+              <label class="btn">From photos<input type="file" id="scan-lib" accept="image/*" multiple class="sr-only"></label>
+              ${st.kind === "receipt" ? `<button class="btn ghost sm" type="button" id="scan-sample">Try a sample receipt</button>` : ""}
+            </div>
+          </div>
+          <ol class="scan-pages" id="scan-pages" aria-live="polite"></ol>
+          <div class="scan-go" id="scan-go"></div>
+        </div>
+        <aside class="sc-side">
+          <div class="card sc-where">
+            <h2 class="sc-side-h">Where it goes</h2>
+            ${phone ? `<p class="small muted">Into the Inbox on the computer. You choose the project there.</p>`
+              : `<label class="field">Project<select id="scan-proj">${projOpts.map((p) => `<option value="${h(p.id)}"${p.id === where ? " selected" : ""}>${p.builtin ? "Inbox (no project)" : h(p.name)}</option>`).join("")}</select></label>`}
+            ${st.kind === "receipt"
+              ? `<label class="field">Trip<input type="text" id="scan-group" list="trips" value="${h(trip)}" placeholder="e.g. Lisbon, December" maxlength="80" autocomplete="off"></label>
+                 <datalist id="trips">${(sc.trips || []).map((t) => `<option value="${h(t.name)}">`).join("")}</datalist>
+                 <p class="small muted">Receipts land in the trip's expense report after you check them.</p>`
+              : `<label class="field">Title<input type="text" id="scan-group" value="" placeholder="${st.kind === "book" ? "e.g. Thinking in Systems, ch. 2" : "e.g. Workshop notes"}" maxlength="80" autocomplete="off"></label>`}
+            ${sc.ocr || phone ? "" : `<p class="small muted">Text in photos is read by your AI model. To read it on this computer instead, install the scan extra (see Settings).</p>`}
+          </div>
+          <div class="sc-recent">
+            <h2 class="sc-side-h">${phone ? "Sent from this phone" : "Recent scans"}</h2>
+            <div class="jobs" id="scan-jobs"></div>
+          </div>
+        </aside>
+      </div>`;
+    $$(".sc-kind").forEach((b) => b.addEventListener("click", () => {
+      st.kind = b.dataset.kind; localStorage.setItem("m2lab.scan.kind", st.kind); drawScan();
     }));
     $("#scan-group").addEventListener("change", (e) => { if (st.kind === "receipt") localStorage.setItem("m2lab.scan.trip", e.target.value.trim()); });
+    $("#scan-group").addEventListener("input", () => drawPages());
+    $("#scan-proj")?.addEventListener("change", (e) => { localStorage.setItem("m2lab.scan.project", e.target.value); drawPages(); });
     $("#scan-cam").addEventListener("change", (e) => addPhotos(Array.from(e.target.files)));
     $("#scan-lib").addEventListener("change", (e) => addPhotos(Array.from(e.target.files)));
+    const drop = $("#sc-drop");
+    ["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+    ["dragleave", "drop"].forEach((t) => drop.addEventListener(t, () => drop.classList.remove("over")));
+    drop.addEventListener("drop", (e) => { e.preventDefault(); addPhotos(Array.from(e.dataTransfer.files || [])); });
     $("#scan-sample")?.addEventListener("click", async () => {
       const n = st.sample++ % 3;
       const r = await fetch(`/api/studio/scan/sample-photos/${n}`, { credentials: "same-origin" });
@@ -755,13 +806,15 @@
     const go = $("#scan-go");
     const ready = st.pages.filter((p) => p.state === "ready").length;
     const n = st.pages.length;
-    const label = st.kind === "receipt"
+    const pSel = $("#scan-proj");
+    const pName = pSel && pSel.value !== "all" ? pSel.selectedOptions[0].textContent : "";
+    const label = (st.kind === "receipt"
       ? `Add ${n} receipt${n === 1 ? "" : "s"}` + (($("#scan-group")?.value || "").trim() ? ` to ${($("#scan-group").value || "").trim()}` : "")
-      : `Save ${n} page${n === 1 ? "" : "s"} as one PDF`;
+      : `Save ${n} page${n === 1 ? "" : "s"} as one PDF`) + (pName ? ` in ${pName}` : "");
     go.innerHTML = n ? `<button class="btn primary" id="scan-send" type="button"${ready < n || st.busy ? " disabled" : ""}>${h(label)}</button>
       <button class="btn ghost" id="scan-clear" type="button">Start over</button>` : "";
     $("#scan-send")?.addEventListener("click", sendScan);
-    $("#scan-clear")?.addEventListener("click", () => { st.pages = []; viewScan(); });
+    $("#scan-clear")?.addEventListener("click", () => { st.pages = []; drawScan(); });
     const cam = $(".scan-cam span");
     if (cam) cam.textContent = n ? "Take another" : "Take a photo";
   }
@@ -787,6 +840,8 @@
     const fd = new FormData();
     fd.append("kind", st.kind);
     fd.append(st.kind === "receipt" ? "trip" : "title", group);
+    const pid = $("#scan-proj")?.value;
+    if (pid && pid !== "all") fd.append("project", pid);
     const allCleaned = st.pages.every((p) => p.cleaned && !p.useOriginal);
     fd.append("cleaned", allCleaned ? "1" : "0");
     for (const [i, p] of st.pages.entries()) {
@@ -803,7 +858,7 @@
       if (!r.ocr && app.state.settings && app.state.settings.provider === "none") setTimeout(() => toast("No OCR or AI model is set up, so the text can't be read yet."), 3300);
     } catch (e) { toast(e.message); }
     st.busy = false;
-    viewScan();
+    drawScan();
   }
 
   // A paired phone cannot list jobs (results stay on the computer), so it keeps
@@ -838,19 +893,35 @@
 
   async function viewExpenses(r) {
     if (r.arg) return viewTrip(r.arg);
+    history.replaceState(null, "", "#/scan?tab=receipts");  // Expenses now lives inside Scan
+    return viewReceipts();
+  }
+
+  async function viewReceipts() {
     let data;
-    try { data = await api("/expenses"); } catch (e) { main.innerHTML = `<div class="empty"><h1>Expenses</h1><p>${h(e.message)}</p></div>`; return; }
+    try { data = await api("/expenses"); } catch (e) { main.innerHTML = `<div class="empty"><h1>Receipts</h1><p>${h(e.message)}</p></div>`; return; }
+    const unchecked = data.trips.reduce((n, t) => n + (t.unreviewed || 0), 0);
     main.innerHTML = `
-      <h1>Expenses</h1>
-      <p class="lede">Receipts you scan go into a trip. Check them, then download the report as Excel or CSV. <button type="button" class="pair-link" data-pair>${PHONE_ICON}<span>Use your phone</span></button></p>
-      ${data.trips.length ? `<div class="cards">${data.trips.map((t) => `
-        <a class="card trip" href="#/expenses/${enc(t.slug)}">
+      <div class="sc-head">
+        <div><h1>Scan</h1>
+          <p class="lede">Receipts you scan go into a trip. Check them, then download the report as Excel or CSV. <button type="button" class="pair-link" data-pair>${PHONE_ICON}<span>Use your phone</span></button></p></div>
+        ${scanTabs("receipts", data.trips.length)}
+      </div>
+      ${data.trips.length ? `
+      <div class="sc-rc-bar"><p class="small muted">${data.trips.length} trip${data.trips.length === 1 ? "" : "s"} · ${data.trips.reduce((n, t) => n + t.count, 0)} receipts${unchecked ? ` · <span class="chip warn sm">${unchecked} to check</span>` : ""}</p>
+        <a class="btn primary sm" href="#/scan">${KIND_ICON.receipt}<span>Scan a receipt</span></a></div>
+      <div class="sc-trips">${data.trips.map((t) => `
+        <a class="card sc-trip" href="#/expenses/${enc(t.slug)}">
+          <span class="sc-trip-i" aria-hidden="true">${KIND_ICON.receipt}</span>
           <h3>${h(t.name)}</h3>
-          <p class="trip-total">${h(t.home_total != null ? `${money(t.home_total)} ${t.home_currency}` : totalsText(t.totals))}</p>
-          <p class="small muted">${t.count} receipt${t.count === 1 ? "" : "s"}${t.first ? ` · ${h(t.first)}${t.last !== t.first ? ` to ${h(t.last)}` : ""}` : ""}${t.unreviewed ? ` · ${t.unreviewed} not checked` : ""}</p>
+          <p class="sc-trip-total">${h(t.home_total != null ? `${money(t.home_total)} ${t.home_currency}` : totalsText(t.totals))}</p>
+          <p class="small muted">${t.count} receipt${t.count === 1 ? "" : "s"}${t.first ? ` · ${h(t.first)}${t.last !== t.first ? ` to ${h(t.last)}` : ""}` : ""}</p>
+          ${t.unreviewed ? `<span class="chip warn sm">${t.unreviewed} not checked</span>` : `<span class="chip ok sm">All checked</span>`}
         </a>`).join("")}</div>`
-      : `<div class="empty card"><h2>No receipts yet</h2><p>Scan a receipt with your phone and it shows up here after you check it.</p>
-          <p><a class="btn primary" href="#/scan">Scan a receipt</a> <button class="btn" type="button" id="try-r">Try sample receipts</button></p></div>`}`;
+      : `<div class="sc-empty card">
+          <div class="sc-drop-art" aria-hidden="true">${KIND_ICON.receipt}</div>
+          <h2>No receipts yet</h2><p class="muted">Snap a receipt and it lands in a trip, ready for an expense report in Excel or CSV.</p>
+          <p class="row sc-empty-go"><a class="btn primary" href="#/scan">Scan a receipt</a> <button class="btn" type="button" id="try-r">Try sample receipts</button></p></div>`}`;
     $("#try-r")?.addEventListener("click", async (ev) => {
       ev.target.disabled = true;
       try { await api("/samples", { method: "POST", body: { set: "receipts" } }); toast("Three sample receipts from a Lisbon trip were added. Check them in the Inbox."); location.hash = "#/inbox"; }
@@ -861,13 +932,13 @@
   async function viewTrip(slug) {
     let t;
     try { t = await api(`/expenses/${enc(slug)}`); } catch (e) {
-      main.innerHTML = `<a class="back" href="#/expenses">← Expenses</a><div class="empty"><h1>Not found</h1><p>${h(e.message)}</p></div>`; return;
+      main.innerHTML = `<a class="back" href="#/scan?tab=receipts">← Receipts</a><div class="empty"><h1>Not found</h1><p>${h(e.message)}</p></div>`; return;
     }
     const curs = Object.keys(t.totals).filter((c) => c !== "?");
     const base = `/api/studio/expenses/${enc(slug)}/download/`;
     const home = t.home_currency || (curs.length === 1 ? curs[0] : "");
     main.innerHTML = `
-      <a class="back" href="#/expenses">← Expenses</a>
+      <a class="back" href="#/scan?tab=receipts">← Receipts</a>
       <h1>${h(t.name)}</h1>
       <p class="row muted"><span>${t.count} receipt${t.count === 1 ? "" : "s"}${t.first ? ` · ${h(t.first)}${t.last !== t.first ? ` to ${h(t.last)}` : ""}` : ""}</span>
         ${t.unreviewed ? `<span class="chip warn">${t.unreviewed} not checked by you</span>` : `<span class="chip ok">All checked</span>`}</p>

@@ -1379,7 +1379,9 @@ def scan_file():
     """File scanned pages: each receipt becomes its own file; book pages and notes become one PDF.
 
     Pages are re-encoded here (drops EXIF and GPS location). ``cleaned=1`` means the phone already sent
-    pages from /scan/clean; otherwise they are cleaned now.
+    pages from /scan/clean; otherwise they are cleaned now. ``project`` files the scan into that
+    project's folder; only the computer may choose it. A paired phone always files into the inbox,
+    so a lost phone cannot steer files anywhere.
     """
     from m2lab import expenses as exp
     from m2lab import scan
@@ -1417,12 +1419,22 @@ def scan_file():
         name = f"{kind}--{group}--{stamp}.pdf"
         out.append((staging / f"{secrets.token_hex(6)}-{name}", name))
         out[0][0].write_bytes(scan.to_pdf(pages))
+    where = s.inbox
+    pid = request.form.get("project", "")
+    if pid and pid != "all" and access_level() != "phone":
+        p = projects().get(pid)
+        if not p:
+            return jsonify({"error": "That project no longer exists."}), 400
+        try:
+            where = projects().folder_path(p.get("folder") or "")
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
     saved = []
     for tmp, name in out:  # move in only once written: the watcher sees complete files
-        s.inbox.mkdir(parents=True, exist_ok=True)
-        dest, i = s.inbox / name, 2
+        where.mkdir(parents=True, exist_ok=True)
+        dest, i = where / name, 2
         while dest.exists() or dest.is_symlink():  # two scans in the same second: never replace the first
-            dest = s.inbox / f"{Path(name).stem}-{i}{Path(name).suffix}"
+            dest = where / f"{Path(name).stem}-{i}{Path(name).suffix}"
             i += 1
         _move_into(tmp, dest)
         saved.append(dest.name)
