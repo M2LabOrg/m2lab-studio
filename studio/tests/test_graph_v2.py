@@ -285,3 +285,13 @@ def test_pages_grow_and_kinds_have_all_and_none():
     # styles other features rely on must not be lost again in a rewrite
     for rule in (".pair-link {", ".pair-code svg", ".pair-phones li", ".g-search:focus-within", ".g-chips-all"):
         assert rule in css, rule
+
+
+def test_recipes_page_is_friendly():
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[2] / "client" / "static" / "studio" / "studio.js").read_text()
+    for bit in ('class="card rc-hero" id="draft-form"', "function patternWords", 'class="rc-flow"', 'class="rc-tl"',
+                'class="rc-who"', "Uses your AI model", '/rerun`, { method: "POST", body: { recipe_id: recipe.id } }',
+                "Advanced: which files use it"):
+        assert bit in src, bit
