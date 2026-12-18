@@ -9,7 +9,7 @@
 
 [![Watch the M2Lab Studio demo (5 minutes, with captions)](docs/assets/studio-demo-video.png)](https://youtu.be/tYnpy5XgUF4)
 
-<sub>Watch the 4-minute demo, with captions: forecasting, engineering drawings, review and approval, then receipts and handwritten notes scanned from a phone. The sample files are fictitious.</sub>
+<sub>Watch the 5-minute demo, with captions: forecasting, engineering drawings, review and approval, then receipts and handwritten notes scanned from a phone. The sample files are fictitious.</sub>
 
 **[Try it live at m2lab.io/studio](https://www.m2lab.io/studio)**: a demo in your browser with sample files, nothing to install.
 
