@@ -84,3 +84,7 @@ the facts are given to the model as numbered citations `[G1]`. The read-only
 
 OpenRouter (your key), Ollama, any OpenAI-compatible server, or none. Set them in the
 first-run screen or **Settings → Model**, and use **Test connection**.
+
+## Backup
+
+Settings → Backup (or `m2lab backup` and `m2lab restore`) saves and restores all of Studio's data, never the API key. See [backup.md](backup.md).

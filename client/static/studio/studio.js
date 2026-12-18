@@ -4304,6 +4304,9 @@
       <h2>Lessons from your edits</h2>
       <div class="card stack" id="lessons">${lessonsCard(ldata)}</div>
 
+      <h2 id="backup">Backup</h2>
+      <div class="card stack" id="backup-card"><p class="small muted">Looking for backups…</p></div>
+
       <h2>Privacy and safety policy</h2>
       <div class="card stack">
         <p class="small muted">Every AI call, from the agent and from chat, passes this policy first. Saved in <span class="mono">${h(pdata.path)}</span>.</p>
@@ -4381,6 +4384,7 @@
       catch (e) { toast(e.message); }
     });
     bindLessons(ldata);
+    drawBackup();
     drawSpendCard();
     if (route().q.get("spend")) setTimeout(() => $("#spending")?.scrollIntoView({ block: "start" }), 50);
     let mode = p.mode;
@@ -4481,6 +4485,48 @@
     $("#lessons-clear")?.addEventListener("click", async () => {
       try { await api("/lessons", { method: "DELETE" }); toast("All lessons deleted."); await redraw(); }
       catch (e) { toast(e.message); }
+    });
+  }
+
+  // ── backup and restore (this computer's owner only) ────────────────────────
+  async function drawBackup() {
+    const box = $("#backup-card");
+    if (!box) return;
+    let d;
+    try { d = await api("/backups"); }
+    catch { box.innerHTML = `<p class="small muted">Backups are made from this computer's own browser.</p>`; return; }
+    const size = (n) => n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
+    const when = (n) => n.replace(/^m2lab-backup-(\d{4}-\d{2}-\d{2})-(\d{2})(\d{2})\d{2}.*$/, "$1 $2:$3");
+    box.innerHTML = `
+      <p class="small muted">One zip with your jobs, projects and chats, lessons, recipes, receipts, the knowledge base and graph,
+        settings and policy, and the reports in the outbox. Never your API key or phone pairings. Your original files stay in the inbox.</p>
+      <div class="row"><button class="btn primary" id="bk-make" type="button">Make a backup now</button>
+        <label class="small"><input type="checkbox" id="bk-out" checked> Include reports and Excel files</label></div>
+      ${d.backups.length ? `<ul class="plain small">${d.backups.map((b) => `<li class="row"><span>${h(when(b.name))}${b.name.includes("before-restore") ? " (saved before a restore)" : ""} · ${size(b.bytes)}</span>
+          <a class="btn sm ghost" href="/api/studio/backups/${enc(b.name)}" download>Download</a></li>`).join("")}</ul>` : ""}
+      <p class="small muted">Saved in <span class="mono">${h(d.folder)}</span>. Copy them somewhere safe, like iCloud Drive or a USB disk.</p>
+      <h3 class="small">Restore</h3>
+      ${d.pending ? `<p class="small"><strong>A backup from ${h(d.pending.created || "?")} will be restored the next time Studio starts.</strong>
+          <button class="btn sm ghost" type="button" id="bk-cancel">Cancel the restore</button></p>`
+        : `<p class="small muted">Choose a backup zip. It is checked now and put back when Studio next starts; what is here now is saved first. Your API key and inbox folder stay as they are.</p>
+          <div class="row"><input type="file" id="bk-file" accept=".zip,application/zip"><button class="btn sm" type="button" id="bk-restore">Restore at next start</button></div>`}`;
+    $("#bk-make").addEventListener("click", async (ev) => {
+      const btn = ev.currentTarget;
+      btn.disabled = true; btn.textContent = "Making the backup…";
+      try { const r = await api("/backups", { method: "POST", body: { outputs: $("#bk-out").checked } }); toast(`Backup saved (${size(r.bytes)}).`); await drawBackup(); }
+      catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "Make a backup now"; }
+    });
+    $("#bk-cancel")?.addEventListener("click", async () => {
+      try { await api("/restore", { method: "DELETE" }); toast("Restore cancelled."); await drawBackup(); }
+      catch (e) { toast(e.message); }
+    });
+    $("#bk-restore")?.addEventListener("click", async () => {
+      const f = $("#bk-file").files[0];
+      if (!f) { toast("Choose a backup zip first."); return; }
+      const fd = new FormData();
+      fd.append("file", f);
+      try { const r = await api("/restore", { method: "POST", body: fd }); toast(`Checked: ${r.files} files. Restart Studio to put them back.`, 5000); await drawBackup(); }
+      catch (e) { toast(e.message, 5000); }
     });
   }
 

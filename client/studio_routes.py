@@ -1823,6 +1823,75 @@ def pairing_unpair_all():
     return jsonify({"ok": True, "removed": n, "code": _pairing_code() if pairing_required() else None})
 
 
+# ── backup and restore (owner only) ─────────────────────────────────────────
+BACKUP_NAME = re.compile(r"m2lab-backup-[0-9-]{17}(-before-restore)?\.zip")
+
+
+def _backup_list() -> list[dict]:
+    folder = S().outbox / "backups"
+    items = sorted(folder.glob("m2lab-backup-*.zip"), reverse=True) if folder.exists() else []
+    return [{"name": p.name, "bytes": p.stat().st_size, "ts": p.stat().st_mtime} for p in items if BACKUP_NAME.fullmatch(p.name)][:20]
+
+
+@bp.route("/api/studio/backups")
+def backups_list():
+    from m2lab import backup
+
+    _owner_only()
+    pend = backup.pending(S())
+    return jsonify({"backups": _backup_list(), "folder": str(S().outbox / "backups"),
+                    "pending": {"created": pend.get("created"), "files": len(pend.get("files", []))} if pend else None})
+
+
+@bp.route("/api/studio/backups", methods=["POST"])
+def backups_create():
+    from m2lab import backup
+
+    _owner_only()
+    data = request.get_json(force=True, silent=True) or {}
+    path = backup.create(S(), include_outputs=data.get("outputs", True) is not False)
+    return jsonify({"ok": True, "name": path.name, "bytes": path.stat().st_size})
+
+
+@bp.route("/api/studio/backups/<name>")
+def backups_download(name: str):
+    _owner_only()
+    if not BACKUP_NAME.fullmatch(name):
+        abort(404)
+    return send_from_directory(S().outbox / "backups", name, as_attachment=True, mimetype="application/zip")
+
+
+@bp.route("/api/studio/restore", methods=["POST"])
+def restore_stage():
+    """Check an uploaded backup now; it is put back the next time Studio starts, before any job runs."""
+    import tempfile
+
+    from m2lab import backup
+
+    _owner_only()
+    f = request.files.get("file")
+    if not f:
+        return jsonify({"error": "Choose a backup zip first."}), 400
+    fd, tmp = tempfile.mkstemp(suffix=".zip")
+    os.close(fd)
+    try:
+        f.save(tmp)
+        manifest = backup.stage(S(), Path(tmp))
+    except backup.BackupError as exc:
+        return jsonify({"error": str(exc)}), 400
+    finally:
+        os.unlink(tmp)
+    return jsonify({"ok": True, "created": manifest.get("created"), "files": len(manifest.get("files", []))})
+
+
+@bp.route("/api/studio/restore", methods=["DELETE"])
+def restore_cancel():
+    from m2lab import backup
+
+    _owner_only()
+    return jsonify({"ok": True, "cancelled": backup.cancel_pending(S())})
+
+
 # ── background inbox worker (one process = one command to run everything) ─
 _inbox_ref = None
 
@@ -1852,8 +1921,24 @@ def start_watcher() -> bool:
     return True
 
 
+def apply_pending_restore() -> None:
+    """A restore chosen in Settings is applied here, at start-up, before anything opens the databases."""
+    from m2lab import backup
+
+    try:
+        done = backup.apply_pending(S())
+    except Exception as exc:  # never stop Studio from starting; the backup is kept in outbox/backups
+        log.error("Restoring the backup failed: %s. The backup is kept in the outbox's backups folder.", exc)
+        return
+    if done:
+        log.info("Restored %s files from the backup of %s. The data from before is saved in %s",
+                 done["restored"], done["created"], done["safety_backup"])
+
+
 def register(app) -> None:
     app.register_blueprint(bp)
+    if os.environ.get("FLASK_DEBUG", "0") != "1" or os.environ.get("WERKZEUG_RUN_MAIN") == "true":
+        apply_pending_restore()
     # With the debug reloader, only the child process (WERKZEUG_RUN_MAIN) runs the worker.
     if os.environ.get("FLASK_DEBUG", "0") == "1" and os.environ.get("WERKZEUG_RUN_MAIN") != "true":
         return

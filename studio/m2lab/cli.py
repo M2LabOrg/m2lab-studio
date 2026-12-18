@@ -291,6 +291,50 @@ def cmd_doctor(args) -> int:
     return 0 if ok else 1
 
 
+def _human_bytes(n: int) -> str:
+    for unit in ("bytes", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "bytes" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} GB"
+
+
+def cmd_backup(args) -> int:
+    from . import backup
+
+    s = load_settings(outbox=args.outbox)
+    path = backup.create(s, Path(args.to).expanduser() if args.to else None, include_outputs=not args.no_outputs)
+    print(f"Backup saved: {path} ({_human_bytes(path.stat().st_size)})")
+    print("It holds jobs, projects, lessons, recipes, receipts, the knowledge base and graph, settings and policy"
+          + ("" if args.no_outputs else ", and the results in the outbox") + ". Never the API key or phone pairings.")
+    return 0
+
+
+def cmd_restore(args) -> int:
+    from . import backup
+
+    s = load_settings(outbox=args.outbox)
+    try:
+        m = backup.inspect(Path(args.zip).expanduser())
+    except backup.BackupError as exc:
+        print(f"Not restored: {exc}")
+        return 1
+    print(f"Backup from {m.get('created')}: {len(m['files'])} files, {_human_bytes(m['total_bytes'])}.")
+    print("Stop Studio first (Ctrl+C in its window, or make stop) so nothing is writing while files are replaced.")
+    if not args.yes:
+        if input("Replace this computer's Studio data with the backup? A backup of the current data is saved first. [y/N] ").strip().lower() not in {"y", "yes"}:
+            print("Nothing changed.")
+            return 1
+    try:
+        done = backup.restore(s, Path(args.zip).expanduser())
+    except backup.BackupError as exc:
+        print(f"Not restored: {exc}")
+        return 1
+    print(f"Restored {done['restored']} files." + (f" The data from before is saved in {done['safety_backup']}." if done["safety_backup"] else ""))
+    print("Your API key and inbox folder on this computer were kept. Start Studio again.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="m2lab", description=f"{PRODUCT_NAME}: drop files, get answers.")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -341,6 +385,16 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--explain", action="store_true", help="Let the configured model rewrite the summary (via the policy gateway)")
     f.add_argument("--out", help="Output folder")
     f.set_defaults(fn=cmd_forecast)
+    b = sub.add_parser("backup", help="Save jobs, projects, lessons, graph and settings to a dated zip (never the API key)")
+    b.add_argument("--outbox")
+    b.add_argument("--to", help="Folder for the zip (default: outbox/backups)")
+    b.add_argument("--no-outputs", action="store_true", help="Leave out the reports and Excel files in the outbox")
+    b.set_defaults(fn=cmd_backup)
+    rs = sub.add_parser("restore", help="Put a backup zip back (stop Studio first)")
+    rs.add_argument("zip")
+    rs.add_argument("--outbox")
+    rs.add_argument("--yes", action="store_true", help="Do not ask before replacing")
+    rs.set_defaults(fn=cmd_restore)
     dr = sub.add_parser("doctor", help="Check the setup")
     common(dr)
     dr.set_defaults(fn=cmd_doctor)
