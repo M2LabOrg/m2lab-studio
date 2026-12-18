@@ -23,6 +23,16 @@ from . import policy as pol
 from .settings import PRODUCT_NAME, Settings
 
 
+def model_timeout_s() -> float:
+    """Seconds to wait for one model reply before retrying (M2LAB_MODEL_TIMEOUT_S, default 45)."""
+    import os
+
+    try:
+        return max(5.0, float(os.environ.get("M2LAB_MODEL_TIMEOUT_S", "45")))
+    except ValueError:
+        return 45.0
+
+
 def make_model(settings: Settings, policy: dict, max_tokens: int | None = None, reasoning: dict | None = None):
     """``reasoning`` (OpenRouter only), e.g. {"effort": "low"}: thinking models spend output tokens
     on reasoning first, so a short budget can leave no room for the answer itself."""
@@ -40,7 +50,10 @@ def make_model(settings: Settings, policy: dict, max_tokens: int | None = None, 
             openrouter_provider=pol.openrouter_provider_prefs(policy),
             max_tokens=max_tokens,
             temperature=0,
-            max_retries=2,
+            # Give up on a request that has not answered in time and try once more, instead of
+            # waiting minutes for a provider that never replies. The SDK counts in milliseconds.
+            request_timeout=int(model_timeout_s() * 1000),
+            max_retries=1,
         )
     from langchain_openai import ChatOpenAI
 
