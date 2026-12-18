@@ -7,7 +7,7 @@
 [![MCP](https://img.shields.io/badge/protocol-MCP-purple)](https://modelcontextprotocol.io)
 [![LangGraph](https://img.shields.io/badge/agents-LangGraph%20%2B%20Deep%20Agents-1f5f53)](studio/)
 
-[![Watch the M2Lab Studio demo (4 minutes, with captions)](docs/assets/studio-demo-video.png)](https://youtu.be/gWjVUtV1UTs)
+[![Watch the M2Lab Studio demo (5 minutes, with captions)](docs/assets/studio-demo-video.png)](https://youtu.be/tYnpy5XgUF4)
 
 <sub>Watch the 4-minute demo, with captions: forecasting, engineering drawings, review and approval, then receipts and handwritten notes scanned from a phone. The sample files are fictitious.</sub>
 
