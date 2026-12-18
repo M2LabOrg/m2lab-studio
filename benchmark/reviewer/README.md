@@ -3,8 +3,13 @@
 Does Studio's review find real mistakes, and does it stay quiet when there are none?
 
 Ten small engineering packages (a bracket drawing; a pump assembly drawing with its purchasing BOM and
-specification) with **8 planted mistakes** and **2 clean cases**. All fictitious. Each case runs as one Studio
-job through the real pipeline and policy gateway, and each finding is scored:
+specification) with **8 planted mistakes** and **2 clean cases**. All fictitious.
+
+In all that is 20 small files, about 20 pages: 10 one-page PDF drawings, 5 one-sheet BOM spreadsheets with five
+parts each, and 5 one-page specifications of about 65 words. They are variations of three documents (the bracket
+drawing, the pump drawing with its BOM and the specification), each with at most one planted mistake.
+
+Each case runs as one Studio job through the real pipeline and policy gateway, and each finding is scored:
 
 - **Found**: a finding names the planted mistake (matched by the patterns in [`cases.py`](cases.py)).
 - **Missed**: no finding names it.
