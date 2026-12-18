@@ -742,7 +742,7 @@
         <div class="scan-cap"><strong>${noun[0].toUpperCase() + noun.slice(1)} ${i + 1}</strong><span class="small muted">${h(pageNote(p))}</span></div>
         <div class="scan-tools">
           <button class="st-ic" type="button" data-rot aria-label="Rotate ${h(noun)} ${i + 1}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg></button>
-          ${p.cleaned ? `<button class="btn sm ghost" type="button" data-orig aria-pressed="${p.useOriginal}">${p.useOriginal ? "Use cleaned" : "Use original"}</button>` : ""}
+          ${p.cleaned ? `<button class="btn sm ghost" type="button" data-orig aria-pressed="${p.useOriginal}" aria-label="${p.useOriginal ? "Use the cleaned photo" : "Use the original photo"}" title="${p.useOriginal ? "Use the cleaned photo" : "Use the original photo"}">${p.useOriginal ? "Cleaned" : "Original"}</button>` : ""}
           <button class="st-ic" type="button" data-del aria-label="Remove ${h(noun)} ${i + 1}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
         </div>
       </li>`).join("");
