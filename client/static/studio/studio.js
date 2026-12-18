@@ -4234,99 +4234,191 @@
   }
 
   // ── recipes ───────────────────────────────────────────────────────────────
+  const STEP_ICON = {
+    doc: `<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h4"/>`,
+    shield: `<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/>`,
+    check: `<path d="M4 12l5 5L20 6"/>`,
+    spark: `<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>`,
+    hand: `<path d="M8 13V6.5a1.5 1.5 0 0 1 3 0V12M11 11V5a1.5 1.5 0 0 1 3 0v6M14 11V6.5a1.5 1.5 0 0 1 3 0V14c0 4-2.5 7-6 7-2.5 0-4-1.5-5.5-3.5L4 15a1.5 1.5 0 0 1 2.4-1.8L8 15"/>`,
+    download: `<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>`,
+    book: `<path d="M4 5.5C6 4.5 9 4.5 12 6.5c3-2 6-2 8-1v13c-2-1-5-1-8 1-3-2-6-2-8-1z"/><path d="M12 6.5v13"/>`,
+    graph: `<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="10" cy="18" r="2.5"/><path d="M8.2 7.2l7.4.6M7 8.3l2.2 7.3M16.6 10l-5 6"/>`,
+    chart: `<path d="M4 19h16M6 16l4-5 3 3 5-7"/>`,
+  };
+  const stepIcon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true">${STEP_ICON[name] || STEP_ICON.doc}</svg>`;
+  const AI_STEPS = new Set(["agent", "forecast_plan", "forecast"]);
+  const OUT_OF = { export: "Report and Excel", knowledge: "Searchable in Ask", graph: "Links in the graph", forecast: "A tested forecast", approval: "Your sign-off" };
+  // the one icon that says what a recipe is about
+  const recipeIcon = (x) => {
+    const ids = (x.steps || []).map((st) => st.id);
+    if (/receipt|expense|travel/i.test(x.id + x.name)) return "download";
+    if (ids.includes("forecast")) return "chart";
+    if (/scan|page/i.test(x.id + x.name)) return "book";
+    if (/draw/i.test(x.id + x.name)) return "graph";
+    if (!ids.some((i) => AI_STEPS.has(i))) return "shield";
+    if (/bom/i.test(x.id + x.name)) return "check";
+    if (/digest|doc/i.test(x.id + x.name)) return "doc";
+    return "spark";
+  };
+  // "drawings/**, *.dxf" → "the drawings folder, .dxf files"
+  function patternWords(match) {
+    if (!match || !match.length || match.every((m) => m === "**")) return "Anything you drop";
+    const words = match.map((m) => {
+      let r;
+      if ((r = /^([\w .-]+)\/\*\*$/.exec(m))) return `the ${r[1]} folder`;
+      if ((r = /^\*\.(\w+)$/.exec(m))) return `.${r[1]} files`;
+      const w = (m.replace(/\.\w+$/, "").match(/[A-Za-z][\w-]*[A-Za-z]/) || [""])[0].replace(/-+$/, "");
+      return w ? `files named “${w}”` : m;
+    });
+    const uniq = [...new Set(words)];
+    return uniq.slice(0, 2).join(", ") + (uniq.length > 2 ? ` and ${uniq.length - 2} more` : "");
+  }
+  const outWords = (steps) => [...new Set(steps.map((st) => OUT_OF[st.id]).filter(Boolean))].join(" · ") || "A checked result";
+  const usesAI = (steps) => steps.some((st) => AI_STEPS.has(st.id));
+  const DRAFT_IDEAS = [
+    "Check supplier datasheets for missing specs and never send them to the cloud",
+    "Summarise meeting notes and list who does what by when",
+    "Compare each quote with the drawing it belongs to and flag differences",
+  ];
+
   async function viewRecipes(r) {
     const data = await api("/recipes");
     const editing = r.arg ? data.recipes.find((x) => x.id === r.arg) : null;
     if (r.arg === "new" || editing) return recipeEditor(data, editing || { name: "", description: "", match: [], steps: [{ id: "read" }, { id: "checks" }, { id: "export" }] });
     main.innerHTML = `
       <h1>Recipes</h1>
-      <p class="lede">A recipe is the list of steps your files go through. Each step names the agent or server doing the work. Describe what you want and the agent drafts one for you.</p>
-      <form class="composer" id="draft-form">
-        <label for="goal" class="sr-only">Describe what you want</label>
-        <textarea id="goal" rows="1" placeholder="e.g. Check supplier datasheets for missing specs and never send them to the cloud"></textarea>
-        <button class="btn primary" type="submit">Draft it</button>
+      <p class="lede">A recipe is what happens to your files after you drop them: who reads them, who checks them, and what you get back.</p>
+      <form class="card rc-hero" id="draft-form">
+        <div class="rc-hero-i" aria-hidden="true">${stepIcon("spark")}</div>
+        <div class="rc-hero-body">
+          <label for="goal" class="rc-hero-h">Describe what you want. The agent drafts the recipe.</label>
+          <div class="rc-hero-row">
+            <textarea id="goal" rows="2" placeholder="e.g. ${h(DRAFT_IDEAS[0])}"></textarea>
+            <button class="btn primary" type="submit">${stepIcon("spark")}<span>Draft it</span></button>
+          </div>
+          <div class="rc-ideas" aria-label="Ideas">${DRAFT_IDEAS.map((x) => `<button type="button" class="rc-idea" data-idea="${h(x)}">${h(x)}</button>`).join("")}</div>
+        </div>
       </form>
-      <h2>Your recipes</h2>
-      <div class="cards">${data.recipes.map((x) => `
-        <a class="card recipe-card" href="#/recipes/${enc(x.id)}">
-          <div class="row"><strong>${h(x.name)}</strong>${x.default ? '<span class="chip">default</span>' : ""}</div>
-          <p class="small muted">${h(x.description)}</p>
-          ${x.match.length ? `<p class="small"><span class="muted">Used for</span> <span class="mono">${x.match.map(h).join(", ")}</span></p>` : ""}
-          <div class="flow">${x.steps_view.map((s) => `<span>${h(s.title)}</span>`).join("")}</div>
-        </a>`).join("")}
-        <a class="card recipe-card" href="#/recipes/new"><strong>+ Start from scratch</strong><p class="small muted">Pick steps yourself.</p></a>
+      <div class="rc-sec"><h2>Your recipes</h2><span class="small muted">${data.recipes.length} ready to use</span></div>
+      <div class="rc-grid">${data.recipes.map((x) => {
+        const ai = usesAI(x.steps);
+        return `
+        <a class="card rc-card" href="#/recipes/${enc(x.id)}">
+          <div class="rc-card-top"><span class="rc-ic">${stepIcon(recipeIcon(x))}</span>
+            ${x.default ? '<span class="chip sm">default</span>' : ""}<span class="rc-ai ${ai ? "on" : ""}">${ai ? "Uses AI" : "No AI"}</span></div>
+          <h3>${h(x.name)}</h3>
+          <p class="rc-desc">${h(x.description)}</p>
+          <dl class="rc-io"><div><dt>In</dt><dd>${h(patternWords(x.match))}</dd></div><div><dt>Out</dt><dd>${h(outWords(x.steps))}</dd></div></dl>
+          <ol class="rc-flow" aria-label="${x.steps_view.length} steps">${x.steps_view.map((st) => `<li title="${h(st.title)}" class="${AI_STEPS.has(st.id) ? "ai" : ""}">${stepIcon(st.icon)}<span class="sr-only">${h(st.title)}</span></li>`).join("")}</ol>
+        </a>`;
+      }).join("")}
+        <a class="card rc-card rc-new" href="#/recipes/new"><span class="rc-ic">+</span><h3>Start from scratch</h3><p class="rc-desc">Pick the steps yourself.</p></a>
       </div>`;
+    const goal = $("#goal");
+    $$("[data-idea]").forEach((b) => b.addEventListener("click", () => { goal.value = b.dataset.idea; goal.focus(); }));
+    goal.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#draft-form").requestSubmit(); } });
     $("#draft-form").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const goal = $("#goal").value.trim();
-      if (!goal) return;
-      const btn = $("#draft-form button");
-      btn.disabled = true; btn.textContent = "Drafting…";
-      try { const d = await api("/recipes/draft", { method: "POST", body: { goal } }); recipeEditor(data, d, true); }
-      catch (err) { toast(err.message); btn.disabled = false; btn.textContent = "Draft it"; }
+      const g = goal.value.trim();
+      if (!g) return goal.focus();
+      const btn = $("#draft-form button[type=submit]");
+      btn.disabled = true; btn.lastChild.textContent = "Drafting…";
+      try { const d = await api("/recipes/draft", { method: "POST", body: { goal: g } }); recipeEditor(data, d, true); }
+      catch (err) { toast(err.message); btn.disabled = false; btn.lastChild.textContent = "Draft it"; }
     });
   }
 
   function recipeEditor(data, recipe, drafted = false) {
     const cat = data.catalog;
     const rc = JSON.parse(JSON.stringify(recipe));
-    rc.steps = rc.steps.map((s) => ({ id: s.id, params: { ...(cat[s.id].params || {}), ...(s.params || {}) } }));
+    rc.steps = rc.steps.map((st) => ({ id: st.id, params: { ...(cat[st.id].params || {}), ...(st.params || {}) } }));
+    let files = null;
     const draw = () => {
-      const used = new Set(rc.steps.map((s) => s.id));
+      const used = new Set(rc.steps.map((st) => st.id));
+      const ai = rc.steps.filter((st) => AI_STEPS.has(st.id));
+      const localOnly = rc.steps.some((st) => st.id === "agent" && st.params.local_only);
       main.innerHTML = `
         <a class="back" href="#/recipes">← Recipes</a>
-        <h1>${h(rc.name || "New recipe")}</h1>
-        ${drafted ? `<p class="lede">The agent drafted this from your description. Check the steps, change anything, then save.</p>` : ""}
-        <div class="card stack">
-          <label class="field">Name<input type="text" id="rname" value="${h(rc.name)}"></label>
-          <label class="field">What it's for<input type="text" id="rdesc" value="${h(rc.description)}"></label>
-          <label class="field">Use it for files in (folder patterns, comma separated)<input type="text" id="rmatch" value="${h(rc.match.join(", "))}" placeholder="e.g. suppliers/**, *.pdf"></label>
-        </div>
-        <h2>Steps</h2>
-        <ol class="recipe-steps">${rc.steps.map((s, i) => {
-          const m = cat[s.id];
-          const locked = s.id === "read";
-          const extra = s.id === "agent"
-            ? `<label class="field small">Extra instructions for the agent<textarea data-param="instructions" data-i="${i}" rows="2">${h(s.params.instructions || "")}</textarea></label>
-               <label class="small"><input type="checkbox" data-local="${i}"${s.params.local_only ? " checked" : ""}> Keep these files on this computer (only use a local model)</label>
-               ${Object.entries(data.agent_tools).map(([k, v]) => `<label class="small"><input type="checkbox" data-tool="${h(k)}" data-i="${i}"${(s.params.tools || []).includes(k) ? " checked" : ""}> Let the agent use the ${h(v)}</label>`).join("")}`
-            : s.id === "approval"
-              ? `<div class="seg" role="group" aria-label="When to ask">${[["auto", "Only when something looks wrong"], ["always", "Every time"]].map(([v, l]) => `<button type="button" data-when="${v}" data-i="${i}" aria-pressed="${s.params.when === v}">${l}</button>`).join("")}</div>` : "";
-          return `<li>
-            <span class="n">${i + 1}</span>
-            <div><strong>${h(m.title)}</strong> <span class="small muted">· ${h(m.worker)}</span><div class="small muted">${h(m.about)}</div>${extra ? `<div class="stack">${extra}</div>` : ""}</div>
-            <div class="row">${locked ? "" : `
-              <button class="btn ghost sm" type="button" data-up="${i}" aria-label="Move ${h(m.title)} up"${i <= 1 ? " disabled" : ""}>↑</button>
-              <button class="btn ghost sm" type="button" data-down="${i}" aria-label="Move ${h(m.title)} down"${i === rc.steps.length - 1 ? " disabled" : ""}>↓</button>
-              <button class="btn ghost sm" type="button" data-rm="${i}" aria-label="Remove ${h(m.title)}">✕</button>`}</div>
-          </li>`;
-        }).join("")}</ol>
-        ${Object.keys(cat).some((k) => !used.has(k)) ? `<div class="row"><span class="muted small">Add a step:</span>${Object.entries(cat).filter(([k]) => !used.has(k)).map(([k, v]) => `<button class="chip" type="button" data-add="${k}">+ ${h(v.title)}</button>`).join("")}</div>` : ""}
-        <div class="row" id="ractions"><button class="btn primary" id="rsave" type="button">Save recipe</button>
-          ${recipe.id && !recipe.builtin ? '<button class="btn danger" id="rdel" type="button">Delete</button>' : ""}
-          ${recipe.builtin ? '<span class="small muted">Saving a built-in recipe keeps your changes; delete them to get the original back.</span>' : ""}</div>`;
+        <div class="rc-ed-head"><span class="rc-ic big">${stepIcon(recipeIcon(rc))}</span>
+          <div class="rc-ed-title">
+            <label class="sr-only" for="rname">Name</label><input id="rname" class="rc-name" value="${h(rc.name)}" placeholder="Name this recipe">
+            <label class="sr-only" for="rdesc">What it's for</label><input id="rdesc" class="rc-about" value="${h(rc.description)}" placeholder="What it's for, in one line">
+          </div></div>
+        ${drafted ? `<p class="rc-drafted">${stepIcon("spark")}<span>The agent drafted this from your description. Check the steps, change anything, then save.</span></p>` : ""}
+        <div class="rc-ed">
+          <section>
+            <h2 class="rc-ed-h">Steps <span class="small muted">in order, top to bottom</span></h2>
+            <ol class="rc-tl">${rc.steps.map((st, i) => {
+              const m = cat[st.id];
+              const locked = st.id === "read";
+              const extra = st.id === "agent"
+                ? `<label class="field small">Extra instructions for the agent<textarea data-param="instructions" data-i="${i}" rows="2">${h(st.params.instructions || "")}</textarea></label>
+                   <label class="small rc-opt"><input type="checkbox" data-local="${i}"${st.params.local_only ? " checked" : ""}> Keep these files on this computer (only use a local model)</label>
+                   ${Object.entries(data.agent_tools).map(([k, v]) => `<label class="small rc-opt"><input type="checkbox" data-tool="${h(k)}" data-i="${i}"${(st.params.tools || []).includes(k) ? " checked" : ""}> Let the agent use the ${h(v)}</label>`).join("")}`
+                : st.id === "approval"
+                  ? `<div class="seg" role="group" aria-label="When to ask">${[["auto", "Only when something looks wrong"], ["always", "Every time"]].map(([v, l]) => `<button type="button" data-when="${v}" data-i="${i}" aria-pressed="${st.params.when === v}">${l}</button>`).join("")}</div>` : "";
+              return `<li class="rc-step${AI_STEPS.has(st.id) ? " ai" : ""}">
+                <span class="rc-dot">${stepIcon(m.icon)}</span>
+                <div class="rc-step-body">
+                  <div class="rc-step-top"><strong>${h(m.title)}</strong>
+                    <span class="rc-who" title="Who does this step">${h(m.worker)}</span>
+                    ${AI_STEPS.has(st.id) ? `<span class="rc-ai on">AI</span>` : ""}
+                    <span class="spacer"></span>
+                    ${locked ? `<span class="small muted">always first</span>` : `
+                    <button class="st-ic" type="button" data-up="${i}" aria-label="Move ${h(m.title)} up"${i <= 1 ? " disabled" : ""}>↑</button>
+                    <button class="st-ic" type="button" data-down="${i}" aria-label="Move ${h(m.title)} down"${i === rc.steps.length - 1 ? " disabled" : ""}>↓</button>
+                    <button class="st-ic" type="button" data-rm="${i}" aria-label="Remove ${h(m.title)}">✕</button>`}</div>
+                  <p class="small muted">${h(m.about)}</p>
+                  ${extra ? `<div class="stack rc-extra">${extra}</div>` : ""}
+                </div></li>`;
+            }).join("")}</ol>
+            ${Object.keys(cat).some((k) => !used.has(k)) ? `<div class="rc-add"><span class="small muted">Add a step</span>${Object.entries(cat).filter(([k]) => !used.has(k)).map(([k, v]) => `<button class="rc-add-b" type="button" data-add="${k}">${stepIcon(v.icon)}<span>${h(v.title)}</span></button>`).join("")}</div>` : ""}
+          </section>
+          <aside class="rc-side">
+            <div class="card rc-sum">
+              <dl class="rc-io"><div><dt>In</dt><dd>${h(patternWords(rc.match))}</dd></div><div><dt>Out</dt><dd>${h(outWords(rc.steps))}</dd></div></dl>
+              <p class="rc-cost">${ai.length
+                ? `${stepIcon("spark")}<span><strong>Uses your AI model</strong> in ${ai.length} step${ai.length === 1 ? "" : "s"}${localOnly ? ", and only a local one" : ""}. About the cost of a normal drop, usually a cent or two per file.</span>`
+                : `${stepIcon("shield")}<span><strong>No AI.</strong> Runs entirely on this computer, free.</span>`}</p>
+            </div>
+            ${recipe.id ? `<div class="card rc-run">
+              <h3>Try it</h3>
+              <label class="field small">Run on a file you already dropped<select id="rfile"><option value="">Loading your files…</option></select></label>
+              <button class="btn sm" id="rrun" type="button" disabled>Run this recipe</button>
+              <p class="small muted">It reads the file again with these steps. Save your changes first.</p>
+            </div>` : ""}
+            <details class="card rc-adv"><summary>Advanced: which files use it</summary>
+              <label class="field small">Folder or name patterns, comma separated<input type="text" id="rmatch" value="${h(rc.match.join(", "))}" placeholder="e.g. suppliers/**, *.pdf"></label>
+              <p class="small muted">Files that match go through this recipe automatically. Leave empty to use it only when you pick it.</p>
+            </details>
+            <div class="rc-actions" id="ractions"><button class="btn primary" id="rsave" type="button">Save recipe</button>
+              ${recipe.id && !recipe.builtin ? '<button class="btn danger sm" id="rdel" type="button">Delete</button>' : ""}</div>
+            ${recipe.builtin ? '<p class="small muted">Saving a built-in recipe keeps your changes. Delete them to get the original back.</p>' : ""}
+          </aside>
+        </div>`;
       const keep = () => {
         rc.name = $("#rname").value; rc.description = $("#rdesc").value;
-        rc.match = $("#rmatch").value.split(",").map((s) => s.trim()).filter(Boolean);
+        rc.match = $("#rmatch").value.split(",").map((x) => x.trim()).filter(Boolean);
         $$("[data-param]").forEach((t) => { rc.steps[+t.dataset.i].params[t.dataset.param] = t.value; });
         $$("[data-local]").forEach((c) => { rc.steps[+c.dataset.local].params.local_only = c.checked; });
         $$("[data-tool]").forEach((c) => {
-          const p = rc.steps[+c.dataset.i].params; p.tools = (p.tools || []).filter((x) => x !== c.dataset.tool);
-          if (c.checked) p.tools.push(c.dataset.tool);
+          const pp = rc.steps[+c.dataset.i].params; pp.tools = (pp.tools || []).filter((x) => x !== c.dataset.tool);
+          if (c.checked) pp.tools.push(c.dataset.tool);
         });
       };
-      const mv = (i, d) => { keep(); const [s] = rc.steps.splice(i, 1); rc.steps.splice(i + d, 0, s); draw(); };
+      const mv = (i, d) => { keep(); const [st] = rc.steps.splice(i, 1); rc.steps.splice(i + d, 0, st); draw(); };
       $$("[data-up]").forEach((b) => b.addEventListener("click", () => mv(+b.dataset.up, -1)));
       $$("[data-down]").forEach((b) => b.addEventListener("click", () => mv(+b.dataset.down, 1)));
       $$("[data-rm]").forEach((b) => b.addEventListener("click", () => { keep(); rc.steps.splice(+b.dataset.rm, 1); draw(); }));
       $$("[data-add]").forEach((b) => b.addEventListener("click", () => { keep(); const id = b.dataset.add; rc.steps.push({ id, params: { ...(cat[id].params || {}) } }); draw(); }));
       $$("[data-when]").forEach((b) => b.addEventListener("click", () => { keep(); rc.steps[+b.dataset.i].params.when = b.dataset.when; draw(); }));
+      $$("[data-local]").forEach((c) => c.addEventListener("change", () => { keep(); draw(); }));
       $("#rsave").addEventListener("click", async () => {
         keep();
         if (!rc.name.trim()) { toast("Give the recipe a name."); $("#rname").focus(); return; }
         try {
           const saved = await api("/recipes", { method: "POST", body: { ...rc, id: recipe.id || undefined } });
-          const changed = saved.steps.map((s) => s.id).join() !== rc.steps.map((s) => s.id).join();
+          const changed = saved.steps.map((x) => x.id).join() !== rc.steps.map((x) => x.id).join();
           toast(changed ? "Saved. Steps were reordered so nothing is published before your approval." : "Saved.");
           location.hash = "#/recipes";
         } catch (e) { toast(e.message); }
@@ -4335,6 +4427,23 @@
         try { await api(`/recipes/${enc(recipe.id)}`, { method: "DELETE" }); toast("Deleted."); location.hash = "#/recipes"; }
         catch (e) { toast(e.message); }
       });
+      const sel = $("#rfile");
+      if (sel) {
+        const fill = (jobs) => {
+          sel.innerHTML = jobs.length ? `<option value="">Pick a file…</option>` + jobs.map((j) => `<option value="${h(j.id)}">${h(docTitle(j.name))}</option>`).join("")
+            : `<option value="">No files yet: drop one in the Inbox</option>`;
+        };
+        if (files) fill(files);
+        else api("/jobs").then((js) => { files = js.filter((j) => j.status === "done" || j.status === "review").sort((a, b) => b.created_at - a.created_at).slice(0, 30); if (sel.isConnected) fill(files); }).catch(() => fill([]));
+        sel.addEventListener("change", () => { $("#rrun").disabled = !sel.value; });
+        $("#rrun").addEventListener("click", async () => {
+          try {
+            const res = await api(`/jobs/${enc(sel.value)}/rerun`, { method: "POST", body: { recipe_id: recipe.id } });
+            toast("Running. You'll find the result in the Inbox.");
+            location.hash = `#/job/${enc(res.job_id)}`;
+          } catch (e) { toast(e.message); }
+        });
+      }
     };
     draw();
   }
