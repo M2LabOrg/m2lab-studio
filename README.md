@@ -13,7 +13,7 @@
 
 **[Try it live at m2lab.io/studio](https://www.m2lab.io/studio)**: a demo in your browser with sample files, nothing to install.
 
-![M2Lab Studio: a dropped pump assembly package, with the agent's steps, cited findings and the BOM it read](docs/assets/studio-job.png)
+![M2Lab Studio reviewing a pump assembly drawing: values boxed on the page, and issues to Agree with or Dismiss before you approve](docs/assets/studio-job.png)
 
 ---
 
@@ -49,9 +49,19 @@ Stuck? See [the install guide](docs/studio/install.md).
 | **Watch it work** | Live steps, the agent's plan, every tool call and the knowledge graph, in a calm UI that also works on your phone. |
 
 <p>
+<img src="docs/assets/studio-inbox.png" width="49%" alt="The Inbox: files waiting for your review, and files already done with their issue counts">
 <img src="docs/assets/studio-review.png" width="49%" alt="A file held for review because it contains text that tries to instruct an AI">
+</p>
+<p>
+<img src="docs/assets/studio-projects.png" width="49%" alt="Projects: each keeps its own files and chats">
 <img src="docs/assets/studio-graph.png" width="49%" alt="Knowledge graph of drawings, parts, materials and standards">
 </p>
+<p>
+<img src="docs/assets/studio-settings.png" width="76%" alt="Settings: this month's AI spend against a monthly cap, shown as a ring that also sits in the sidebar">
+<img src="docs/assets/studio-phone.png" width="22%" alt="A paired phone is a scanner only: snap receipts for a trip and they are filed on your computer">
+</p>
+
+<sub>Screenshots use the fictitious sample files from `make demo-local`. The spend figures are sample numbers.</sub>
 
 ## Safe by default
 
