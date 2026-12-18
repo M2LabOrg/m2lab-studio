@@ -27,7 +27,7 @@ def test_scoring_counts_found_missed_and_false_alarms():
     assert s["recall"] == 0.5 and s["by_kind"]["judgement"] == {"found": 0, "planted": 1}
     table = run.markdown([{**s, "model": "x", "cost_usd": 0.82, "seconds": 5015, "date": "d"},
                           {**s, "model": "y", "cost_usd": 0, "seconds": 25, "date": "d"}])
-    assert "| x | 1 of 2 |" in table and "| $0.82 | 84 min | d |" in table and "| 25 s |" in table
+    assert "| x | 1 of 2 |" in table and "| $0.82 | 84 min | 0 of 0 | d |" in table and "| 25 s |" in table
 
 
 def test_every_case_builds_and_ids_are_unique(tmp_path):

@@ -103,10 +103,13 @@ def _run_case(model: str | None, case_id: str, folder: str, cw: str, policy: str
     while worker.work_once(timeout=0.1):
         pass
     result = outbox / jid / "result.json" if jid else None
-    findings = json.loads(result.read_text()).get("findings", []) if result and result.exists() else []
+    res = json.loads(result.read_text()) if result and result.exists() else {}
+    findings = res.get("findings", [])
     job = (worker.ledger.get_job(jid) if jid else None) or {}
     row = score_case(case, findings)
     row["status"] = job.get("status")
+    # "agent" means the model finished the review; "degraded" means it did not answer and the job fell back to rules
+    row["mode"] = res.get("mode") or job.get("mode") or ""
     row["seconds"] = round(time.time() - t0)
     cost = 0.0
     audit = s.state_dir / "llm-audit.jsonl"
@@ -145,11 +148,12 @@ def run_model(model: str | None, only: list[str] | None = None, keep: Path | Non
             rows.append(row)
             cost += c
             print(f"  {case['id']:<22} found {len(row['found'])}/{len(case['expected'])}"
-                  f"  false alarms {len(row['false_alarms'])}  ({row['status']}, {row['seconds']} s)", flush=True)
+                  f"  false alarms {len(row['false_alarms'])}  ({row['status']}, {row['mode'] or '-'}, {row['seconds']} s)", flush=True)
     summary = summarise(rows, [c for c, _ in built])
     return {"model": model or "rules only (no AI)", "date": time.strftime("%Y-%m-%d"), "seconds": round(time.time() - t0),
             "case_seconds": sum(r["seconds"] for r in rows), "parallel": workers,
-            "cost_usd": round(cost, 4), **summary, "cases": rows}
+            "cost_usd": round(cost, 4), **summary,
+            "fell_back": sum(1 for r in rows if model and r.get("mode") != "agent"), "cases": rows}
 
 
 def _duration(seconds: int) -> str:
@@ -157,13 +161,14 @@ def _duration(seconds: int) -> str:
 
 
 def markdown(results: list[dict]) -> str:
-    lines = ["| Reviewer | Found | Rule checks | Judgement | False alarms | Precision | Cost | Time | Date |",
-             "|---|---|---|---|---|---|---|---|---|"]
+    lines = ["| Reviewer | Found | Rule checks | Judgement | False alarms | Precision | Cost | Time | Fell back | Date |",
+             "|---|---|---|---|---|---|---|---|---|---|"]
     for r in results:
         k = r["by_kind"]
         lines.append(f"| {r['model']} | {r['found']} of {r['planted']} | {k['rule']['found']}/{k['rule']['planted']} | "
                      f"{k['judgement']['found']}/{k['judgement']['planted']} | {r['false_alarms']} | "
-                     f"{r['precision'] if r['precision'] is not None else '-'} | ${r['cost_usd']:.2f} | {_duration(r['seconds'])} | {r['date']} |")
+                     f"{r['precision'] if r['precision'] is not None else '-'} | ${r['cost_usd']:.2f} | {_duration(r['seconds'])} | "
+                     f"{r.get('fell_back', 0)} of {len(r.get('cases', []))} | {r['date']} |")
     return "\n".join(lines)
 
 
@@ -184,7 +189,8 @@ def main(argv=None) -> int:
         out.mkdir(parents=True, exist_ok=True)
         name = re.sub(r"[^A-Za-z0-9.-]+", "_", r["model"]).strip("_")
         (out / f"{r['date']}_{name}.json").write_text(json.dumps(r, indent=2))
-        print(f"  => found {r['found']} of {r['planted']}, {r['false_alarms']} false alarm(s), ${r['cost_usd']:.2f}, {r['seconds']} s")
+        print(f"  => found {r['found']} of {r['planted']}, {r['false_alarms']} false alarm(s), ${r['cost_usd']:.2f}, {r['seconds']} s, "
+              f"{r.get('fell_back', 0)} case(s) fell back to rules only")
     if args.markdown:
         print("\n" + markdown(results))
     return 0
