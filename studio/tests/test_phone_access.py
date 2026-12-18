@@ -165,3 +165,22 @@ def test_app_is_studio_only(env, monkeypatch):
     rules = {str(rule) for rule in web_app.app.url_map.iter_rules()}
     assert not any(r.startswith(("/api/setup", "/api/projects", "/api/config", "/socket.io")) for r in rules)
     assert all(r.startswith(("/studio", "/api/studio", "/static", "/pair", "/favicon")) or r == "/" for r in rules), rules
+
+
+def test_a_phone_cannot_choose_the_project(app, routes, env):
+    """A lost or leaked phone cannot steer files into a project: its scans always land in the inbox."""
+    from io import BytesIO
+
+    pytest.importorskip("PIL")
+    from PIL import Image
+
+    owner = app.test_client()  # this computer
+    p = owner.post("/api/studio/projects", headers=H, json={"name": "Secret plans"}).get_json()
+    pid = p["id"]
+    buf = BytesIO()
+    Image.new("RGB", (60, 80), "white").save(buf, "JPEG")
+    phone = _client(app, routes._pairing_code())
+    r = phone.post("/api/studio/scan", headers=H, environ_base=PHONE, content_type="multipart/form-data",
+                   data={"kind": "note", "title": "Desk", "project": pid, "pages": (BytesIO(buf.getvalue()), "p1.jpg")})
+    assert r.status_code == 200
+    assert (env / "inbox" / r.get_json()["saved"][0]).exists()

@@ -220,3 +220,27 @@ def test_expenses_api(web, env):
     assert web.post("/api/studio/expenses/lisbon-trip", headers=H, json={"home_currency": "euro"}).status_code == 400
     assert web.delete(f"/api/studio/expenses/items/{item['id']}", headers=H).status_code == 200
     assert web.get("/api/studio/expenses").get_json()["trips"] == []
+
+
+def test_scan_api_files_into_the_chosen_project(web, env):
+    p = web.post("/api/studio/projects", headers=H, json={"name": "Field notes"}).get_json()
+    folder = p["folder"]
+    r = web.post("/api/studio/scan", headers=H, content_type="multipart/form-data",
+                 data={"kind": "note", "title": "Desk", "project": p["id"],
+                       "pages": [(io.BytesIO(_photo(1)), "p1.jpg")]})
+    saved = r.get_json()["saved"]
+    assert r.status_code == 200 and (env / "inbox" / folder / saved[0]).exists()
+    assert not (env / "inbox" / saved[0]).exists()
+    r = web.post("/api/studio/scan", headers=H, content_type="multipart/form-data",
+                 data={"kind": "note", "project": "nope00", "pages": [(io.BytesIO(_photo(1)), "p1.jpg")]})
+    assert r.status_code == 400
+
+
+def test_scan_page_holds_receipts_and_asks_where_it_goes():
+    root = CLIENT / "static" / "studio"
+    js, html = (root / "studio.js").read_text(), (CLIENT / "templates" / "studio.html").read_text()
+    assert 'href="#/expenses" data-route="expenses"' not in html  # one Scan page in the menu
+    assert 'history.replaceState(null, "", "#/scan?tab=receipts")' in js  # old links still work
+    assert 'id="scan-proj"' in js and 'fd.append("project", pid)' in js
+    assert "Into the Inbox on the computer" in js  # a phone never picks the project
+    assert "data-pair" in js and "Use your phone" in js
