@@ -50,6 +50,10 @@ forecast = ["statsforecast>=2.0", "numpy>=1.26"]
 forecast-foundation = ["chronos-forecasting>=2.2", "timesfm[torch]>=2.5", "tabicl>=2.0", "causalpfn>=0.1.5"]
 dev = ["pytest>=9.0.3", "reportlab>=4.2", "statsforecast>=2.0", "numpy>=1.26"]
 
+# `uv sync` installs this group by default, so the tests run after a plain `cd studio && uv sync`.
+[dependency-groups]
+dev = ["pytest>=9.0.3", "reportlab>=4.2", "statsforecast>=2.0", "numpy>=1.26"]
+
 [project.scripts]
 m2lab = "m2lab.cli:main"
 

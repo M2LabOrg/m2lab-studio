@@ -2137,6 +2137,15 @@ scan = [
     { name = "rapidocr" },
 ]
 
+[package.dev-dependencies]
+dev = [
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "pytest" },
+    { name = "reportlab" },
+    { name = "statsforecast" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "causalpfn", marker = "extra == 'forecast-foundation'", specifier = ">=0.1.5" },
@@ -2179,6 +2188,14 @@ requires-dist = [
     { name = "watchdog", specifier = ">=7.1.1" },
 ]
 provides-extras = ["demo", "scan", "preview", "langfuse", "forecast", "forecast-foundation", "dev"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "numpy", specifier = ">=1.26" },
+    { name = "pytest", specifier = ">=9.0.3" },
+    { name = "reportlab", specifier = ">=4.2" },
+    { name = "statsforecast", specifier = ">=2.0" },
+]
 
 [[package]]
 name = "markdown-it-py"
