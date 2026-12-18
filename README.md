@@ -90,6 +90,16 @@ More: [docs/studio/README.md](docs/studio/README.md) (architecture, recipes, hum
 - **Local**: Ollama, LM Studio, vLLM, llama.cpp or any OpenAI-compatible server.
 - **No AI**: extraction, rule checks, knowledge graph and search still work.
 
+## Reviewer accuracy
+
+A small [benchmark](benchmark/reviewer/) of drawings, BOMs and a specification with 8 planted mistakes and 2 clean
+packages. The rule checker alone finds all 5 rule-type mistakes with no false alarms; the 3 that need judgement
+across files are the agent's job. Run it with your own key to add a model's row.
+
+| Reviewer | Found | Rule checks | Judgement | False alarms |
+|---|---|---|---|---|
+| Rules only (no AI) | 5 of 8 | 5/5 | 0/3 | 0 |
+
 ## MCP servers
 
 M2Lab Studio is built on the DEVAN MCP servers in this repository. Each is an independent Python package you can also use from Claude Desktop or any MCP host.

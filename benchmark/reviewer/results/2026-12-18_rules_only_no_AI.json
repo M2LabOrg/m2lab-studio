@@ -1,0 +1,110 @@
+{
+  "model": "rules only (no AI)",
+  "date": "2026-12-18",
+  "seconds": 23,
+  "cost_usd": 0.0,
+  "planted": 8,
+  "found": 5,
+  "missed": 3,
+  "false_alarms": 0,
+  "recall": 0.625,
+  "precision": 1.0,
+  "by_kind": {
+    "rule": {
+      "found": 5,
+      "planted": 5
+    },
+    "judgement": {
+      "found": 0,
+      "planted": 3
+    }
+  },
+  "cases": [
+    {
+      "case": "bracket-clean",
+      "found": [],
+      "missed": [],
+      "false_alarms": [],
+      "status": "done"
+    },
+    {
+      "case": "bracket-revision",
+      "found": [
+        "rev-mismatch"
+      ],
+      "missed": [],
+      "false_alarms": [],
+      "status": "done"
+    },
+    {
+      "case": "bracket-material",
+      "found": [],
+      "missed": [
+        "material-vs-history"
+      ],
+      "false_alarms": [],
+      "status": "done"
+    },
+    {
+      "case": "bracket-unapproved",
+      "found": [
+        "not-approved"
+      ],
+      "missed": [],
+      "false_alarms": [],
+      "status": "done"
+    },
+    {
+      "case": "bracket-no-tolerance",
+      "found": [
+        "no-general-tolerance"
+      ],
+      "missed": [],
+      "false_alarms": [],
+      "status": "done"
+    },
+    {
+      "case": "pump-clean",
+      "found": [],
+      "missed": [],
+      "false_alarms": [],
+      "status": "done"
+    },
+    {
+      "case": "pump-quantity",
+      "found": [
+        "qty-mismatch"
+      ],
+      "missed": [],
+      "false_alarms": [],
+      "status": "done"
+    },
+    {
+      "case": "pump-missing-bearing",
+      "found": [
+        "bearing-not-ordered"
+      ],
+      "missed": [],
+      "false_alarms": [],
+      "status": "done"
+    },
+    {
+      "case": "pump-shaft-material",
+      "found": [],
+      "missed": [
+        "shaft-material-vs-spec"
+      ],
+      "false_alarms": [],
+      "status": "done"
+    },
+    {
+      "case": "pump-bearing-vs-spec",
+      "found": [],
+      "missed": [
+        "bearing-vs-spec"
+      ],
+      "false_alarms": [],
+      "status": "done"
+    }
+  ]
+}

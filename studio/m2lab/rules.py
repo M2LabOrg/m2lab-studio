@@ -129,9 +129,13 @@ def drawing_findings(fx: dict) -> list[dict]:
             "A production drawing should identify itself, its revision, scale, units and date. "
             "These fields were not found in the title block text.", any_ev,
             "Complete the title block before release.")
+    has_general = "general_tolerance" in tb or any(
+        re.search(r"(?i)ISO\s?2768|general tolerance|unless otherwise specified", e["text"]) for e in fx["evidence"])
     missing_exp = [f for f in EXPECTED_DRAWING_FIELDS if f not in tb]
     if fx["bom"]:
         missing_exp = [f for f in missing_exp if f != "material"]  # assemblies carry material in the BOM
+    if has_general:
+        missing_exp = [f for f in missing_exp if f != "general_tolerance"]  # stated in the notes instead
     if missing_exp:
         add("minor", "missing_information", f"Title block does not state {', '.join(missing_exp)}",
             "These fields are usually present on released drawings (ISO 7200 / ASME Y14.1).", any_ev)
@@ -139,8 +143,6 @@ def drawing_findings(fx: dict) -> list[dict]:
     # tolerances
     untoleranced = [d for d in fx["dimensions"] if d["type"] in {"linear", "diameter", "radius", "angle"}
                     and not d.get("tolerance") and not d.get("fit")]
-    has_general = "general_tolerance" in tb or any(
-        re.search(r"(?i)ISO\s?2768|general tolerance|unless otherwise specified", e["text"]) for e in fx["evidence"])
     if untoleranced and not has_general:
         add("major", "standards", f"{len(untoleranced)} dimension(s) have no tolerance and no general tolerance is stated",
             "Without a general tolerance note (e.g. ISO 2768-m) these dimensions cannot be inspected.",

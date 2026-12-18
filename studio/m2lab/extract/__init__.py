@@ -154,9 +154,12 @@ def extract_file(path: Path, file_id: str, out_dir: Path, rel_path: str | None =
     revs = parsers.parse_revisions(lines)
     notes = parsers.parse_notes(lines)
 
-    # Spreadsheet/CSV/Word tables can be a BOM too.
-    for t in tables:
-        bom.extend(_bom_from_table(t))
+    # Spreadsheet/CSV/Word tables can be a BOM too. A sheet whose last column is the quantity also reads
+    # as BOM lines in the plain text, so keep a text line only if the table didn't already give it.
+    table_bom = [r for t in tables for r in _bom_from_table(t)]
+    if table_bom:
+        seen = {(str(r.get("item")), r.get("part_number"), r.get("qty")) for r in table_bom}
+        bom = [r for r in bom if (str(r.get("item")), r.get("part_number"), r.get("qty")) not in seen] + table_bom
 
     # receipts: merchant, date, total, currency, tax ... replace the drawing title block when it is clearly one
     receipt = receipts.parse_receipt(lines, ocr_lines) if kind in {"image", "pdf", "text"} and lines else {"score": 0, "fields": {}}

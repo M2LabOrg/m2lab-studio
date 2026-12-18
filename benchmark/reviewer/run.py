@@ -1,0 +1,162 @@
+"""Run the reviewer accuracy benchmark and score found, missed and false alarms.
+
+    # Rules only, no AI and no cost (the baseline):
+    python benchmark/reviewer/run.py
+
+    # A model through OpenRouter (your key, your policy; costs a few cents):
+    OPENROUTER_API_KEY=sk-or-... python benchmark/reviewer/run.py --model deepseek/deepseek-v4-pro
+
+    # Several models, and a markdown table for the README:
+    python benchmark/reviewer/run.py --model deepseek/deepseek-v4-pro --model anthropic/claude-sonnet-5.5 --markdown
+
+Each case runs as one Studio job in a throw-away inbox and outbox, through the same pipeline and policy
+gateway as the app (redaction, ZDR routing, budgets). Findings marked "info" are not counted.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+COUNTED = {"critical", "major", "minor"}
+
+
+def finding_text(f: dict) -> str:
+    return " ".join(str(f.get(k) or "") for k in ("title", "detail", "recommendation"))
+
+
+def matches(expected: dict, finding: dict) -> bool:
+    text = finding_text(finding)
+    return all(re.search(p, text, re.IGNORECASE) for p in expected["match"])
+
+
+def score_case(case: dict, findings: list[dict]) -> dict:
+    """Greedy one-to-one matching of planted mistakes to findings."""
+    counted = [f for f in findings if f.get("severity") in COUNTED]
+    used: set[int] = set()
+    found, missed = [], []
+    for exp in case["expected"]:
+        hit = next((i for i, f in enumerate(counted) if i not in used and matches(exp, f)), None)
+        if hit is None:
+            missed.append(exp["id"])
+        else:
+            used.add(hit)
+            found.append(exp["id"])
+    # A second finding about the same planted mistake is a repeat, not a false alarm
+    repeats = {i for i, f in enumerate(counted) if i not in used and any(matches(e, f) for e in case["expected"])}
+    false_alarms = [counted[i]["title"] for i in range(len(counted)) if i not in used and i not in repeats]
+    return {"case": case["id"], "found": found, "missed": missed, "false_alarms": false_alarms}
+
+
+def summarise(rows: list[dict], cases: list[dict]) -> dict:
+    kinds = {e["id"]: e["kind"] for c in cases for e in c["expected"]}
+    planted = sum(len(c["expected"]) for c in cases)
+    found = [x for r in rows for x in r["found"]]
+    fa = sum(len(r["false_alarms"]) for r in rows)
+    by_kind = {}
+    for k in ("rule", "judgement"):
+        total = sum(1 for v in kinds.values() if v == k)
+        by_kind[k] = {"found": sum(1 for x in found if kinds[x] == k), "planted": total}
+    return {"planted": planted, "found": len(found), "missed": planted - len(found), "false_alarms": fa,
+            "recall": round(len(found) / planted, 3) if planted else None,
+            "precision": round(len(found) / (len(found) + fa), 3) if (found or fa) else None, "by_kind": by_kind}
+
+
+def run_model(model: str | None, only: list[str] | None = None, keep: Path | None = None) -> dict:
+    import cases as bench
+
+    import shutil
+
+    work = Path(keep) if keep else Path(tempfile.mkdtemp(prefix="m2lab-bench-"))
+    if model:
+        if not os.environ.get("OPENROUTER_API_KEY"):
+            raise SystemExit("Set OPENROUTER_API_KEY to run a model (or leave out --model for the rules-only baseline).")
+        os.environ.update({"M2LAB_LLM_PROVIDER": "openrouter", "M2LAB_MODEL": model})
+    else:
+        os.environ["M2LAB_LLM_PROVIDER"] = "none"
+    policy = os.environ.get("M2LAB_POLICY")  # your own policy, if you have one; else the defaults
+
+    from m2lab.cli import _pipeline
+    from m2lab.settings import load_settings
+    from m2lab.watcher import Inbox
+
+    built = bench.build(work / "cases", only)
+    rows, cost, t0 = [], 0.0, time.time()
+    for case, folder in built:
+        # Each case gets its own inbox, outbox and knowledge graph, so cases can't help or confuse each other
+        cw = work / "runs" / case["id"]
+        inbox, outbox = cw / "inbox", cw / "outbox"
+        inbox.mkdir(parents=True, exist_ok=True)
+        os.environ.update({"M2LAB_INBOX": str(inbox), "M2LAB_OUTBOX": str(outbox), "M2LAB_GRAPH_DB": str(cw / "graph.db"),
+                           "INDEXER_DB": str(cw / "kb" / "indexer.db"), "M2LAB_HITL": "off",
+                           "M2LAB_POLICY": policy or str(cw / "policy.yaml")})
+        s = load_settings()
+        worker = Inbox(s, lambda: _pipeline(s), reprocess=True)
+        dest = inbox / case["id"]
+        shutil.copytree(folder, dest, dirs_exist_ok=True)
+        jid = worker.submit(dest)
+        while worker.work_once(timeout=0.1):
+            pass
+        result = outbox / jid / "result.json" if jid else None
+        findings = json.loads(result.read_text()).get("findings", []) if result and result.exists() else []
+        job = (worker.ledger.get_job(jid) if jid else None) or {}
+        row = score_case(case, findings)
+        row["status"] = job.get("status")
+        rows.append(row)
+        print(f"  {case['id']:<22} found {len(row['found'])}/{len(case['expected'])}"
+              f"  false alarms {len(row['false_alarms'])}  ({row['status']})", flush=True)
+        audit = s.state_dir / "llm-audit.jsonl"
+        if audit.exists():
+            for line in audit.read_text().splitlines():
+                try:
+                    cost += float(json.loads(line).get("cost_usd") or 0)
+                except (ValueError, json.JSONDecodeError):
+                    pass
+    summary = summarise(rows, [c for c, _ in built])
+    return {"model": model or "rules only (no AI)", "date": time.strftime("%Y-%m-%d"), "seconds": round(time.time() - t0),
+            "cost_usd": round(cost, 4), **summary, "cases": rows}
+
+
+def markdown(results: list[dict]) -> str:
+    lines = ["| Reviewer | Found | Rule checks | Judgement | False alarms | Precision | Cost | Date |",
+             "|---|---|---|---|---|---|---|---|"]
+    for r in results:
+        k = r["by_kind"]
+        lines.append(f"| {r['model']} | {r['found']} of {r['planted']} | {k['rule']['found']}/{k['rule']['planted']} | "
+                     f"{k['judgement']['found']}/{k['judgement']['planted']} | {r['false_alarms']} | "
+                     f"{r['precision'] if r['precision'] is not None else '-'} | ${r['cost_usd']:.2f} | {r['date']} |")
+    return "\n".join(lines)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--model", action="append", help="OpenRouter model ID; repeat for several. Leave out for rules only.")
+    ap.add_argument("--case", action="append", help="Run only this case id; repeat for several.")
+    ap.add_argument("--out", default=str(HERE / "results"), help="Folder for the results JSON")
+    ap.add_argument("--markdown", action="store_true", help="Print a markdown table for the README")
+    args = ap.parse_args(argv)
+    results = []
+    for model in args.model or [None]:
+        print(f"\n{model or 'Rules only (no AI)'}")
+        r = run_model(model, args.case)
+        results.append(r)
+        out = Path(args.out)
+        out.mkdir(parents=True, exist_ok=True)
+        name = re.sub(r"[^A-Za-z0-9.-]+", "_", r["model"]).strip("_")
+        (out / f"{r['date']}_{name}.json").write_text(json.dumps(r, indent=2))
+        print(f"  => found {r['found']} of {r['planted']}, {r['false_alarms']} false alarm(s), ${r['cost_usd']:.2f}, {r['seconds']} s")
+    if args.markdown:
+        print("\n" + markdown(results))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
