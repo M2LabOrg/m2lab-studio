@@ -35,6 +35,19 @@ m2lab studio
 # Opens at http://localhost:5001/studio
 ```
 
+## Running the Tests
+
+```bash
+pip install -e "./studio[dev]" -r client/requirements.txt
+make test
+```
+
+With uv, `cd studio && uv sync && uv run pytest` runs the agent tests too: the `dev` group (pytest,
+reportlab and statsforecast) is installed by default. The web app tests skip themselves until
+`client/requirements.txt` is installed, so use the pip line above for the full suite. The tests need no
+network and no API key. The **Tests** workflow
+runs them on Python 3.11 and 3.13 for every pull request.
+
 ## Making Changes
 
 - **Bug fixes and small improvements** — open a PR directly.
