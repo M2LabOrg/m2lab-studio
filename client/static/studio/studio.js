@@ -244,7 +244,7 @@
       main.innerHTML = `<section class="setup" aria-labelledby="setup-h"><div class="row small muted" aria-hidden="true">${dots}</div><div class="card stack" id="setup-h">${body}</div></section>`;
       $$(".choice button").forEach((b) => b.addEventListener("click", () => { st.provider = b.dataset.p; draw(); }));
       bindModelPicker().then(drawEyesNote);
-      bindEyes();
+      bindEyes(); bindFallbacks();
       $("#back")?.addEventListener("click", () => { st.step--; draw(); });
       $("#next")?.addEventListener("click", async (ev) => {
         ev.target.disabled = true;
@@ -310,7 +310,47 @@
             <p class="small muted" id="vhint"></p>
           </div>
           <p class="small eyes-note" id="eyes-note"></p>
+        </div>
+        ${fallbackFields(s)}`;
+  }
+  // Fallback models: tried in order when the main model does not answer. Off until the user adds one.
+  let fallbackIds = [];
+  function fallbackFields(s) {
+    fallbackIds = [...(s.fallback_models || [])];
+    return `
+        <div class="field mpick" role="group" aria-labelledby="fb-h">
+          <span id="fb-h">Fallback models <span class="muted small">(optional)</span></span>
+          <ol class="fb-list" id="fblist" aria-label="Fallback models, tried in this order"></ol>
+          <div class="mbox"><input type="text" id="fbmodel" role="combobox" aria-expanded="false" aria-controls="fbopts" aria-autocomplete="list" aria-describedby="fbhint" autocomplete="off" spellcheck="false"
+            placeholder="Search models that cost the same or less">
+          <ul id="fbopts" class="mlist" role="listbox" aria-label="Fallback model choices" hidden></ul></div>
+          <p class="small muted" id="fbhint">If your main model does not answer in time, Studio tries these in order, through the same policy and spending cap. Off while the list is empty.</p>
         </div>`;
+  }
+  function drawFallbacks() {
+    const ol = $("#fblist");
+    if (!ol) return;
+    const models = (modelCache && modelCache.models) || [];
+    const name = (id) => (models.find((m) => m.id === id) || {}).name || id;
+    ol.innerHTML = fallbackIds.map((id, i) => `<li><span>${h(name(id))}</span>
+      ${i ? `<button type="button" class="btn sm ghost" data-fbup="${i}" aria-label="Move ${h(name(id))} up">Up</button>` : ""}
+      <button type="button" class="btn sm ghost" data-fbrm="${i}" aria-label="Remove ${h(name(id))}">Remove</button></li>`).join("");
+    $$("[data-fbrm]", ol).forEach((b) => b.addEventListener("click", () => {
+      fallbackIds = fallbackIds.filter((_, j) => j !== +b.dataset.fbrm); drawFallbacks();
+    }));
+    $$("[data-fbup]", ol).forEach((b) => b.addEventListener("click", () => {
+      const i = +b.dataset.fbup; const t = fallbackIds[i - 1]; fallbackIds[i - 1] = fallbackIds[i]; fallbackIds[i] = t; drawFallbacks();
+    }));
+  }
+  function bindFallbacks() {
+    if (!$("#fbmodel")) return;
+    const cheaper = (m) => {
+      const main = ((modelCache && modelCache.models) || []).find((x) => x.id === $("#model")?.dataset.id);
+      if (!main || main.in_price == null || m.in_price == null) return !main || m.id !== main.id;
+      return m.id !== main.id && m.in_price <= main.in_price && (m.out_price || 0) <= (main.out_price || 0);
+    };
+    bindModelPicker({ input: "#fbmodel", list: "#fbopts", hint: "#fbhint", opt: "fbopt", only: cheaper,
+      onPick: (m) => { if (!fallbackIds.includes(m.id) && fallbackIds.length < 3) fallbackIds.push(m.id); drawFallbacks(); } }).then(drawFallbacks);
   }
   function eyesMode() { return $('[data-eyes="two"]')?.getAttribute("aria-pressed") === "true" ? "two" : "one"; }
   function drawEyesNote() {
@@ -349,6 +389,7 @@
   function collectProvider(p) {
     const body = { provider: p };
     if ($("#model")) body.model = (p === "openrouter" && $("#model").dataset.id) || $("#model").value;
+    if (p === "openrouter" && $("#fbmodel")) body.fallback_models = fallbackIds;
     if (p === "openrouter" && $("#vmodel")) body.vision_model = eyesMode() === "two" ? ($("#vmodel").dataset.id || $("#vmodel").value.trim()) : "";
     if ($("#base_url")) body.base_url = $("#base_url").value;
     if ($("#api_key") && $("#api_key").value.trim()) body.api_key = $("#api_key").value.trim();
@@ -389,7 +430,11 @@
       input.setAttribute("aria-activedescendant", active >= 0 ? `${opt}-${active}` : "");
       if (active >= 0) $(`#${opt}-${active}`)?.scrollIntoView({ block: "nearest" });
     };
-    const pick = (i) => { if (shown[i]) { show(shown[i]); close(); } };
+    const pick = (i) => {
+      if (!shown[i]) return;
+      if (o.onPick) { o.onPick(shown[i]); input.value = ""; input.dataset.id = ""; close(); return; }
+      show(shown[i]); close();
+    };
     input.addEventListener("input", () => { input.dataset.id = ""; active = -1; hint.textContent = "Pick a model from the list."; if (models.length) paint(); });
     input.addEventListener("focus", () => { if (models.length) { input.select(); paint(); } });
     input.addEventListener("blur", () => setTimeout(close, 150));
@@ -4534,10 +4579,10 @@
       $$("[data-prov]").forEach((x) => x.setAttribute("aria-pressed", x === b));
       $("#provf").innerHTML = providerFields(provider, s);
       bindModelPicker().then(drawEyesNote);
-      bindEyes();
+      bindEyes(); bindFallbacks();
     }));
     bindModelPicker().then(drawEyesNote);
-    bindEyes();
+    bindEyes(); bindFallbacks();
     const mres = (text, state = "") => { const el = $("#mres"); el.textContent = text; el.className = `small mres ${state}`; };
     $("#provf").addEventListener("input", () => mres(""));
     $$("[data-prov]").forEach((b) => b.addEventListener("click", () => mres("")));

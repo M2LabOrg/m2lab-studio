@@ -599,7 +599,7 @@ def _optional_tracers() -> list:
 def run_agent(ctx: JobContext, settings: Settings, policy: dict, workspace: Path, rel_path: str | None = None,
               model=None, extra_tools: list | None = None) -> dict:
     """Run the agent for one job. Returns what it produced. Raises PolicyViolation if blocked."""
-    from .llm import GatewayMiddleware, make_model
+    from .llm import FallbackMiddleware, GatewayMiddleware, make_fallback_models, make_model
 
     budget = pol.Budget(policy)
     if ctx.graph is not None and policy.get("folders"):
@@ -608,7 +608,9 @@ def run_agent(ctx: JobContext, settings: Settings, policy: dict, workspace: Path
         ctx.hidden_files = _blocked_names(policy, settings)
     gateway = GatewayMiddleware(settings, policy, budget, ctx.job_id, rel_path, ctx.on_event)
     model = model or make_model(settings, policy)
-    agent = build_agent(model, ctx, [gateway], workspace, extra_tools)
+    fallbacks = make_fallback_models(settings, policy) if settings.provider == "openrouter" else []
+    middleware = [FallbackMiddleware(fallbacks, ctx.on_event, settings.model), gateway] if fallbacks else [gateway]
+    agent = build_agent(model, ctx, middleware, workspace, extra_tools)
     from .eyes import describe_pages, eyes_settings, separate_eyes
 
     seen = None

@@ -1427,3 +1427,6 @@ main.is-wide { max-width: none; }
 .rc-flow li { width: 24px; height: 24px; margin-right: 8px; }
 .rc-flow li:not(:last-child)::after { width: 8px; }
 .rc-flow svg { width: 13px; height: 13px; }
+.fb-list { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+.fb-list:empty { display: none; }
+.fb-list li span { margin-right: 6px; }

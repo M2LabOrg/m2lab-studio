@@ -76,6 +76,7 @@ class Settings:
     provider: str = "none"  # openrouter | ollama | openai-compatible | none (offline)
     model: str = ""
     vision_model: str = ""  # the "eyes": looks at page pictures; empty = the thinking model does it
+    fallback_models: list = field(default_factory=list)  # tried in order when the main model does not answer; off when empty
     api_key: str = ""
     base_url: str = ""
 
@@ -217,6 +218,10 @@ def load_settings(**overrides) -> Settings:
         s.provider = "none"
     if s.provider != "none":
         s.vision_model = (os.environ.get("M2LAB_VISION_MODEL") or saved.get("vision_model") or "").strip()
+    if s.provider == "openrouter":
+        env_fb = os.environ.get("M2LAB_FALLBACK_MODELS")
+        fb = env_fb.split(",") if env_fb is not None else saved.get("fallback_models") or []
+        s.fallback_models = [m.strip() for m in fb if isinstance(m, str) and m.strip() and m.strip() != s.model][:3]
 
     s.hitl = (os.environ.get("M2LAB_HITL") or saved.get("hitl") or "auto").lower()
     if s.hitl not in {"off", "auto", "always"}:
@@ -242,7 +247,7 @@ def load_settings(**overrides) -> Settings:
 
 def save_setup(outbox: Path, data: dict) -> None:
     """Persist first-run setup choices (owner-only permissions, atomic write)."""
-    allowed = {"provider", "model", "vision_model", "api_key", "base_url", "inbox", "hitl", "redact", "vision", "learn"}
+    allowed = {"provider", "model", "vision_model", "fallback_models", "api_key", "base_url", "inbox", "hitl", "redact", "vision", "learn"}
     state = outbox / ".state"
     state.mkdir(parents=True, exist_ok=True)
     current = _read_file_settings(outbox)

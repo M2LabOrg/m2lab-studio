@@ -14,9 +14,11 @@ policy check, redaction of outgoing messages, budget, audit line.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, Callable
 
 from langchain.agents.middleware import AgentMiddleware
+from langgraph.errors import GraphBubbleUp
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from . import policy as pol
@@ -112,14 +114,19 @@ class GatewayMiddleware(AgentMiddleware):
         self.settings, self.policy, self.budget = settings, policy, budget
         self.job_id, self.rel_path, self.on_event = job_id, rel_path, on_event
 
+    def _model_id(self, request) -> str:
+        """The model this call goes to: the main model, or a fallback model the user chose."""
+        m = getattr(request, "model", None)
+        return getattr(m, "model_name", None) or getattr(m, "model", None) or self.settings.model
+
     def _prepare(self, request):
-        decision = pol.decide(self.policy, self.settings.provider, self.settings.model, self.rel_path)
+        mid = self._model_id(request)
+        decision = pol.decide(self.policy, self.settings.provider, mid, self.rel_path)
         if not decision.allowed:
-            pol.audit({"job": self.job_id, "provider": self.settings.provider, "model": self.settings.model,
+            pol.audit({"job": self.job_id, "provider": self.settings.provider, "model": mid,
                        "blocked": True, "reason": decision.reason}, self.policy)
             raise pol.PolicyViolation(decision.reason)
-        _check_cap(self.settings, self.policy, {"job": self.job_id, "provider": self.settings.provider,
-                                                "model": self.settings.model})
+        _check_cap(self.settings, self.policy, {"job": self.job_id, "provider": self.settings.provider, "model": mid})
         self.budget.before_call()
         counts: dict[str, int] = {}
         new_msgs = []
@@ -127,19 +134,19 @@ class GatewayMiddleware(AgentMiddleware):
             if isinstance(m, (HumanMessage, ToolMessage)):
                 m = m.model_copy(update={"content": _redact_content(m.content, self.policy, counts)})
             new_msgs.append(m)
-        return request.override(messages=new_msgs), counts, _measure(new_msgs)
+        return request.override(messages=new_msgs), counts, (*_measure(new_msgs), mid)
 
     def _after(self, response, counts, sent):
-        chars, images = sent
+        chars, images, mid = sent
         usage = {}
         msgs = getattr(response, "result", None) or []
         msg = msgs[-1] if msgs else (response if isinstance(response, AIMessage) else None)
         if msg is not None and getattr(msg, "usage_metadata", None):
             usage = dict(msg.usage_metadata)
         self.budget.after_call(usage.get("input_tokens", 0), usage.get("output_tokens", 0))
-        entry = {"job": self.job_id, "provider": self.settings.provider, "model": self.settings.model,
+        entry = {"job": self.job_id, "provider": self.settings.provider, "model": mid,
                  "chars_sent": chars, "images_sent": images, "redactions": counts, "input_tokens": usage.get("input_tokens"),
-                 "output_tokens": usage.get("output_tokens"), **_cost_fields(msg, self.settings, usage), "blocked": False}
+                 "output_tokens": usage.get("output_tokens"), **_cost_fields(msg, self.settings, usage, mid), "blocked": False}
         pol.audit(entry, self.policy)
         if counts and self.on_event:
             self.on_event("gateway", f"Gateway redacted {sum(counts.values())} value(s) before sending", counts)
@@ -157,12 +164,12 @@ class GatewayMiddleware(AgentMiddleware):
         return response
 
 
-def _cost_fields(msg, settings: Settings, usage: dict) -> dict:
+def _cost_fields(msg, settings: Settings, usage: dict, model: str | None = None) -> dict:
     """``cost_usd`` and ``cost_source`` for the audit line (see ``spend.call_cost``); empty when unknown."""
     from . import spend
 
     try:
-        cost, source = spend.call_cost(msg, settings.provider, settings.model, usage, settings.outbox)
+        cost, source = spend.call_cost(msg, settings.provider, model or settings.model, usage, settings.outbox)
     except Exception:
         return {}
     return {} if cost is None else {"cost_usd": cost, "cost_source": source}
@@ -223,3 +230,66 @@ def gated_invoke(settings: Settings, policy: dict, messages, *, purpose: str, jo
     if out.get("parsed") is None:
         raise ValueError(f"The model's answer did not match the expected form: {out.get('parsing_error')}")
     return out["parsed"]
+
+
+# ── fallback models: tried in order when the main model does not answer ─────
+
+def make_fallback_models(settings: Settings, policy: dict) -> list:
+    """The user's fallback models (Settings), each built like the main model. Ones the policy blocks are left out."""
+    out = []
+    for mid in settings.fallback_models:
+        if pol.decide(policy, settings.provider, mid).allowed:
+            out.append(make_model(replace(settings, model=mid), policy))
+    return out
+
+
+class FallbackMiddleware(AgentMiddleware):
+    """When the main model fails or does not answer in time, try the user's fallback models in order.
+
+    Each attempt still goes through the GatewayMiddleware inside it, so the policy, budget, spending cap,
+    redaction and audit apply to fallback models too. A policy stop is never retried on another model.
+    """
+
+    def __init__(self, models: list, on_event: Callable[[str, str, dict], None] | None = None, main: str = ""):
+        super().__init__()
+        self.models, self.on_event, self.main = models, on_event, main
+
+    def _note(self, exc: Exception, model) -> None:
+        if self.on_event:
+            name = getattr(model, "model_name", None) or getattr(model, "model", "") or "the fallback model"
+            self.on_event("warning", f"{self.main or 'The main model'} did not answer ({type(exc).__name__}). Trying {name}.",
+                          {"error": str(exc)[:300], "fallback": name})
+
+    def wrap_model_call(self, request, handler):
+        try:
+            return handler(request)
+        except (pol.PolicyViolation, GraphBubbleUp):
+            raise
+        except Exception as exc:
+            last = exc
+        for m in self.models:
+            self._note(last, m)
+            try:
+                return handler(request.override(model=m))
+            except (pol.PolicyViolation, GraphBubbleUp):
+                raise
+            except Exception as exc:
+                last = exc
+        raise last
+
+    async def awrap_model_call(self, request, handler):
+        try:
+            return await handler(request)
+        except (pol.PolicyViolation, GraphBubbleUp):
+            raise
+        except Exception as exc:
+            last = exc
+        for m in self.models:
+            self._note(last, m)
+            try:
+                return await handler(request.override(model=m))
+            except (pol.PolicyViolation, GraphBubbleUp):
+                raise
+            except Exception as exc:
+                last = exc
+        raise last
