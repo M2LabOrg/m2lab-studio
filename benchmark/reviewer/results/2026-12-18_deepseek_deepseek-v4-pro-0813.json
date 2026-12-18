@@ -1,0 +1,125 @@
+{
+  "model": "deepseek/deepseek-v4-pro-0813",
+  "date": "2026-12-18",
+  "seconds": 5015,
+  "cost_usd": 0.8155,
+  "planted": 8,
+  "found": 7,
+  "missed": 1,
+  "false_alarms": 11,
+  "recall": 0.875,
+  "precision": 0.389,
+  "by_kind": {
+    "rule": {
+      "found": 5,
+      "planted": 5
+    },
+    "judgement": {
+      "found": 2,
+      "planted": 3
+    }
+  },
+  "cases": [
+    {
+      "case": "bracket-clean",
+      "found": [],
+      "missed": [],
+      "false_alarms": [],
+      "status": "done"
+    },
+    {
+      "case": "bracket-revision",
+      "found": [
+        "rev-mismatch"
+      ],
+      "missed": [],
+      "false_alarms": [],
+      "status": "done"
+    },
+    {
+      "case": "bracket-material",
+      "found": [
+        "material-vs-history"
+      ],
+      "missed": [],
+      "false_alarms": [
+        "Thread callout lacks pitch and depth",
+        "Hot-dip galvanising after machining conflicts with the \u00d840 H7 bore and M8 threads"
+      ],
+      "status": "done"
+    },
+    {
+      "case": "bracket-unapproved",
+      "found": [
+        "not-approved"
+      ],
+      "missed": [],
+      "false_alarms": [
+        "M8 thread callout lacks pitch and blind-hole depth",
+        "\u00d840 H7 fit is not fully specified",
+        "Hot-dip galvanising after machining conflicts with the \u00d840 H7 bore and Ra 1.6 finish",
+        "Hot dip galvanising after machining conflicts with \u00d840 H7 bore and Ra 1.6",
+        "M8 thread callout incomplete (no tolerance class or depth)"
+      ],
+      "status": "done"
+    },
+    {
+      "case": "bracket-no-tolerance",
+      "found": [
+        "no-general-tolerance"
+      ],
+      "missed": [],
+      "false_alarms": [],
+      "status": "done"
+    },
+    {
+      "case": "pump-clean",
+      "found": [],
+      "missed": [],
+      "false_alarms": [
+        "Drawing BOM omits material for items 2\u20135",
+        "No revision table on a released drawing",
+        "Bolt callout M8x30 misread as thread pitch 30"
+      ],
+      "status": "done"
+    },
+    {
+      "case": "pump-quantity",
+      "found": [
+        "qty-mismatch"
+      ],
+      "missed": [],
+      "false_alarms": [],
+      "status": "done"
+    },
+    {
+      "case": "pump-missing-bearing",
+      "found": [
+        "bearing-not-ordered"
+      ],
+      "missed": [],
+      "false_alarms": [],
+      "status": "done"
+    },
+    {
+      "case": "pump-shaft-material",
+      "found": [],
+      "missed": [
+        "shaft-material-vs-spec"
+      ],
+      "false_alarms": [],
+      "status": "done"
+    },
+    {
+      "case": "pump-bearing-vs-spec",
+      "found": [
+        "bearing-vs-spec"
+      ],
+      "missed": [],
+      "false_alarms": [
+        "Drawing BOM omits material for bracket and shaft"
+      ],
+      "status": "done"
+    }
+  ]
+}

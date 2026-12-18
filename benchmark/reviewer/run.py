@@ -3,7 +3,7 @@
     # Rules only, no AI and no cost (the baseline):
     python benchmark/reviewer/run.py
 
-    # A model through OpenRouter (your key, your policy; costs a few cents):
+    # A model through OpenRouter (your key, your policy; from a few cents to about a dollar, see the README):
     OPENROUTER_API_KEY=sk-or-... python benchmark/reviewer/run.py --model deepseek/deepseek-v4-pro
 
     # Several models, and a markdown table for the README:
@@ -70,69 +70,100 @@ def summarise(rows: list[dict], cases: list[dict]) -> dict:
             "precision": round(len(found) / (len(found) + fa), 3) if (found or fa) else None, "by_kind": by_kind}
 
 
-def run_model(model: str | None, only: list[str] | None = None, keep: Path | None = None) -> dict:
-    import cases as bench
-
+def _run_case(model: str | None, case_id: str, folder: str, cw: str, policy: str | None) -> tuple[dict, float]:
+    """Run one case as one Studio job. Runs in its own process, because Studio reads its paths from env vars."""
     import shutil
 
-    work = Path(keep) if keep else Path(tempfile.mkdtemp(prefix="m2lab-bench-"))
+    import cases as bench
+
+    case = next(c for c in bench.CASES if c["id"] == case_id)
+
     if model:
-        if not os.environ.get("OPENROUTER_API_KEY"):
-            raise SystemExit("Set OPENROUTER_API_KEY to run a model (or leave out --model for the rules-only baseline).")
         os.environ.update({"M2LAB_LLM_PROVIDER": "openrouter", "M2LAB_MODEL": model})
     else:
         os.environ["M2LAB_LLM_PROVIDER"] = "none"
-    policy = os.environ.get("M2LAB_POLICY")  # your own policy, if you have one; else the defaults
 
     from m2lab.cli import _pipeline
     from m2lab.settings import load_settings
     from m2lab.watcher import Inbox
 
+    # Each case gets its own inbox, outbox and knowledge graph, so cases can't help or confuse each other
+    cw = Path(cw)
+    inbox, outbox = cw / "inbox", cw / "outbox"
+    inbox.mkdir(parents=True, exist_ok=True)
+    os.environ.update({"M2LAB_INBOX": str(inbox), "M2LAB_OUTBOX": str(outbox), "M2LAB_GRAPH_DB": str(cw / "graph.db"),
+                       "INDEXER_DB": str(cw / "kb" / "indexer.db"), "M2LAB_HITL": "off",
+                       "M2LAB_POLICY": policy or str(cw / "policy.yaml")})
+    s = load_settings()
+    worker = Inbox(s, lambda: _pipeline(s), reprocess=True)
+    dest = inbox / case["id"]
+    shutil.copytree(folder, dest, dirs_exist_ok=True)
+    t0 = time.time()
+    jid = worker.submit(dest)
+    while worker.work_once(timeout=0.1):
+        pass
+    result = outbox / jid / "result.json" if jid else None
+    findings = json.loads(result.read_text()).get("findings", []) if result and result.exists() else []
+    job = (worker.ledger.get_job(jid) if jid else None) or {}
+    row = score_case(case, findings)
+    row["status"] = job.get("status")
+    row["seconds"] = round(time.time() - t0)
+    cost = 0.0
+    audit = s.state_dir / "llm-audit.jsonl"
+    if audit.exists():
+        for line in audit.read_text().splitlines():
+            try:
+                cost += float(json.loads(line).get("cost_usd") or 0)
+            except (ValueError, json.JSONDecodeError):
+                pass
+    row["cost_usd"] = round(cost, 4)
+    return row, cost
+
+
+def run_model(model: str | None, only: list[str] | None = None, keep: Path | None = None, jobs: int = 0) -> dict:
+    """Run every case for one model. Cases run side by side (``jobs`` at a time, default all of them):
+    a model run is almost all waiting on the model, so this cuts the wall-clock time to about the slowest case."""
+    import multiprocessing as mp
+    from concurrent.futures import ProcessPoolExecutor
+
+    import cases as bench
+
+    work = Path(keep) if keep else Path(tempfile.mkdtemp(prefix="m2lab-bench-"))
+    if model and not os.environ.get("OPENROUTER_API_KEY"):
+        raise SystemExit("Set OPENROUTER_API_KEY to run a model (or leave out --model for the rules-only baseline).")
+    policy = os.environ.get("M2LAB_POLICY")  # your own policy, if you have one; else the defaults
+
     built = bench.build(work / "cases", only)
-    rows, cost, t0 = [], 0.0, time.time()
-    for case, folder in built:
-        # Each case gets its own inbox, outbox and knowledge graph, so cases can't help or confuse each other
-        cw = work / "runs" / case["id"]
-        inbox, outbox = cw / "inbox", cw / "outbox"
-        inbox.mkdir(parents=True, exist_ok=True)
-        os.environ.update({"M2LAB_INBOX": str(inbox), "M2LAB_OUTBOX": str(outbox), "M2LAB_GRAPH_DB": str(cw / "graph.db"),
-                           "INDEXER_DB": str(cw / "kb" / "indexer.db"), "M2LAB_HITL": "off",
-                           "M2LAB_POLICY": policy or str(cw / "policy.yaml")})
-        s = load_settings()
-        worker = Inbox(s, lambda: _pipeline(s), reprocess=True)
-        dest = inbox / case["id"]
-        shutil.copytree(folder, dest, dirs_exist_ok=True)
-        jid = worker.submit(dest)
-        while worker.work_once(timeout=0.1):
-            pass
-        result = outbox / jid / "result.json" if jid else None
-        findings = json.loads(result.read_text()).get("findings", []) if result and result.exists() else []
-        job = (worker.ledger.get_job(jid) if jid else None) or {}
-        row = score_case(case, findings)
-        row["status"] = job.get("status")
-        rows.append(row)
-        print(f"  {case['id']:<22} found {len(row['found'])}/{len(case['expected'])}"
-              f"  false alarms {len(row['false_alarms'])}  ({row['status']})", flush=True)
-        audit = s.state_dir / "llm-audit.jsonl"
-        if audit.exists():
-            for line in audit.read_text().splitlines():
-                try:
-                    cost += float(json.loads(line).get("cost_usd") or 0)
-                except (ValueError, json.JSONDecodeError):
-                    pass
+    t0 = time.time()
+    workers = max(1, min(jobs or len(built), len(built)))
+    with ProcessPoolExecutor(max_workers=workers, mp_context=mp.get_context("spawn")) as pool:
+        futs = [pool.submit(_run_case, model, case["id"], str(folder), str(work / "runs" / case["id"]), policy)
+                for case, folder in built]
+        rows, cost = [], 0.0
+        for (case, _), fut in zip(built, futs):
+            row, c = fut.result()
+            rows.append(row)
+            cost += c
+            print(f"  {case['id']:<22} found {len(row['found'])}/{len(case['expected'])}"
+                  f"  false alarms {len(row['false_alarms'])}  ({row['status']}, {row['seconds']} s)", flush=True)
     summary = summarise(rows, [c for c, _ in built])
     return {"model": model or "rules only (no AI)", "date": time.strftime("%Y-%m-%d"), "seconds": round(time.time() - t0),
+            "case_seconds": sum(r["seconds"] for r in rows), "parallel": workers,
             "cost_usd": round(cost, 4), **summary, "cases": rows}
 
 
+def _duration(seconds: int) -> str:
+    return f"{seconds} s" if seconds < 90 else f"{round(seconds / 60)} min"
+
+
 def markdown(results: list[dict]) -> str:
-    lines = ["| Reviewer | Found | Rule checks | Judgement | False alarms | Precision | Cost | Date |",
-             "|---|---|---|---|---|---|---|---|"]
+    lines = ["| Reviewer | Found | Rule checks | Judgement | False alarms | Precision | Cost | Time | Date |",
+             "|---|---|---|---|---|---|---|---|---|"]
     for r in results:
         k = r["by_kind"]
         lines.append(f"| {r['model']} | {r['found']} of {r['planted']} | {k['rule']['found']}/{k['rule']['planted']} | "
                      f"{k['judgement']['found']}/{k['judgement']['planted']} | {r['false_alarms']} | "
-                     f"{r['precision'] if r['precision'] is not None else '-'} | ${r['cost_usd']:.2f} | {r['date']} |")
+                     f"{r['precision'] if r['precision'] is not None else '-'} | ${r['cost_usd']:.2f} | {_duration(r['seconds'])} | {r['date']} |")
     return "\n".join(lines)
 
 
@@ -141,12 +172,13 @@ def main(argv=None) -> int:
     ap.add_argument("--model", action="append", help="OpenRouter model ID; repeat for several. Leave out for rules only.")
     ap.add_argument("--case", action="append", help="Run only this case id; repeat for several.")
     ap.add_argument("--out", default=str(HERE / "results"), help="Folder for the results JSON")
+    ap.add_argument("--jobs", type=int, default=0, help="Cases to run at once (default: all of them; 1 runs them one by one)")
     ap.add_argument("--markdown", action="store_true", help="Print a markdown table for the README")
     args = ap.parse_args(argv)
     results = []
     for model in args.model or [None]:
         print(f"\n{model or 'Rules only (no AI)'}")
-        r = run_model(model, args.case)
+        r = run_model(model, args.case, jobs=args.jobs)
         results.append(r)
         out = Path(args.out)
         out.mkdir(parents=True, exist_ok=True)

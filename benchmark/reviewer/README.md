@@ -27,16 +27,32 @@ OPENROUTER_API_KEY=sk-or-... python benchmark/reviewer/run.py \
   --model deepseek/deepseek-v4-pro --model anthropic/claude-sonnet-5.5 --markdown
 ```
 
-A model run costs a few cents per model with your key and follows your `m2lab-policy.yaml` if `M2LAB_POLICY`
+The ten cases run side by side, each in its own process (`--jobs 1` runs them one by one). Almost all of a model
+run is waiting on the model, so this brings the time down to about that of the slowest case. A model run costs from
+about $0.20 to $1 with your key, depending on the model, and follows your `m2lab-policy.yaml` if `M2LAB_POLICY`
 points to it. Results are saved in [`results/`](results/) as JSON; `--markdown` prints the table for the README.
 
 ## Results
 
-| Reviewer | Found | Rule checks | Judgement | False alarms | Precision | Cost | Date |
-|---|---|---|---|---|---|---|---|
-| rules only (no AI) | 5 of 8 | 5/5 | 0/3 | 0 | 1.0 | $0.00 | 2026-12-18 |
+| Reviewer | Found | Rule checks | Judgement | False alarms | Precision | Cost | Time | Date |
+|---|---|---|---|---|---|---|---|---|
+| rules only (no AI) | 5 of 8 | 5/5 | 0/3 | 0 | 1.0 | $0.00 | 25 s | 2026-12-18 |
+| deepseek/deepseek-v4-pro-0813 | 7 of 8 | 5/5 | 2/3 | 11 | 0.389 | $0.82 | 84 min ¹ | 2026-12-18 |
+| deepseek/deepseek-v4.1-flash | 7 of 8 | 5/5 | 2/3 | 30 | 0.189 | $0.18 | 19 min | 2026-12-18 |
 
-Model rows are added when the benchmark is run with a key.
+Each model row is one run on one day through OpenRouter. Costs and times vary by model, provider and load.
+¹ Run with the cases one after another, before they ran side by side; each case took 1.5 to 14 minutes,
+almost all of it waiting on the model.
+
+What the two model runs show:
+
+- Both found every rule mistake and 2 of the 3 judgement mistakes. Both missed the shaft material that breaks
+  the specification.
+- Many false alarms are reasonable engineering points that aren't planted mistakes, for example hot-dip
+  galvanising after machining spoiling an H7 bore, or an M8 thread callout with no depth. Some are repeats in
+  other words, and a few are misreadings (V4 Pro read the bolt callout M8x30 as a thread pitch of 30).
+- V4.1 Flash costs about a fifth as much but raised almost three times as many false alarms, including 5 on
+  the clean bracket. V4 Pro stayed quiet on the clean bracket but not on the clean pump.
 
 ## What it has found so far
 

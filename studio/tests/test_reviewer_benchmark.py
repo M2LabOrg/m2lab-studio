@@ -25,7 +25,9 @@ def test_scoring_counts_found_missed_and_false_alarms():
     assert row["found"] == ["rev"] and row["missed"] == ["mat"] and row["false_alarms"] == ["Scale missing"]
     s = run.summarise([row], [case])
     assert s["recall"] == 0.5 and s["by_kind"]["judgement"] == {"found": 0, "planted": 1}
-    assert "| x | 1 of 2 |" in run.markdown([{**s, "model": "x", "cost_usd": 0, "date": "d"}])
+    table = run.markdown([{**s, "model": "x", "cost_usd": 0.82, "seconds": 5015, "date": "d"},
+                          {**s, "model": "y", "cost_usd": 0, "seconds": 25, "date": "d"}])
+    assert "| x | 1 of 2 |" in table and "| $0.82 | 84 min | d |" in table and "| 25 s |" in table
 
 
 def test_every_case_builds_and_ids_are_unique(tmp_path):
@@ -43,6 +45,8 @@ def test_rules_baseline_is_clean_on_clean_cases_and_finds_rule_mistakes(tmp_path
     r = run.run_model(None, ["pump-clean", "pump-quantity", "bracket-clean"], keep=tmp_path)
     assert r["false_alarms"] == 0
     assert r["found"] == 1 and r["cost_usd"] == 0
+    assert r["parallel"] == 3 and len(r["cases"]) == 3  # the cases ran side by side, in their own processes
+    assert sorted(c["case"] for c in r["cases"]) == ["bracket-clean", "pump-clean", "pump-quantity"]
 
 
 def test_spreadsheet_bom_ending_in_qty_is_read_once(tmp_path):
