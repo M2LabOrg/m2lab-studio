@@ -240,3 +240,4 @@ client/logs/
 *.sqlite3
 **/uploads/
 **/.state/
+benchmark/pdf_speed/pdfs/

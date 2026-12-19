@@ -1,0 +1,97 @@
+"""The three ways the review can be split between agents (M2LAB_AGENT_MODE), driven by a scripted model."""
+
+from __future__ import annotations
+
+import json
+import shutil
+
+from langchain_core.messages import AIMessage
+
+from m2lab.pipeline import Pipeline
+from m2lab.settings import load_settings
+from m2lab.watcher import Inbox
+
+from .conftest import ScriptedModel
+
+
+def _run(env, samples, monkeypatch, script, mode):
+    monkeypatch.setenv("M2LAB_AGENT_MODE", mode)
+    monkeypatch.setenv("M2LAB_LLM_PROVIDER", "openrouter")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test")
+    s = load_settings()
+    s.hitl = "off"
+    shutil.copytree(samples, s.inbox / "samples", dirs_exist_ok=True)
+    pipe = Pipeline(s, model=ScriptedModel.make(script))
+    inbox = Inbox(s, lambda: pipe, ledger=pipe.ledger)
+    job = inbox.submit(s.inbox / "samples" / "AC-1042_mounting-bracket.pdf")
+    inbox.work_once()
+    return pipe, job, json.loads((s.outbox / job / "result.json").read_text())
+
+
+FINDING = {"severity": "major", "category": "manufacturability", "title": "Galvanising after machining closes the H7 bore",
+           "detail": "Note 3 requires hot dip galvanising after machining.", "evidence_ids": ["F1:N3"]}
+
+
+def test_agent_mode_defaults_to_single(monkeypatch):
+    from m2lab.agent import agent_mode
+
+    monkeypatch.delenv("M2LAB_AGENT_MODE", raising=False)
+    assert agent_mode() == "single"
+    monkeypatch.setenv("M2LAB_AGENT_MODE", "nonsense")
+    assert agent_mode() == "single"
+    monkeypatch.setenv("M2LAB_AGENT_MODE", " Swarm ")
+    assert agent_mode() == "swarm"
+
+
+def test_parallel_mode_asks_for_all_delegations_in_one_turn():
+    import re
+
+    from m2lab.agent import PARALLEL_STEP, SYSTEM_PROMPT
+
+    out = re.sub(r"4\. Delegate the review:.*?`cross-checker`\.", PARALLEL_STEP, SYSTEM_PROMPT, count=1, flags=re.S)
+    assert out != SYSTEM_PROMPT and "ONE turn" in out and "5. Link entities" in out
+
+
+def test_swarm_hands_the_job_from_intake_to_reviewer(env, samples, monkeypatch):
+    script = [
+        AIMessage("", tool_calls=[{"id": "1", "name": "classify_file", "args": {
+            "file_id": "F1", "doc_type": "engineering_drawing", "confidence": 0.95, "skill": "engineering-drawing",
+            "rationale": "Title block and dimensions."}}]),
+        AIMessage("", tool_calls=[{"id": "2", "name": "transfer_to_reviewer", "args": {}}]),
+        AIMessage("", tool_calls=[{"id": "3", "name": "record_finding", "args": FINDING}]),
+        AIMessage("", tool_calls=[{"id": "4", "name": "finish", "args": {"summary": "A bracket drawing with one issue."}}]),
+        AIMessage("Done."),
+    ]
+    pipe, job, res = _run(env, samples, monkeypatch, script, "swarm")
+    assert pipe.ledger.get_job(job)["status"] == "done"
+    assert res["mode"] == "agent"
+    assert [f["title"] for f in res["findings"] if f["origin"] == "agent"] == [FINDING["title"]]
+    assert res["summary"] == "A bracket drawing with one issue."
+    assert res["files"][0]["classified_by"] == "agent"
+
+
+def test_swarm_members_never_get_the_shell(tmp_path):
+    from pathlib import Path
+
+    from m2lab.agent import JobContext, ToolDenyMiddleware, build_agent
+
+    seen: list[set] = []
+
+    class Spy(ToolDenyMiddleware):
+        def wrap_model_call(self, request, handler):
+            seen.append({getattr(t, "name", None) for t in request.tools})
+            return handler(request)
+
+    import os
+
+    os.environ["M2LAB_AGENT_MODE"] = "swarm"
+    try:
+        script = [AIMessage("", tool_calls=[{"id": "1", "name": "transfer_to_reviewer", "args": {}}]), AIMessage("Done.")]
+        agent = build_agent(ScriptedModel.make(script), JobContext("j", [], []), [Spy(frozenset())], Path(tmp_path / "ws"))
+        agent.invoke({"messages": [("user", "go")]}, config={"configurable": {"thread_id": "t"}})
+    finally:
+        del os.environ["M2LAB_AGENT_MODE"]
+    assert len(seen) == 2  # intake, then the reviewer after the handoff
+    assert "transfer_to_reviewer" in seen[0] and "record_finding" not in seen[0]
+    assert "record_finding" in seen[1] and "transfer_to_cross_checker" in seen[1]
+    assert all("execute" not in names for names in seen)

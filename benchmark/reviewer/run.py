@@ -70,7 +70,8 @@ def summarise(rows: list[dict], cases: list[dict]) -> dict:
             "precision": round(len(found) / (len(found) + fa), 3) if (found or fa) else None, "by_kind": by_kind}
 
 
-def _run_case(model: str | None, case_id: str, folder: str, cw: str, policy: str | None) -> tuple[dict, float]:
+def _run_case(model: str | None, case_id: str, folder: str, cw: str, policy: str | None,
+              mode: str = "single") -> tuple[dict, float]:
     """Run one case as one Studio job. Runs in its own process, because Studio reads its paths from env vars."""
     import shutil
 
@@ -79,7 +80,7 @@ def _run_case(model: str | None, case_id: str, folder: str, cw: str, policy: str
     case = next(c for c in bench.CASES if c["id"] == case_id)
 
     if model:
-        os.environ.update({"M2LAB_LLM_PROVIDER": "openrouter", "M2LAB_MODEL": model})
+        os.environ.update({"M2LAB_LLM_PROVIDER": "openrouter", "M2LAB_MODEL": model, "M2LAB_AGENT_MODE": mode})
     else:
         os.environ["M2LAB_LLM_PROVIDER"] = "none"
 
@@ -123,7 +124,8 @@ def _run_case(model: str | None, case_id: str, folder: str, cw: str, policy: str
     return row, cost
 
 
-def run_model(model: str | None, only: list[str] | None = None, keep: Path | None = None, jobs: int = 0) -> dict:
+def run_model(model: str | None, only: list[str] | None = None, keep: Path | None = None, jobs: int = 0,
+              mode: str = "single") -> dict:
     """Run every case for one model. Cases run side by side (``jobs`` at a time, default all of them):
     a model run is almost all waiting on the model, so this cuts the wall-clock time to about the slowest case."""
     import multiprocessing as mp
@@ -140,7 +142,7 @@ def run_model(model: str | None, only: list[str] | None = None, keep: Path | Non
     t0 = time.time()
     workers = max(1, min(jobs or len(built), len(built)))
     with ProcessPoolExecutor(max_workers=workers, mp_context=mp.get_context("spawn")) as pool:
-        futs = [pool.submit(_run_case, model, case["id"], str(folder), str(work / "runs" / case["id"]), policy)
+        futs = [pool.submit(_run_case, model, case["id"], str(folder), str(work / "runs" / case["id"]), policy, mode)
                 for case, folder in built]
         rows, cost = [], 0.0
         for (case, _), fut in zip(built, futs):
@@ -150,7 +152,8 @@ def run_model(model: str | None, only: list[str] | None = None, keep: Path | Non
             print(f"  {case['id']:<22} found {len(row['found'])}/{len(case['expected'])}"
                   f"  false alarms {len(row['false_alarms'])}  ({row['status']}, {row['mode'] or '-'}, {row['seconds']} s)", flush=True)
     summary = summarise(rows, [c for c, _ in built])
-    return {"model": model or "rules only (no AI)", "date": time.strftime("%Y-%m-%d"), "seconds": round(time.time() - t0),
+    label = model if not model or mode == "single" else f"{model} ({mode})"
+    return {"model": label or "rules only (no AI)", "agent_mode": mode if model else None, "date": time.strftime("%Y-%m-%d"), "seconds": round(time.time() - t0),
             "case_seconds": sum(r["seconds"] for r in rows), "parallel": workers,
             "cost_usd": round(cost, 4), **summary,
             "fell_back": sum(1 for r in rows if model and r.get("mode") != "agent"), "cases": rows}
@@ -178,12 +181,14 @@ def main(argv=None) -> int:
     ap.add_argument("--case", action="append", help="Run only this case id; repeat for several.")
     ap.add_argument("--out", default=str(HERE / "results"), help="Folder for the results JSON")
     ap.add_argument("--jobs", type=int, default=0, help="Cases to run at once (default: all of them; 1 runs them one by one)")
+    ap.add_argument("--mode", choices=("single", "parallel", "swarm"), default="single",
+                    help="How the agents split the review: one Deep Agent (default), its subagents all at once, or a swarm")
     ap.add_argument("--markdown", action="store_true", help="Print a markdown table for the README")
     args = ap.parse_args(argv)
     results = []
     for model in args.model or [None]:
-        print(f"\n{model or 'Rules only (no AI)'}")
-        r = run_model(model, args.case, jobs=args.jobs)
+        print(f"\n{model or 'Rules only (no AI)'}" + (f" ({args.mode})" if model and args.mode != "single" else ""))
+        r = run_model(model, args.case, jobs=args.jobs, mode=args.mode)
         results.append(r)
         out = Path(args.out)
         out.mkdir(parents=True, exist_ok=True)

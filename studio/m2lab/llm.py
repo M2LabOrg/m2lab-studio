@@ -14,6 +14,7 @@ policy check, redaction of outgoing messages, budget, audit line.
 
 from __future__ import annotations
 
+import time
 from dataclasses import replace
 from typing import Any, Callable
 
@@ -136,7 +137,7 @@ class GatewayMiddleware(AgentMiddleware):
             new_msgs.append(m)
         return request.override(messages=new_msgs), counts, (*_measure(new_msgs), mid)
 
-    def _after(self, response, counts, sent):
+    def _after(self, response, counts, sent, t0: float | None = None):
         chars, images, mid = sent
         usage = {}
         msgs = getattr(response, "result", None) or []
@@ -147,20 +148,24 @@ class GatewayMiddleware(AgentMiddleware):
         entry = {"job": self.job_id, "provider": self.settings.provider, "model": mid,
                  "chars_sent": chars, "images_sent": images, "redactions": counts, "input_tokens": usage.get("input_tokens"),
                  "output_tokens": usage.get("output_tokens"), **_cost_fields(msg, self.settings, usage, mid), "blocked": False}
+        if t0 is not None:  # how long the model took to answer, for speed checks (no content)
+            entry["seconds"] = round(time.monotonic() - t0, 2)
         pol.audit(entry, self.policy)
         if counts and self.on_event:
             self.on_event("gateway", f"Gateway redacted {sum(counts.values())} value(s) before sending", counts)
 
     def wrap_model_call(self, request, handler):
         request, counts, sent = self._prepare(request)
+        t0 = time.monotonic()
         response = handler(request)
-        self._after(response, counts, sent)
+        self._after(response, counts, sent, t0)
         return response
 
     async def awrap_model_call(self, request, handler):
         request, counts, sent = self._prepare(request)
+        t0 = time.monotonic()
         response = await handler(request)
-        self._after(response, counts, sent)
+        self._after(response, counts, sent, t0)
         return response
 
 
