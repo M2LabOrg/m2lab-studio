@@ -2,16 +2,16 @@
   "model": "deepseek/deepseek-v4.1-flash",
   "agent_mode": "single",
   "date": "2026-12-19",
-  "seconds": 126,
-  "case_seconds": 249,
+  "seconds": 223,
+  "case_seconds": 523,
   "parallel": 3,
-  "cost_usd": 0.0403,
+  "cost_usd": 0.0647,
   "planted": 2,
   "found": 2,
   "missed": 0,
-  "false_alarms": 9,
+  "false_alarms": 21,
   "recall": 1.0,
-  "precision": 0.182,
+  "precision": 0.087,
   "by_kind": {
     "rule": {
       "found": 0,
@@ -22,17 +22,24 @@
       "planted": 2
     }
   },
-  "fell_back": 3,
+  "fell_back": 2,
   "cases": [
     {
       "case": "bracket-clean",
       "found": [],
       "missed": [],
-      "false_alarms": [],
+      "false_alarms": [
+        "Plate outline height/width and hole locating dimensions missing",
+        "Hot dip galvanising after machining conflicts with \u00d840 H7 fit and M8 threads",
+        "Title block has no checked-by field and no mass",
+        "4x M8 thread callout incomplete (no depth, no pitch/class, ISO 965 not referenced)",
+        "Ra 1.6 not tied to a specific surface",
+        "4x M8 threaded holes are called out but not shown in either view"
+      ],
       "status": "done",
-      "mode": "blocked",
-      "seconds": 63,
-      "cost_usd": 0.0149
+      "mode": "agent",
+      "seconds": 119,
+      "cost_usd": 0.0147
     },
     {
       "case": "bracket-material",
@@ -41,15 +48,17 @@
       ],
       "missed": [],
       "false_alarms": [
-        "Hole pitch and plate thickness rely only on the general tolerance note",
-        "Hot dip galvanising after machining will close up the \u00d840 H7 fit and spoil the Ra 1.6 surface",
-        "Plate height and the positions of the \u00d840 H7 bore and threaded holes are not dimensioned",
-        "Thread callout \"4x M8\" is incomplete (no pitch or depth)"
+        "4x M8 tapped holes have no position dimensions and are not shown in the views",
+        "Hot dip galvanising after machining will close up the \u00d840 H7 fit",
+        "Plate height (vertical extent of the front view) is not dimensioned",
+        "\u00d840 H7 bore centre position is not dimensioned",
+        "M8 thread callout is incomplete (no pitch, depth or class)",
+        "No \"checked by\" entry in the title block"
       ],
       "status": "done",
       "mode": "blocked",
-      "seconds": 126,
-      "cost_usd": 0.0146
+      "seconds": 181,
+      "cost_usd": 0.0225
     },
     {
       "case": "pump-bearing-vs-spec",
@@ -58,16 +67,20 @@
       ],
       "missed": [],
       "false_alarms": [
-        "Drawing is at revision A but has no revision table or revision history",
-        "Drawing parts list gives no material or surface treatment for items 2\u20135, and omits the galvanising required by the spec",
-        "Specification TS-2000 has no revision, issue date or owner",
-        "M8x30 bolt callout read as a 30 mm thread pitch",
-        "Purchasing BOM has no supplier or lead-time column for bought-out items"
+        "Drawing parts list gives material for only one of five items",
+        "Spec TS-2000 has no revision, date or owner, and its standards are cited without year",
+        "Drawing does not carry the spec's hot dip galvanising requirement for bracket AC-1042",
+        "Assembly view has no item balloons or leader lines",
+        "Drawing is at REV A but has no revision table or revision history",
+        "Drawing does not cite ISO 128 / ISO 7200 as required by TS-2000",
+        "AC-1050 shaft material/heat treatment not stated on drawing; \"quenched and tempered\" missing",
+        "Material certificate EN 10204 3.1 required by spec but not referenced in drawing or BOM",
+        "AC-1042 bracket finish (ISO 1461 hot dip galvanised) missing from drawing and BOM"
       ],
       "status": "done",
       "mode": "blocked",
-      "seconds": 60,
-      "cost_usd": 0.0108
+      "seconds": 223,
+      "cost_usd": 0.0276
     }
   ]
 }

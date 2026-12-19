@@ -2,44 +2,42 @@
   "model": "deepseek/deepseek-v4.1-flash (parallel)",
   "agent_mode": "parallel",
   "date": "2026-12-19",
-  "seconds": 123,
-  "case_seconds": 283,
+  "seconds": 137,
+  "case_seconds": 332,
   "parallel": 3,
-  "cost_usd": 0.0385,
+  "cost_usd": 0.0665,
   "planted": 2,
-  "found": 2,
-  "missed": 0,
-  "false_alarms": 16,
-  "recall": 1.0,
-  "precision": 0.111,
+  "found": 1,
+  "missed": 1,
+  "false_alarms": 12,
+  "recall": 0.5,
+  "precision": 0.077,
   "by_kind": {
     "rule": {
       "found": 0,
       "planted": 0
     },
     "judgement": {
-      "found": 2,
+      "found": 1,
       "planted": 2
     }
   },
-  "fell_back": 2,
+  "fell_back": 1,
   "cases": [
     {
       "case": "bracket-clean",
       "found": [],
       "missed": [],
       "false_alarms": [
-        "Note 4 text is contaminated with the title-block company name",
-        "Ra 1.6 has no surface indication and is voided by galvanising",
-        "\u00d840 H7 bore cannot survive hot-dip galvanising after machining",
-        "\"4x M8\" thread callout has no depth and no view showing the holes",
-        "Plate height is not dimensioned anywhere on the sheet",
-        "Hole positions have no datum or edge distances"
+        "Plate height and vertical hole positions are not dimensioned",
+        "4x M8 threaded holes called out but not shown or located",
+        "Ra 1.6 roughness callout is not attached to a surface",
+        "Hot dip galvanising after machining will close up the \u00d840 H7 fit"
       ],
       "status": "done",
-      "mode": "blocked",
-      "seconds": 98,
-      "cost_usd": 0.0185
+      "mode": "agent",
+      "seconds": 124,
+      "cost_usd": 0.0222
     },
     {
       "case": "bracket-material",
@@ -48,34 +46,32 @@
       ],
       "missed": [],
       "false_alarms": [
-        "Hot dip galvanising after machining conflicts with \u00d840 H7 bore and Ra 1.6",
-        "Overall height/width (envelope) dimensions missing",
-        "Thread callout \"4x M8\" incomplete (no pitch, class, depth or through indication)",
-        "Notes block split across text frames; note 4 text contaminated with title block name",
-        "Hole and bore locations undimensioned, no datums",
-        "Functional 180 hole pitch left to ISO 2768-m general tolerance",
-        "\u00d840 H7 bore given without its mating part or required clearance"
+        "Hot dip galvanising after machining will close up the \u00d840 H7 fit",
+        "Note 4 text was extracted with title-block text merged in",
+        "\"4x M8\" thread callout is incomplete and has no matching holes in the views",
+        "Functional 180 hole pitch left to general tolerance while overall length is toleranced \u00b10.2"
       ],
       "status": "done",
       "mode": "agent",
-      "seconds": 122,
-      "cost_usd": 0.0123
+      "seconds": 137,
+      "cost_usd": 0.0177
     },
     {
       "case": "pump-bearing-vs-spec",
-      "found": [
+      "found": [],
+      "missed": [
         "bearing-vs-spec"
       ],
-      "missed": [],
       "false_alarms": [
-        "Bolt callout M8x30 mis-read as a 30 mm thread pitch",
-        "No revision table on the drawing despite revision A",
-        "Drawing parts list omits material for items 2\u20135"
+        "No header/revision metadata linking BOM to drawing revision",
+        "Purchasing BOM lacks price and lead-time columns",
+        "Purchased lines (bolts, bearing) have no supplier; no Supplier column",
+        "Mixed part-number schemes (AC-#### vs ISO/SKF designations)"
       ],
       "status": "done",
       "mode": "blocked",
-      "seconds": 63,
-      "cost_usd": 0.0077
+      "seconds": 71,
+      "cost_usd": 0.0266
     }
   ]
 }
