@@ -1,0 +1,168 @@
+{
+  "model": "deepseek/deepseek-v4.1-flash",
+  "date": "2026-12-18",
+  "seconds": 1126,
+  "case_seconds": 6217,
+  "parallel": 10,
+  "cost_usd": 0.1845,
+  "planted": 8,
+  "found": 7,
+  "missed": 1,
+  "false_alarms": 30,
+  "recall": 0.875,
+  "precision": 0.189,
+  "by_kind": {
+    "rule": {
+      "found": 5,
+      "planted": 5
+    },
+    "judgement": {
+      "found": 2,
+      "planted": 3
+    }
+  },
+  "cases": [
+    {
+      "case": "bracket-clean",
+      "found": [],
+      "missed": [],
+      "false_alarms": [
+        "Plate height and hole locations are not dimensioned",
+        "Ra 1.6 finish cannot survive hot-dip galvanising",
+        "Hot-dip galvanising after machining will destroy the \u00d840 H7 fit",
+        "\"4x M8\" thread callout is incomplete and not tied to any hole",
+        "Hole pitch 180 is untoleranced while the holes it locates are \u00b10.1"
+      ],
+      "status": "done",
+      "seconds": 1124,
+      "cost_usd": 0.0313
+    },
+    {
+      "case": "bracket-revision",
+      "found": [
+        "rev-mismatch"
+      ],
+      "missed": [],
+      "false_alarms": [],
+      "status": "done",
+      "seconds": 93,
+      "cost_usd": 0.0105
+    },
+    {
+      "case": "bracket-material",
+      "found": [
+        "material-vs-history"
+      ],
+      "missed": [],
+      "false_alarms": [
+        "Hot dip galvanising after machining will close up the \u00d840 H7 bore and destroy the Ra 1.6 finish",
+        "Title block has no \"checked by\" entry",
+        "Thread callout \"4x M8\" is incomplete (no pitch, depth or thread class)"
+      ],
+      "status": "done",
+      "seconds": 930,
+      "cost_usd": 0.0298
+    },
+    {
+      "case": "bracket-unapproved",
+      "found": [
+        "not-approved"
+      ],
+      "missed": [],
+      "false_alarms": [
+        "4x M8 tapped holes are called out but not located by any dimension",
+        "Ra 1.6 surface finish is not tied to a specific face",
+        "Hot-dip galvanising after machining will close up the \u00d840 H7 bore and ruin the Ra 1.6 finish",
+        "\u00d840 H7 bore position is only implied by symmetry",
+        "M8 thread callout is incomplete (no pitch or depth)",
+        "Note 4 text is merged with the title-block company name in the extracted record"
+      ],
+      "status": "done",
+      "seconds": 999,
+      "cost_usd": 0.0417
+    },
+    {
+      "case": "bracket-no-tolerance",
+      "found": [
+        "no-general-tolerance"
+      ],
+      "missed": [],
+      "false_alarms": [],
+      "status": "done",
+      "seconds": 97,
+      "cost_usd": 0.0069
+    },
+    {
+      "case": "pump-clean",
+      "found": [],
+      "missed": [],
+      "false_alarms": [],
+      "status": "done",
+      "seconds": 753,
+      "cost_usd": 0.0042
+    },
+    {
+      "case": "pump-quantity",
+      "found": [
+        "qty-mismatch"
+      ],
+      "missed": [],
+      "false_alarms": [
+        "EN 10204 3.1 material certificate required by spec but not referenced on drawing or purchasing BOM",
+        "AC-1050 quenched-and-tempered condition required by spec but missing from purchasing BOM and drawing",
+        "Pump assembly BOM lacks impeller/seal/gasket items needed for the specified duty",
+        "Purchasing BOM material column conflates property class with material grade",
+        "AC-1042 hot dip galvanising (ISO 1461) required by spec but not on drawing or purchasing BOM",
+        "Spec requires drawings per ISO 128/ISO 7200; drawing cites neither and has no revision table"
+      ],
+      "status": "done",
+      "seconds": 592,
+      "cost_usd": 0.0213
+    },
+    {
+      "case": "pump-missing-bearing",
+      "found": [
+        "bearing-not-ordered"
+      ],
+      "missed": [],
+      "false_alarms": [
+        "Title block incomplete against ISO 7200 required fields",
+        "Shaft AC-1050 heat treatment (quenched and tempered) missing from BOM and drawing",
+        "M8x30 thread callout mis-read as pitch 30; thread pitch not specified",
+        "No deburr / edge-break note on the drawing",
+        "Bracket AC-1042 galvanising requirement not carried into BOM or drawing",
+        "Revision A in title block but no revision table on drawing",
+        "Spec references standards without year/edition"
+      ],
+      "status": "done",
+      "seconds": 569,
+      "cost_usd": 0.0175
+    },
+    {
+      "case": "pump-shaft-material",
+      "found": [],
+      "missed": [
+        "shaft-material-vs-spec"
+      ],
+      "false_alarms": [],
+      "status": "done",
+      "seconds": 459,
+      "cost_usd": 0.0031
+    },
+    {
+      "case": "pump-bearing-vs-spec",
+      "found": [
+        "bearing-vs-spec"
+      ],
+      "missed": [],
+      "false_alarms": [
+        "No revision table on a drawing issued at REV A, and no sheet size in the title block",
+        "Drawing omits material and finish for the mounting bracket and drive shaft required by the spec",
+        "Fastener call-up mixes ISO 4017 (screws) with the description \"HEX BOLT\" and gives 8.8 as a material"
+      ],
+      "status": "done",
+      "seconds": 601,
+      "cost_usd": 0.0182
+    }
+  ]
+}
