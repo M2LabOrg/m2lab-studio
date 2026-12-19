@@ -244,7 +244,7 @@
       main.innerHTML = `<section class="setup" aria-labelledby="setup-h"><div class="row small muted" aria-hidden="true">${dots}</div><div class="card stack" id="setup-h">${body}</div></section>`;
       $$(".choice button").forEach((b) => b.addEventListener("click", () => { st.provider = b.dataset.p; draw(); }));
       bindModelPicker().then(drawEyesNote);
-      bindEyes(); bindFallbacks();
+      bindEyes(); bindFallbacks(); bindAgentMode();
       $("#back")?.addEventListener("click", () => { st.step--; draw(); });
       $("#next")?.addEventListener("click", async (ev) => {
         ev.target.disabled = true;
@@ -281,15 +281,43 @@
           <ul id="mlist" class="mlist" role="listbox" aria-label="OpenRouter models" hidden></ul></div>
           <p class="small muted" id="mhint">Type to search OpenRouter's models by name. The model's ID is saved for you.</p>
         </div>
-        ${eyesFields(s)}`;
+        ${eyesFields(s)}
+        ${agentModeFields(s)}`;
     }
     if (p === "ollama" || p === "openai-compatible") {
       return `
         <label class="field">Server address<input type="url" id="base_url" value="${h(s.base_url || "http://localhost:11434")}" spellcheck="false"></label>
         <label class="field">Model<input type="text" id="model" value="${h(s.provider === p ? s.model : "qwen3:8b")}" spellcheck="false"></label>
-        <p class="small muted">Ollama: run <span class="mono">ollama pull qwen3:8b</span> first. LM Studio, vLLM and llama.cpp servers work too.</p>`;
+        <p class="small muted">Ollama: run <span class="mono">ollama pull qwen3:8b</span> first. LM Studio, vLLM and llama.cpp servers work too.</p>
+        ${agentModeFields(s)}`;
     }
     return "";
+  }
+  // How the review runs: one agent, its subagents all at once, or a swarm that hands the job on
+  const AGENT_MODES = [
+    ["single", "Single agent", "One agent plans the review and calls its helpers when needed. The most thorough in our tests."],
+    ["parallel", "Parallel subagents", "The helpers review every file at the same time. Faster on packages of several files."],
+    ["swarm", "Swarm", "Three agents hand the job on: intake, reviewer, cross-checker. Fastest, cheapest and quietest in early tests, but it can miss an issue."],
+  ];
+  let agentModeChoice = "single";
+  const agentModeNote = (v) => (AGENT_MODES.find(([x]) => x === v) || AGENT_MODES[0])[2];
+  function agentModeFields(s) {
+    agentModeChoice = AGENT_MODES.some(([v]) => v === s.agent_mode) ? s.agent_mode : "single";
+    return `
+        <div class="field" role="group" aria-labelledby="am-h">
+          <span id="am-h">How the review runs</span>
+          <div class="seg" role="group" aria-label="How the review runs">${AGENT_MODES.map(([v, label]) =>
+            `<button type="button" data-amode="${v}" aria-pressed="${v === agentModeChoice}">${label}</button>`).join("")}</div>
+          <p class="small muted" id="am-note">${h(agentModeNote(agentModeChoice))}</p>
+        </div>`;
+  }
+  function bindAgentMode() {
+    $$("[data-amode]").forEach((b) => b.addEventListener("click", () => {
+      agentModeChoice = b.dataset.amode;
+      $$("[data-amode]").forEach((x) => x.setAttribute("aria-pressed", x === b));
+      const n = $("#am-note");
+      if (n) n.textContent = agentModeNote(agentModeChoice);
+    }));
   }
   // Looking at pages: one model for everything, or a thinking model plus a low-cost "eyes" model
   const EYES_DEFAULT = "deepseek/deepseek-v4.1-flash";
@@ -390,6 +418,7 @@
     const body = { provider: p };
     if ($("#model")) body.model = (p === "openrouter" && $("#model").dataset.id) || $("#model").value;
     if (p === "openrouter" && $("#fbmodel")) body.fallback_models = fallbackIds;
+    if ($("[data-amode]")) body.agent_mode = agentModeChoice;
     if (p === "openrouter" && $("#vmodel")) body.vision_model = eyesMode() === "two" ? ($("#vmodel").dataset.id || $("#vmodel").value.trim()) : "";
     if ($("#base_url")) body.base_url = $("#base_url").value;
     if ($("#api_key") && $("#api_key").value.trim()) body.api_key = $("#api_key").value.trim();
@@ -4579,10 +4608,10 @@
       $$("[data-prov]").forEach((x) => x.setAttribute("aria-pressed", x === b));
       $("#provf").innerHTML = providerFields(provider, s);
       bindModelPicker().then(drawEyesNote);
-      bindEyes(); bindFallbacks();
+      bindEyes(); bindFallbacks(); bindAgentMode();
     }));
     bindModelPicker().then(drawEyesNote);
-    bindEyes(); bindFallbacks();
+    bindEyes(); bindFallbacks(); bindAgentMode();
     const mres = (text, state = "") => { const el = $("#mres"); el.textContent = text; el.className = `small mres ${state}`; };
     $("#provf").addEventListener("input", () => mres(""));
     $$("[data-prov]").forEach((b) => b.addEventListener("click", () => mres("")));

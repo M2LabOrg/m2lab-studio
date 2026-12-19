@@ -364,6 +364,8 @@ def setup():
             elif not om.ID_SHAPE.match(eyes):
                 return jsonify({"error": "Eyes model: " + om.explain(eyes, [])}), 400
         clean["vision_model"] = eyes
+    if data.get("agent_mode") in ("single", "parallel", "swarm"):
+        clean["agent_mode"] = data["agent_mode"]
     if isinstance(data.get("fallback_models"), list):
         fb = [str(x).strip()[:300] for x in data["fallback_models"] if str(x).strip()][:3]
         if fb and provider == "openrouter":

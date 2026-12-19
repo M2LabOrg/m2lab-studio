@@ -95,3 +95,44 @@ def test_swarm_members_never_get_the_shell(tmp_path):
     assert "transfer_to_reviewer" in seen[0] and "record_finding" not in seen[0]
     assert "record_finding" in seen[1] and "transfer_to_cross_checker" in seen[1]
     assert all("execute" not in names for names in seen)
+
+
+def test_settings_save_the_agent_mode(env, monkeypatch):
+    import sys
+    from pathlib import Path
+
+    import pytest
+
+    flask = pytest.importorskip("flask")
+    monkeypatch.setenv("M2LAB_EMBEDDED_WATCHER", "0")
+    client = Path(__file__).resolve().parents[2] / "client"
+    sys.path.insert(0, str(client))
+    import studio_routes
+
+    app = flask.Flask(__name__, template_folder=str(client / "templates"), static_folder=str(client / "static"))
+    app.register_blueprint(studio_routes.bp)
+    web = app.test_client()
+    H = {"X-M2Lab": "1"}
+    assert load_settings().agent_mode == "single"
+    r = web.post("/api/studio/setup", headers=H, json={"provider": "none", "agent_mode": "swarm"})
+    assert r.status_code == 200 and r.get_json()["settings"]["agent_mode"] == "swarm"
+    assert load_settings().agent_mode == "swarm"
+    web.post("/api/studio/setup", headers=H, json={"provider": "none", "agent_mode": "rm -rf"})
+    assert load_settings().agent_mode == "swarm"  # unknown values are ignored
+    monkeypatch.setenv("M2LAB_AGENT_MODE", "parallel")  # the environment still wins, as for the other settings
+    assert load_settings().agent_mode == "parallel"
+
+
+def test_swarm_without_the_package_says_so_and_uses_the_single_agent(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    import m2lab.agent as ag
+
+    events = []
+    monkeypatch.setattr(ag, "swarm_available", lambda: False)
+    ctx = ag.JobContext("j", [], [], on_event=lambda *a: events.append(a))
+    script = [AIMessage("", tool_calls=[{"id": "1", "name": "finish", "args": {"summary": "ok"}}]), AIMessage("Done.")]
+    agent = ag.build_agent(ScriptedModel.make(script), ctx, [], Path(tmp_path / "ws"), mode="swarm")
+    agent.invoke({"messages": [("user", "go")]})
+    assert ctx.summary == "ok"
+    assert any(e[0] == "warning" and "langgraph-swarm" in e[1] for e in events)
