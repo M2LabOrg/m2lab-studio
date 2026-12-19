@@ -364,6 +364,35 @@ def setup():
             elif not om.ID_SHAPE.match(eyes):
                 return jsonify({"error": "Eyes model: " + om.explain(eyes, [])}), 400
         clean["vision_model"] = eyes
+    if data.get("agent_mode") in ("single", "parallel", "swarm"):
+        clean["agent_mode"] = data["agent_mode"]
+    if isinstance(data.get("fallback_models"), list):
+        fb = [str(x).strip()[:300] for x in data["fallback_models"] if str(x).strip()][:3]
+        if fb and provider == "openrouter":
+            from m2lab import models as om
+
+            found, _src = om.list_models(S().outbox) if _catalog_allowed() else ([], "off")
+            main_id = clean.get("model") or S().model
+            main = next((m for m in found if m["id"] == main_id), {})
+            checked = []
+            for typed in fb:
+                if found:
+                    mid, sugg = om.resolve(typed, found)
+                    if not mid:
+                        return jsonify({"error": "Fallback model: " + om.explain(typed, sugg), "suggestions": sugg}), 400
+                    hit = next((m for m in found if m["id"] == mid), {})
+                    # a fallback keeps a review going; it must not raise the bill: same price or cheaper only
+                    if main and hit and main.get("in_price") is not None and hit.get("in_price") is not None and (
+                            hit["in_price"] > main["in_price"] or (hit.get("out_price") or 0) > (main.get("out_price") or 0)):
+                        return jsonify({"error": f"{hit.get('name', mid)} costs more than your main model. "
+                                                 "Pick a fallback that costs the same or less."}), 400
+                    typed = mid
+                elif not om.ID_SHAPE.match(typed):
+                    return jsonify({"error": "Fallback model: " + om.explain(typed, [])}), 400
+                if typed != main_id and typed not in checked:
+                    checked.append(typed)
+            fb = checked
+        clean["fallback_models"] = fb if provider == "openrouter" else []
     save_setup(S().outbox, clean)
     if _inbox_ref is not None:  # the embedded worker picks up the new model, review and privacy settings
         _inbox_ref.reload_settings()

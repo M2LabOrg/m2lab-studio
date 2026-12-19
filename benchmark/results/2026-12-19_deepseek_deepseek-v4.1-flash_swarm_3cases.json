@@ -1,0 +1,66 @@
+{
+  "model": "deepseek/deepseek-v4.1-flash (swarm)",
+  "agent_mode": "swarm",
+  "date": "2026-12-19",
+  "seconds": 61,
+  "case_seconds": 155,
+  "parallel": 3,
+  "cost_usd": 0.0291,
+  "planted": 2,
+  "found": 1,
+  "missed": 1,
+  "false_alarms": 3,
+  "recall": 0.5,
+  "precision": 0.25,
+  "by_kind": {
+    "rule": {
+      "found": 0,
+      "planted": 0
+    },
+    "judgement": {
+      "found": 1,
+      "planted": 2
+    }
+  },
+  "fell_back": 0,
+  "cases": [
+    {
+      "case": "bracket-clean",
+      "found": [],
+      "missed": [],
+      "false_alarms": [],
+      "status": "done",
+      "mode": "agent",
+      "seconds": 44,
+      "cost_usd": 0.0129
+    },
+    {
+      "case": "bracket-material",
+      "found": [
+        "material-vs-history"
+      ],
+      "missed": [],
+      "false_alarms": [
+        "Hot dip galvanising after machining will destroy the \u00d840 H7 fit and \u00b10.1 hole tolerances",
+        "4x M8 thread callout incomplete (no depth, no pitch)",
+        "No \"checked by\" in title block; only drawn and approved"
+      ],
+      "status": "done",
+      "mode": "agent",
+      "seconds": 60,
+      "cost_usd": 0.0092
+    },
+    {
+      "case": "pump-bearing-vs-spec",
+      "found": [],
+      "missed": [
+        "bearing-vs-spec"
+      ],
+      "false_alarms": [],
+      "status": "done",
+      "mode": "agent",
+      "seconds": 51,
+      "cost_usd": 0.0069
+    }
+  ]
+}

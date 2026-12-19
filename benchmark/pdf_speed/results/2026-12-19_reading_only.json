@@ -1,0 +1,53 @@
+[
+  {
+    "pdf": "TS-4100_short_5p.pdf",
+    "pages": 5,
+    "text_layer_s": 0.01,
+    "layout_reader_s": 0.2,
+    "blocks": 19,
+    "equations": 0,
+    "extraction_s": 0.8,
+    "previews": 5,
+    "rules_s": 0.0,
+    "reading_s_per_page": 0.16,
+    "slowest_page": {
+      "page": 1,
+      "seconds": 0.021
+    },
+    "pages_per_minute_reading": 375
+  },
+  {
+    "pdf": "TS-4100_medium_30p.pdf",
+    "pages": 30,
+    "text_layer_s": 0.04,
+    "layout_reader_s": 1.29,
+    "blocks": 110,
+    "equations": 0,
+    "extraction_s": 3.19,
+    "previews": 30,
+    "rules_s": 0.001,
+    "reading_s_per_page": 0.106,
+    "slowest_page": {
+      "page": 1,
+      "seconds": 0.052
+    },
+    "pages_per_minute_reading": 564
+  },
+  {
+    "pdf": "TS-4100_long_100p.pdf",
+    "pages": 100,
+    "text_layer_s": 0.13,
+    "layout_reader_s": 4.57,
+    "blocks": 367,
+    "equations": 0,
+    "extraction_s": 6.7,
+    "previews": 30,
+    "rules_s": 0.001,
+    "reading_s_per_page": 0.067,
+    "slowest_page": {
+      "page": 12,
+      "seconds": 0.098
+    },
+    "pages_per_minute_reading": 896
+  }
+]

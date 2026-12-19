@@ -1,0 +1,77 @@
+{
+  "model": "deepseek/deepseek-v4.1-flash (parallel)",
+  "agent_mode": "parallel",
+  "date": "2026-12-19",
+  "seconds": 137,
+  "case_seconds": 332,
+  "parallel": 3,
+  "cost_usd": 0.0665,
+  "planted": 2,
+  "found": 1,
+  "missed": 1,
+  "false_alarms": 12,
+  "recall": 0.5,
+  "precision": 0.077,
+  "by_kind": {
+    "rule": {
+      "found": 0,
+      "planted": 0
+    },
+    "judgement": {
+      "found": 1,
+      "planted": 2
+    }
+  },
+  "fell_back": 1,
+  "cases": [
+    {
+      "case": "bracket-clean",
+      "found": [],
+      "missed": [],
+      "false_alarms": [
+        "Plate height and vertical hole positions are not dimensioned",
+        "4x M8 threaded holes called out but not shown or located",
+        "Ra 1.6 roughness callout is not attached to a surface",
+        "Hot dip galvanising after machining will close up the \u00d840 H7 fit"
+      ],
+      "status": "done",
+      "mode": "agent",
+      "seconds": 124,
+      "cost_usd": 0.0222
+    },
+    {
+      "case": "bracket-material",
+      "found": [
+        "material-vs-history"
+      ],
+      "missed": [],
+      "false_alarms": [
+        "Hot dip galvanising after machining will close up the \u00d840 H7 fit",
+        "Note 4 text was extracted with title-block text merged in",
+        "\"4x M8\" thread callout is incomplete and has no matching holes in the views",
+        "Functional 180 hole pitch left to general tolerance while overall length is toleranced \u00b10.2"
+      ],
+      "status": "done",
+      "mode": "agent",
+      "seconds": 137,
+      "cost_usd": 0.0177
+    },
+    {
+      "case": "pump-bearing-vs-spec",
+      "found": [],
+      "missed": [
+        "bearing-vs-spec"
+      ],
+      "false_alarms": [
+        "No header/revision metadata linking BOM to drawing revision",
+        "Purchasing BOM lacks price and lead-time columns",
+        "Purchased lines (bolts, bearing) have no supplier; no Supplier column",
+        "Mixed part-number schemes (AC-#### vs ISO/SKF designations)"
+      ],
+      "status": "done",
+      "mode": "blocked",
+      "seconds": 71,
+      "cost_usd": 0.0266
+    }
+  ]
+}

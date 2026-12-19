@@ -1,0 +1,28 @@
+[
+  {
+    "pdf": "TS-4100_medium_30p.pdf",
+    "pages": 30,
+    "model": "deepseek/deepseek-v4.1-flash",
+    "agent_mode": "parallel",
+    "status": "done",
+    "mode": "blocked",
+    "seconds": 77,
+    "cost_usd": 0.0167,
+    "calls": 12,
+    "tokens_in": 324941,
+    "tokens_out": 9199,
+    "slowest_call_s": 12.08,
+    "fallback_calls": 0,
+    "seconds_per_page": 2.6,
+    "pages_per_minute": 23.4,
+    "cost_per_page_usd": 0.00056,
+    "findings": 5,
+    "finding_titles": [
+      "No referenced standard is identified by year or edition",
+      "Same clause demands two different working pressures, efficiencies and duty points",
+      "No station design point: every component is given a different duty flow and head",
+      "Design life stated as 25 000, 40 000 and 50 000 h L10 for the same component",
+      "Standards cited for the wrong subject, and EN 10204 used as a compliance standard"
+    ]
+  }
+]

@@ -1,0 +1,86 @@
+{
+  "model": "deepseek/deepseek-v4.1-flash",
+  "agent_mode": "single",
+  "date": "2026-12-19",
+  "seconds": 223,
+  "case_seconds": 523,
+  "parallel": 3,
+  "cost_usd": 0.0647,
+  "planted": 2,
+  "found": 2,
+  "missed": 0,
+  "false_alarms": 21,
+  "recall": 1.0,
+  "precision": 0.087,
+  "by_kind": {
+    "rule": {
+      "found": 0,
+      "planted": 0
+    },
+    "judgement": {
+      "found": 2,
+      "planted": 2
+    }
+  },
+  "fell_back": 2,
+  "cases": [
+    {
+      "case": "bracket-clean",
+      "found": [],
+      "missed": [],
+      "false_alarms": [
+        "Plate outline height/width and hole locating dimensions missing",
+        "Hot dip galvanising after machining conflicts with \u00d840 H7 fit and M8 threads",
+        "Title block has no checked-by field and no mass",
+        "4x M8 thread callout incomplete (no depth, no pitch/class, ISO 965 not referenced)",
+        "Ra 1.6 not tied to a specific surface",
+        "4x M8 threaded holes are called out but not shown in either view"
+      ],
+      "status": "done",
+      "mode": "agent",
+      "seconds": 119,
+      "cost_usd": 0.0147
+    },
+    {
+      "case": "bracket-material",
+      "found": [
+        "material-vs-history"
+      ],
+      "missed": [],
+      "false_alarms": [
+        "4x M8 tapped holes have no position dimensions and are not shown in the views",
+        "Hot dip galvanising after machining will close up the \u00d840 H7 fit",
+        "Plate height (vertical extent of the front view) is not dimensioned",
+        "\u00d840 H7 bore centre position is not dimensioned",
+        "M8 thread callout is incomplete (no pitch, depth or class)",
+        "No \"checked by\" entry in the title block"
+      ],
+      "status": "done",
+      "mode": "blocked",
+      "seconds": 181,
+      "cost_usd": 0.0225
+    },
+    {
+      "case": "pump-bearing-vs-spec",
+      "found": [
+        "bearing-vs-spec"
+      ],
+      "missed": [],
+      "false_alarms": [
+        "Drawing parts list gives material for only one of five items",
+        "Spec TS-2000 has no revision, date or owner, and its standards are cited without year",
+        "Drawing does not carry the spec's hot dip galvanising requirement for bracket AC-1042",
+        "Assembly view has no item balloons or leader lines",
+        "Drawing is at REV A but has no revision table or revision history",
+        "Drawing does not cite ISO 128 / ISO 7200 as required by TS-2000",
+        "AC-1050 shaft material/heat treatment not stated on drawing; \"quenched and tempered\" missing",
+        "Material certificate EN 10204 3.1 required by spec but not referenced in drawing or BOM",
+        "AC-1042 bracket finish (ISO 1461 hot dip galvanised) missing from drawing and BOM"
+      ],
+      "status": "done",
+      "mode": "blocked",
+      "seconds": 223,
+      "cost_usd": 0.0276
+    }
+  ]
+}

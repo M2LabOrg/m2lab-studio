@@ -124,10 +124,10 @@ have=$(cat "$STAMP" 2>/dev/null || true)
 if [ "$want" != "$have" ] || ! [ -x "$VENV/bin/m2lab" ]; then
   say "Installing M2Lab Studio and its parts. This takes a few minutes the first time..."
   if [ -n "$UV" ]; then
-    "$UV" pip install --quiet --python "$VENV/bin/python" -r client/requirements.txt -e "./studio[demo,preview,scan]"
+    "$UV" pip install --quiet --python "$VENV/bin/python" -r client/requirements.txt -e "./studio[demo,preview,scan,swarm]"
   else
     "$VENV/bin/python" -m pip install --quiet --upgrade pip
-    "$VENV/bin/python" -m pip install --quiet -r client/requirements.txt -e "./studio[demo,preview,scan]"
+    "$VENV/bin/python" -m pip install --quiet -r client/requirements.txt -e "./studio[demo,preview,scan,swarm]"
   fi
   echo "$want" > "$STAMP"
   say "Installed."
