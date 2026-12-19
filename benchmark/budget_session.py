@@ -45,6 +45,7 @@ def main(argv=None) -> int:
     ap.add_argument("--pdf-max-input-tokens", type=int, default=300_000, help="Per-job input token cap for the PDFs")
     ap.add_argument("--case-max-input-tokens", type=int, default=CASE_LIMITS["max_input_tokens_per_job"])
     ap.add_argument("--max-calls", type=int, default=40, help="Per-job model call cap")
+    ap.add_argument("--max-output-tokens", type=int, default=4096, help="Per-call output token cap")
     ap.add_argument("--swarm-pdf-modes", default="parallel,swarm", help="Modes to run on the medium PDF in step 3")
     args = ap.parse_args(argv)
     if not os.environ.get("OPENROUTER_API_KEY"):
@@ -53,8 +54,10 @@ def main(argv=None) -> int:
     spend_file.parent.mkdir(parents=True, exist_ok=True)
     py = sys.executable
     pdf_run = [py, str(HERE / "pdf_speed" / "run.py"), "--budget-usd", str(args.budget_usd), "--spend-file", str(spend_file),
-               "--max-input-tokens", str(args.pdf_max_input_tokens), "--max-calls", str(args.max_calls)]
-    CASE_LIMITS.update({"max_input_tokens_per_job": args.case_max_input_tokens, "max_calls_per_job": args.max_calls})
+               "--max-input-tokens", str(args.pdf_max_input_tokens), "--max-calls", str(args.max_calls),
+               "--max-output-tokens", str(args.max_output_tokens)]
+    CASE_LIMITS.update({"max_input_tokens_per_job": args.case_max_input_tokens, "max_calls_per_job": args.max_calls,
+                        "max_output_tokens_per_call": args.max_output_tokens})
 
     def sh(cmd, env=None):
         print("\n$ " + " ".join(c for c in cmd if not c.startswith("sk-")), flush=True)

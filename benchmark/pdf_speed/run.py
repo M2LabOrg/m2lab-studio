@@ -194,6 +194,7 @@ def main(argv=None) -> int:
     ap.add_argument("--spend-file", help="JSON file that keeps the session's spend across runs")
     ap.add_argument("--max-input-tokens", type=int, default=300_000, help="Per-job input token cap (policy limit)")
     ap.add_argument("--max-calls", type=int, default=40, help="Per-job model call cap (policy limit)")
+    ap.add_argument("--max-output-tokens", type=int, default=4096, help="Per-call output token cap (policy limit)")
     ap.add_argument("--out", default=str(HERE / "results"))
     args = ap.parse_args(argv)
     pdfs = pdf_paths(Path(args.pdfs))
@@ -218,7 +219,7 @@ def main(argv=None) -> int:
     from concurrent.futures import ProcessPoolExecutor
 
     spend_path = Path(args.spend_file) if args.spend_file else None
-    max_out = 4096
+    max_out = args.max_output_tokens
     limits = {"max_input_tokens_per_job": args.max_input_tokens, "max_calls_per_job": args.max_calls,
               "max_output_tokens_per_call": max_out}
     cap = worst_case(args.model, args.max_input_tokens, args.max_calls, max_out)
