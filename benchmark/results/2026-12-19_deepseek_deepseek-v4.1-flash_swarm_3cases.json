@@ -1,0 +1,62 @@
+{
+  "model": "deepseek/deepseek-v4.1-flash (swarm)",
+  "agent_mode": "swarm",
+  "date": "2026-12-19",
+  "seconds": 72,
+  "case_seconds": 185,
+  "parallel": 3,
+  "cost_usd": 0.0307,
+  "planted": 2,
+  "found": 0,
+  "missed": 2,
+  "false_alarms": 0,
+  "recall": 0.0,
+  "precision": null,
+  "by_kind": {
+    "rule": {
+      "found": 0,
+      "planted": 0
+    },
+    "judgement": {
+      "found": 0,
+      "planted": 2
+    }
+  },
+  "fell_back": 2,
+  "cases": [
+    {
+      "case": "bracket-clean",
+      "found": [],
+      "missed": [],
+      "false_alarms": [],
+      "status": "done",
+      "mode": "blocked",
+      "seconds": 58,
+      "cost_usd": 0.012
+    },
+    {
+      "case": "bracket-material",
+      "found": [],
+      "missed": [
+        "material-vs-history"
+      ],
+      "false_alarms": [],
+      "status": "done",
+      "mode": "agent",
+      "seconds": 55,
+      "cost_usd": 0.007
+    },
+    {
+      "case": "pump-bearing-vs-spec",
+      "found": [],
+      "missed": [
+        "bearing-vs-spec"
+      ],
+      "false_alarms": [],
+      "status": "done",
+      "mode": "blocked",
+      "seconds": 72,
+      "cost_usd": 0.0117
+    }
+  ]
+}

@@ -1,0 +1,81 @@
+{
+  "model": "deepseek/deepseek-v4.1-flash (parallel)",
+  "agent_mode": "parallel",
+  "date": "2026-12-19",
+  "seconds": 123,
+  "case_seconds": 283,
+  "parallel": 3,
+  "cost_usd": 0.0385,
+  "planted": 2,
+  "found": 2,
+  "missed": 0,
+  "false_alarms": 16,
+  "recall": 1.0,
+  "precision": 0.111,
+  "by_kind": {
+    "rule": {
+      "found": 0,
+      "planted": 0
+    },
+    "judgement": {
+      "found": 2,
+      "planted": 2
+    }
+  },
+  "fell_back": 2,
+  "cases": [
+    {
+      "case": "bracket-clean",
+      "found": [],
+      "missed": [],
+      "false_alarms": [
+        "Note 4 text is contaminated with the title-block company name",
+        "Ra 1.6 has no surface indication and is voided by galvanising",
+        "\u00d840 H7 bore cannot survive hot-dip galvanising after machining",
+        "\"4x M8\" thread callout has no depth and no view showing the holes",
+        "Plate height is not dimensioned anywhere on the sheet",
+        "Hole positions have no datum or edge distances"
+      ],
+      "status": "done",
+      "mode": "blocked",
+      "seconds": 98,
+      "cost_usd": 0.0185
+    },
+    {
+      "case": "bracket-material",
+      "found": [
+        "material-vs-history"
+      ],
+      "missed": [],
+      "false_alarms": [
+        "Hot dip galvanising after machining conflicts with \u00d840 H7 bore and Ra 1.6",
+        "Overall height/width (envelope) dimensions missing",
+        "Thread callout \"4x M8\" incomplete (no pitch, class, depth or through indication)",
+        "Notes block split across text frames; note 4 text contaminated with title block name",
+        "Hole and bore locations undimensioned, no datums",
+        "Functional 180 hole pitch left to ISO 2768-m general tolerance",
+        "\u00d840 H7 bore given without its mating part or required clearance"
+      ],
+      "status": "done",
+      "mode": "agent",
+      "seconds": 122,
+      "cost_usd": 0.0123
+    },
+    {
+      "case": "pump-bearing-vs-spec",
+      "found": [
+        "bearing-vs-spec"
+      ],
+      "missed": [],
+      "false_alarms": [
+        "Bolt callout M8x30 mis-read as a 30 mm thread pitch",
+        "No revision table on the drawing despite revision A",
+        "Drawing parts list omits material for items 2\u20135"
+      ],
+      "status": "done",
+      "mode": "blocked",
+      "seconds": 63,
+      "cost_usd": 0.0077
+    }
+  ]
+}

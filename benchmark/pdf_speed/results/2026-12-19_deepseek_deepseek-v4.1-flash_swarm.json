@@ -1,0 +1,22 @@
+[
+  {
+    "pdf": "TS-4100_medium_30p.pdf",
+    "pages": 30,
+    "model": "deepseek/deepseek-v4.1-flash",
+    "agent_mode": "swarm",
+    "status": "done",
+    "mode": "blocked",
+    "seconds": 86,
+    "cost_usd": 0.0166,
+    "calls": 12,
+    "tokens_in": 302544,
+    "tokens_out": 6152,
+    "slowest_call_s": 12.14,
+    "fallback_calls": 0,
+    "seconds_per_page": 2.9,
+    "pages_per_minute": 21.0,
+    "cost_per_page_usd": 0.00055,
+    "findings": 0,
+    "finding_titles": []
+  }
+]

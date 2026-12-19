@@ -1,0 +1,73 @@
+{
+  "model": "deepseek/deepseek-v4.1-flash",
+  "agent_mode": "single",
+  "date": "2026-12-19",
+  "seconds": 126,
+  "case_seconds": 249,
+  "parallel": 3,
+  "cost_usd": 0.0403,
+  "planted": 2,
+  "found": 2,
+  "missed": 0,
+  "false_alarms": 9,
+  "recall": 1.0,
+  "precision": 0.182,
+  "by_kind": {
+    "rule": {
+      "found": 0,
+      "planted": 0
+    },
+    "judgement": {
+      "found": 2,
+      "planted": 2
+    }
+  },
+  "fell_back": 3,
+  "cases": [
+    {
+      "case": "bracket-clean",
+      "found": [],
+      "missed": [],
+      "false_alarms": [],
+      "status": "done",
+      "mode": "blocked",
+      "seconds": 63,
+      "cost_usd": 0.0149
+    },
+    {
+      "case": "bracket-material",
+      "found": [
+        "material-vs-history"
+      ],
+      "missed": [],
+      "false_alarms": [
+        "Hole pitch and plate thickness rely only on the general tolerance note",
+        "Hot dip galvanising after machining will close up the \u00d840 H7 fit and spoil the Ra 1.6 surface",
+        "Plate height and the positions of the \u00d840 H7 bore and threaded holes are not dimensioned",
+        "Thread callout \"4x M8\" is incomplete (no pitch or depth)"
+      ],
+      "status": "done",
+      "mode": "blocked",
+      "seconds": 126,
+      "cost_usd": 0.0146
+    },
+    {
+      "case": "pump-bearing-vs-spec",
+      "found": [
+        "bearing-vs-spec"
+      ],
+      "missed": [],
+      "false_alarms": [
+        "Drawing is at revision A but has no revision table or revision history",
+        "Drawing parts list gives no material or surface treatment for items 2\u20135, and omits the galvanising required by the spec",
+        "Specification TS-2000 has no revision, issue date or owner",
+        "M8x30 bolt callout read as a 30 mm thread pitch",
+        "Purchasing BOM has no supplier or lead-time column for bought-out items"
+      ],
+      "status": "done",
+      "mode": "blocked",
+      "seconds": 60,
+      "cost_usd": 0.0108
+    }
+  ]
+}
