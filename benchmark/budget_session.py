@@ -41,20 +41,28 @@ def main(argv=None) -> int:
     ap.add_argument("--budget-usd", type=float, default=2.0)
     ap.add_argument("--spend-file", default=str(HERE / "results" / f"{time.strftime('%Y-%m-%d')}_budget-session-spend.json"))
     ap.add_argument("--skip-pro", action="store_true")
+    ap.add_argument("--skip-free", action="store_true")
+    ap.add_argument("--pdf-max-input-tokens", type=int, default=300_000, help="Per-job input token cap for the PDFs")
+    ap.add_argument("--case-max-input-tokens", type=int, default=CASE_LIMITS["max_input_tokens_per_job"])
+    ap.add_argument("--max-calls", type=int, default=40, help="Per-job model call cap")
+    ap.add_argument("--swarm-pdf-modes", default="parallel,swarm", help="Modes to run on the medium PDF in step 3")
     args = ap.parse_args(argv)
     if not os.environ.get("OPENROUTER_API_KEY"):
         raise SystemExit("Set OPENROUTER_API_KEY first.")
     spend_file = Path(args.spend_file)
     spend_file.parent.mkdir(parents=True, exist_ok=True)
     py = sys.executable
-    pdf_run = [py, str(HERE / "pdf_speed" / "run.py"), "--budget-usd", str(args.budget_usd), "--spend-file", str(spend_file)]
+    pdf_run = [py, str(HERE / "pdf_speed" / "run.py"), "--budget-usd", str(args.budget_usd), "--spend-file", str(spend_file),
+               "--max-input-tokens", str(args.pdf_max_input_tokens), "--max-calls", str(args.max_calls)]
+    CASE_LIMITS.update({"max_input_tokens_per_job": args.case_max_input_tokens, "max_calls_per_job": args.max_calls})
 
     def sh(cmd, env=None):
         print("\n$ " + " ".join(c for c in cmd if not c.startswith("sk-")), flush=True)
         subprocess.run(cmd, check=False, env={**os.environ, **(env or {})})
 
     # 0. free
-    sh([py, str(HERE / "pdf_speed" / "run.py")])
+    if not args.skip_free:
+        sh([py, str(HERE / "pdf_speed" / "run.py")])
     # 1. Flash on the three PDFs
     sh(pdf_run + ["--model", FLASH])
     # 2. three reviewer cases, three ways
@@ -83,7 +91,7 @@ def main(argv=None) -> int:
                                   "cost_usd": r["cost_usd"], "seconds": r["seconds"]})
         save_spend(spend_file, spend)
     # 3. the medium PDF with the other two ways
-    for mode in ("parallel", "swarm"):
+    for mode in [m for m in args.swarm_pdf_modes.split(",") if m]:
         sh(pdf_run + ["--model", FLASH, "--mode", mode, "--pdf", "medium"])
     # 4. optional Pro run
     if not args.skip_pro:
