@@ -88,3 +88,5 @@ first-run screen or **Settings → Model**, and use **Test connection**.
 ## Backup
 
 Settings → Backup (or `m2lab backup` and `m2lab restore`) saves and restores all of Studio's data, never the API key. See [backup.md](backup.md).
+
+**Twin projects** (owner-only, off unless `M2LAB_TWIN=1`): an agent drafts a report, site plan or repo plan and stops for your review, then a client round, then your sign-off. Nothing is ever sent for you. See [twin.md](twin.md).

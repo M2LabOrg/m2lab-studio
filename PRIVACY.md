@@ -47,6 +47,15 @@ Settings you can see and delete each lesson, or turn off "Learn from my edits".
 Off by default. When you pair a phone, it talks only to your computer over your
 local network, and it can only scan documents.
 
+## Twin projects (owner-only, off by default)
+
+Only if you set `M2LAB_TWIN=1`, and only for your own access level. Client briefs,
+drafts, notes and packages stay in `outbox/twin/` on your computer. Studio never
+e-mails, uploads or publishes them: approving makes a zip for you to send yourself.
+Every file says it was made with AI and whether you reviewed it, and each package
+carries a privacy notice for the client. Deleting a project removes its files and
+saved run.
+
 ## Who is responsible for what
 
 If you use Studio to process other people's personal data (for example, at

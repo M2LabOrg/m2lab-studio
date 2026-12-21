@@ -295,7 +295,16 @@ def state():
         "access": access_level(),
         "allowed_extensions": sorted(ALLOWED_EXTENSIONS),
         "scan": _scan_state(s),
+        "twin": _twin_enabled() and access_level() == "owner",
     })
+
+
+def _twin_enabled() -> bool:
+    try:
+        from m2lab import twin  # needs LangGraph: without the agent runtime there is no twin
+    except ImportError:
+        return False
+    return twin.enabled()
 
 
 def _scan_state(s) -> dict:
@@ -1931,6 +1940,83 @@ def restore_cancel():
 
     _owner_only()
     return jsonify({"ok": True, "cancelled": backup.cancel_pending(S())})
+
+
+# ── twin projects (owner-only, review-gated delivery; see m2lab/twin.py) ────
+# Off unless the owner sets M2LAB_TWIN=1, and then only for the owner's own access level. Nothing here
+# sends anything anywhere: packages are made on disk for the owner to send themselves.
+_twin_lock = threading.Lock()
+_twin_cache: dict[str, object] = {}
+
+
+def _twin():
+    if not _twin_enabled():
+        abort(404)
+    from m2lab import twin
+
+    _owner_only()
+    s = S()
+    key = str(s.outbox)
+    if key not in _twin_cache:
+        _twin_cache[key] = twin.Twin(s)
+    return _twin_cache[key]
+
+
+def _twin_call(fn, *args):
+    from m2lab import twin
+
+    try:
+        with _twin_lock:
+            return jsonify(fn(*args))
+    except twin.DecisionError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except KeyError:
+        return jsonify({"error": "No such project."}), 404
+
+
+@bp.route("/api/studio/twin")
+def twin_list():
+    from m2lab import twin
+
+    t = _twin()
+    return jsonify({"projects": t.projects(), "reviewer": twin.owner_name(), "drafter": t.mode,
+                    "pipelines": twin.PIPELINES, "privacy_notice": twin.privacy_notice(twin.owner_name())})
+
+
+@bp.route("/api/studio/twin", methods=["POST"])
+def twin_create():
+    t = _twin()
+    d = request.get_json(force=True, silent=True) or {}
+    return _twin_call(t.create, d.get("title"), d.get("client"), d.get("pipeline"), d.get("brief"), d.get("consent"))
+
+
+@bp.route("/api/studio/twin/<pid>")
+def twin_get(pid: str):
+    return _twin_call(_twin().get, pid)
+
+
+@bp.route("/api/studio/twin/<pid>/decision", methods=["POST"])
+def twin_decide(pid: str):
+    t = _twin()
+    return _twin_call(t.decide, pid, request.get_json(force=True, silent=True) or {})
+
+
+@bp.route("/api/studio/twin/<pid>", methods=["DELETE"])
+def twin_delete(pid: str):
+    t = _twin()
+    if (request.get_json(force=True, silent=True) or {}).get("confirm") is not True:
+        return jsonify({"error": "Confirm that you want to delete this project's working files."}), 400
+    return _twin_call(lambda p: (t.delete(p), {"ok": True})[1], pid)
+
+
+@bp.route("/api/studio/twin/<pid>/packages/<name>")
+def twin_package(pid: str, name: str):
+    t = _twin()
+    try:
+        path = t.package_path(pid, name)
+    except KeyError:
+        abort(404)
+    return send_from_directory(path.parent, path.name, as_attachment=True, mimetype="application/zip")
 
 
 # ── background inbox worker (one process = one command to run everything) ─

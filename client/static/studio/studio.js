@@ -111,6 +111,7 @@
     app.state = await api("/state");
     document.body.classList.toggle("phone-mode", isPhone());
     if (isPhone()) return app.state;  // a paired phone is a scanner: no settings, stats or files
+    $("#nav-twin").hidden = !app.state.twin;  // owner-only: shown only when the owner turned the twin on
     const n = app.state.stats.needs_review || 0;
     const b = $("#badge-review");
     b.hidden = !n;
@@ -195,9 +196,9 @@
     if (!app.spendLoaded) { app.spendLoaded = true; refreshSpend(); }
     const skipped = localStorage.getItem("m2lab.setup") === "skipped";
     if (!app.state.setup_done && !skipped && r.name !== "settings") return viewSetup();
-    const views = { inbox: viewInbox, job: viewJob, scan: viewScan, expenses: viewExpenses, ask: viewAsk, graph: viewGraph, recipes: viewRecipes, settings: viewSettings, projects: viewProjects };
+    const views = { inbox: viewInbox, job: viewJob, scan: viewScan, expenses: viewExpenses, ask: viewAsk, graph: viewGraph, recipes: viewRecipes, settings: viewSettings, projects: viewProjects, twin: viewTwin };
     (views[r.name] || viewInbox)(r);
-    document.title = `${({ job: "Result", inbox: "Inbox", expenses: "Scan" })[r.name] || r.name[0].toUpperCase() + r.name.slice(1)} · ${app.state.product}`;
+    document.title = `${({ job: "Result", inbox: "Inbox", expenses: "Scan", twin: "Twin projects" })[r.name] || r.name[0].toUpperCase() + r.name.slice(1)} · ${app.state.product}`;
   }
   window.addEventListener("hashchange", () => { render(); main.focus({ preventScroll: true }); window.scrollTo(0, 0); });
 
@@ -4354,6 +4355,157 @@
     "Summarise meeting notes and list who does what by when",
     "Compare each quote with the drawing it belongs to and flag differences",
   ];
+
+  // ── twin projects (owner-only): the twin drafts, you review, then the client ─
+  const TWIN_STAGES = [["review", "Your review"], ["client", "Client round"], ["signoff", "Your sign-off"], ["delivered", "Delivered"]];
+  const TWIN_PHASE_WORDS = { review: "Waiting for your review", client: "Waiting for the client's feedback",
+    signoff: "Waiting for your sign-off", delivered: "Delivered", stopped: "Stopped" };
+  const TWIN_LABEL = /<!-- \/?m2lab:ai-label -->\n?/g;  // the markers; the label itself stays on show
+  const TWIN_LABEL_BLOCK = /<!-- m2lab:ai-label -->[\s\S]*?<!-- \/m2lab:ai-label -->\n*/;  // Studio puts it back on save
+
+  async function viewTwin(r) {
+    let data;
+    try { data = await api(r.arg ? `/twin/${enc(r.arg)}` : "/twin"); }
+    catch (e) {
+      main.innerHTML = `<div class="empty"><h1>Twin projects are off</h1><p>${h(e.message)}</p>
+        <p class="small muted">The twin is for the owner of this Studio only. It is switched on with M2LAB_TWIN=1 on the computer that runs it.</p></div>`;
+      return;
+    }
+    return r.arg ? twinProject(data) : twinList(data);
+  }
+
+  function twinList(data) {
+    const pipes = Object.entries(data.pipelines);
+    const st = { pipeline: "report" };
+    main.innerHTML = `
+      <h1>Twin projects</h1>
+      <p class="lede">Your twin drafts the work for a volunteer project and stops for you at every step. Nothing reaches a client until you approve it, and nothing is ever sent for you: you get a package to send yourself.</p>
+      ${data.drafter === "outline" ? `<p class="card tw-note"><strong>AI drafting is not switched on yet.</strong> For now the twin writes an outline from the brief, and your notes become open items in the draft. No AI model is called, so this costs nothing.</p>` : ""}
+      <div class="tw-grid">
+        <section>
+          <div class="rc-sec"><h2>Projects</h2><span class="small muted">${data.projects.length || "none yet"}</span></div>
+          ${data.projects.length ? `<ul class="tw-list">${data.projects.map((p) => `
+            <li><a class="card tw-item" href="#/twin/${enc(p.id)}">
+              <strong>${h(p.title)}</strong>
+              <span class="small muted">${h(p.client || "No client named")} · ${h(data.pipelines[p.pipeline].label)} · version ${p.version}</span>
+              <span class="chip sm${["review", "signoff"].includes(p.phase) ? " tw-wait" : ""}">${h(TWIN_PHASE_WORDS[p.phase] || p.phase)}</span>
+            </a></li>`).join("")}</ul>` : `<p class="muted">Start one with the form. A good first try is a past project you already delivered, so you can compare.</p>`}
+        </section>
+        <form class="card stack tw-new" id="tw-new">
+          <h2>New project</h2>
+          <label class="field">Project name<input id="tw-title" maxlength="120" required autocomplete="off"></label>
+          <label class="field">Client or group<input id="tw-client" maxlength="120" autocomplete="off"></label>
+          <div class="field"><span>What to make</span><div class="seg" role="group" aria-label="What to make">${pipes.map(([k, v]) =>
+            `<button type="button" data-pipe="${h(k)}" aria-pressed="${k === st.pipeline}" title="${h(v.about)}">${h(v.label)}</button>`).join("")}</div></div>
+          <label class="field">The brief<textarea id="tw-brief" rows="6" maxlength="20000" placeholder="What is the project, who is it for, and what would help most?"></textarea></label>
+          <label class="chk"><input type="checkbox" id="tw-told"> The client knows an AI assistant helps with this work and has the privacy notice.</label>
+          <label class="chk"><input type="checkbox" id="tw-pd"> The brief holds no personal data the client has not agreed to share.</label>
+          <details class="tw-privacy"><summary>Read the privacy notice for clients</summary><div class="md">${md(data.privacy_notice)}</div></details>
+          <div class="row"><span class="spacer"></span><button class="btn primary" type="submit">Start the twin</button></div>
+        </form>
+      </div>`;
+    $$("[data-pipe]").forEach((b) => b.addEventListener("click", () => {
+      st.pipeline = b.dataset.pipe;
+      $$("[data-pipe]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    }));
+    $("#tw-new").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = $("#tw-new button[type=submit]");
+      btn.disabled = true;
+      try {
+        const p = await api("/twin", { method: "POST", body: {
+          title: $("#tw-title").value, client: $("#tw-client").value, pipeline: st.pipeline, brief: $("#tw-brief").value,
+          consent: { told_client: $("#tw-told").checked, no_personal_data: $("#tw-pd").checked } } });
+        location.hash = `#/twin/${enc(p.id)}`;
+      } catch (err) { toast(err.message, 6000); btn.disabled = false; }
+    });
+  }
+
+  function twinProject(p) {
+    const at = TWIN_STAGES.findIndex(([k]) => k === p.phase);
+    const waiting = p.actions.length > 0;
+    const can = (a) => p.actions.includes(a);
+    const finalWords = p.phase === "signoff" ? "as the final version" : "for the client";
+    let gate = "";
+    if (can("feedback")) {
+      gate = `
+        <h2>Client round</h2>
+        <p>Send <strong>${h(p.packages[p.packages.length - 1] || "the package")}</strong> to the client yourself, then paste what they said here. The twin works on it and stops for your sign-off.</p>
+        <label class="field">Client feedback<textarea id="tw-text" rows="5" maxlength="10000"></textarea></label>
+        <div class="row"><button class="btn primary" type="button" data-act="feedback">Add the client's feedback</button>
+          <button class="btn" type="button" data-act="no_changes">The client asked for no changes</button>
+          <span class="spacer"></span><button class="btn ghost danger" type="button" data-act="stop">Stop the project</button></div>`;
+    } else if (waiting) {
+      gate = `
+        <h2>${p.phase === "signoff" ? "Your sign-off" : "Your review"}</h2>
+        <p>${p.phase === "signoff" ? "The twin has worked on the client's feedback." : "The twin has finished a draft."} Read every file. Send notes and the twin works on them, or approve it ${finalWords}.</p>
+        <label class="field">Notes for the twin<textarea id="tw-text" rows="4" maxlength="10000" placeholder="One note per line"></textarea></label>
+        <div class="row"><button class="btn" type="button" data-act="notes">Send notes to the twin</button></div>
+        <label class="chk tw-confirm"><input type="checkbox" id="tw-ok"> I have read every file and approve ${p.phase === "signoff" ? "it" : "sharing it with the client"}. I will check the facts and figures myself.</label>
+        <div class="row"><button class="btn primary" type="button" data-act="approve" disabled>${p.phase === "signoff" ? "Sign off the final version" : "Approve for the client"}</button>
+          ${can("share_again") ? `<button class="btn" type="button" data-act="share_again" disabled>Share with the client again</button>` : ""}
+          <span class="spacer"></span><button class="btn ghost danger" type="button" data-act="stop">Stop the project</button></div>
+        <p class="notice">Approving makes a package on this computer, labelled as AI-assisted and reviewed by ${h(p.reviewer)}, with the privacy notice. Studio never sends it: you do.</p>`;
+    }
+    main.innerHTML = `
+      <a class="back" href="#/twin">← Twin projects</a>
+      <div class="tw-head"><h1>${h(p.title)}</h1>
+        <span class="small muted">${h(p.client || "No client named")} · ${h(p.pipeline)} · version ${p.version}</span></div>
+      <ol class="tw-stages" aria-label="Stages">${TWIN_STAGES.map(([k, label], i) =>
+        `<li class="${i < at || p.phase === "delivered" ? "done" : i === at ? "now" : ""}"${i === at ? ' aria-current="step"' : ""}>${h(label)}</li>`).join("")}</ol>
+      ${p.phase === "stopped" ? `<p class="card tw-note">This project was stopped. Nothing was shared.</p>` : ""}
+      ${p.drafter === "outline" && waiting && p.phase !== "client" ? `<p class="card tw-note">AI drafting is not switched on yet, so the twin wrote an outline and lists your notes as open items. Use <strong>Edit</strong> to write in the drafts yourself.</p>` : ""}
+      ${gate ? `<section class="card stack tw-gate">${gate}</section>` : ""}
+      <h2 class="tw-h">Files</h2>
+      ${Object.entries(p.files).map(([name, text]) => `
+        <article class="card tw-file" data-file="${h(name)}">
+          <div class="row"><strong class="mono">${h(name)}</strong><span class="spacer"></span>
+            ${can("edit") ? `<button class="btn sm" type="button" data-edit="${h(name)}">Edit</button>` : ""}</div>
+          <div class="md tw-doc">${md(text.replace(TWIN_LABEL, ""))}</div>
+        </article>`).join("")}
+      ${p.packages.length ? `<h2 class="tw-h">Packages for you to send</h2><ul class="tw-pk">${p.packages.map((n) =>
+        `<li><a class="btn sm" href="/api/studio/twin/${enc(p.id)}/packages/${enc(n)}" download>${h(n)}</a></li>`).join("")}</ul>
+        <p class="small muted">Each package holds the files with their AI label, a note on how the work was made, and the privacy notice.</p>` : ""}
+      <h2 class="tw-h">What happened</h2>
+      <ol class="tw-log">${p.log.slice().reverse().map((e) => `<li><time>${h(ago(e.ts))}</time><span>${h(e.text)}</span></li>`).join("")}</ol>
+      <p class="row tw-del"><button class="btn sm ghost danger" type="button" id="tw-delete">Delete this project's working files</button></p>`;
+
+    const ok = $("#tw-ok");
+    ok?.addEventListener("change", () => $$('[data-act="approve"], [data-act="share_again"]').forEach((b) => { b.disabled = !ok.checked; }));
+    const send = async (body, btn) => {
+      btn.disabled = true;
+      try { twinProject(await api(`/twin/${enc(p.id)}/decision`, { method: "POST", body })); announce("Saved."); }
+      catch (err) { toast(err.message, 6000); btn.disabled = false; }
+    };
+    $$("[data-act]").forEach((b) => b.addEventListener("click", () => {
+      const action = b.dataset.act;
+      const body = { action };
+      if (action === "notes" || action === "feedback") {
+        body.text = $("#tw-text").value.trim();
+        if (!body.text) { $("#tw-text").focus(); return toast("Write the notes first."); }
+      }
+      if (action === "approve" || action === "share_again") body.confirm = !!(ok && ok.checked);
+      if (action === "stop" && b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Press again to stop"; return; }
+      send(body, b);
+    }));
+    $$("[data-edit]").forEach((b) => b.addEventListener("click", () => {
+      const name = b.dataset.edit;
+      const card = b.closest(".tw-file");
+      $(".tw-doc", card).innerHTML = `<label class="sr-only" for="tw-ed">Edit ${h(name)}</label>
+        <textarea id="tw-ed" class="tw-ed mono" rows="22">${h(p.files[name].replace(TWIN_LABEL_BLOCK, ""))}</textarea>
+        <div class="row"><span class="small muted">The AI label stays at the top whatever you write.</span><span class="spacer"></span>
+          <button class="btn sm ghost" type="button" id="tw-ed-x">Cancel</button><button class="btn sm primary" type="button" id="tw-ed-save">Save</button></div>`;
+      b.hidden = true;
+      $("#tw-ed-x").addEventListener("click", () => twinProject(p));
+      $("#tw-ed-save").addEventListener("click", (e) => send({ action: "edit", files: { [name]: $("#tw-ed").value } }, e.currentTarget));
+    }));
+    $("#tw-delete").addEventListener("click", async (e) => {
+      const b = e.currentTarget;
+      if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Press again: this deletes the drafts, packages and log"; return; }
+      try { await api(`/twin/${enc(p.id)}`, { method: "DELETE", body: { confirm: true } }); toast("Project deleted."); location.hash = "#/twin"; }
+      catch (err) { toast(err.message); }
+    });
+  }
 
   async function viewRecipes(r) {
     const data = await api("/recipes");
