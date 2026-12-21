@@ -88,3 +88,5 @@ first-run screen or **Settings → Model**, and use **Test connection**.
 ## Backup
 
 Settings → Backup (or `m2lab backup` and `m2lab restore`) saves and restores all of Studio's data, never the API key. See [backup.md](backup.md).
+
+**Extensions** (optional, off unless named in `M2LAB_EXTENSIONS`): packages that add owner-only pages. See [extensions.md](extensions.md).
