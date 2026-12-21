@@ -14,6 +14,7 @@
   <link rel="apple-touch-icon" href="/static/studio/icon-180.png?v=20261212">
   <link rel="preload" href="/static/studio/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/studio/studio.css?v={{ asset_v }}">
+  {% for x in ext %}{% if x.style %}<link rel="stylesheet" href="{{ x.style }}?v={{ asset_v }}">{% endif %}{% endfor %}
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -29,6 +30,7 @@
       <a class="nav" href="#/ask" data-route="ask"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5h14v10H9l-4 4z"/></svg><span>Ask</span></a>
       <a class="nav" href="#/graph" data-route="graph"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="6" cy="7" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="17" r="2.5"/><path d="M8 8l3 7M16 8l-3 7M8.5 7h7"/></svg><span>Graph</span></a>
       <a class="nav desk" href="#/recipes" data-route="recipes"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 5h12M6 12h12M6 19h8"/><circle cx="3" cy="5" r=".8"/><circle cx="3" cy="12" r=".8"/><circle cx="3" cy="19" r=".8"/></svg><span>Recipes</span></a>
+      <div id="ext-nav"></div>
       <a class="nav mob" href="#/settings" data-route="settings"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>Settings</span></a>
       <div class="rail-foot">
         <div class="foot-row">
@@ -48,6 +50,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <div id="sr" class="sr-only" aria-live="polite"></div>
   <script src="/static/studio/fcchart.js?v={{ asset_v }}"></script>
-  <script src="/static/studio/studio.js?v={{ asset_v }}"></script>
+  {% for x in ext %}<script src="{{ x.script }}?v={{ asset_v }}"></script>
+  {% endfor %}<script src="/static/studio/studio.js?v={{ asset_v }}"></script>
 </body>
 </html>

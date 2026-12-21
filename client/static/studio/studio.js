@@ -111,6 +111,7 @@
     app.state = await api("/state");
     document.body.classList.toggle("phone-mode", isPhone());
     if (isPhone()) return app.state;  // a paired phone is a scanner: no settings, stats or files
+    drawExtNav();
     const n = app.state.stats.needs_review || 0;
     const b = $("#badge-review");
     b.hidden = !n;
@@ -171,6 +172,32 @@
     return { name: parts[0], arg: parts.slice(1).join("/"), q: new URLSearchParams(query) };
   }
 
+  // ── extensions: owner-only pages added by packages named in M2LAB_EXTENSIONS ──
+  const extViews = {};
+  function drawExtNav() {
+    const box = $("#ext-nav");
+    if (!box) return;
+    const want = (app.state.extensions || []).filter((x) => extViews[x.route]);
+    if (box.dataset.k === JSON.stringify(want)) { $$("a", box).forEach((a) => a.toggleAttribute("aria-current", a.dataset.route === route().name)); return; }
+    box.dataset.k = JSON.stringify(want);
+    box.textContent = "";
+    for (const x of want) {
+      const a = document.createElement("a");
+      a.className = "nav desk"; a.href = `#/${x.route}`; a.dataset.route = x.route;
+      if (route().name === x.route) a.setAttribute("aria-current", "page");
+      a.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 4h6v4h4v6h-4v6H9v-6H5V8h4z"/></svg>';
+      const label = document.createElement("span"); label.textContent = x.label; a.append(label);
+      box.append(a);
+    }
+  }
+  function bootExtensions() {
+    const studio = { api, h, md, enc, toast, announce, ago, $, $$, main,
+      registerView(name, fn) { if (/^[a-z][a-z0-9-]{0,30}$/.test(name) && typeof fn === "function") extViews[name] = fn; } };
+    for (const init of window.M2LabExt || []) {
+      try { init(studio); } catch (e) { console.error("Studio extension failed", e); }
+    }
+  }
+
   async function render() {
     stopTimers();
     main.classList.remove("is-studio", "is-ws", "is-wide");
@@ -195,7 +222,7 @@
     if (!app.spendLoaded) { app.spendLoaded = true; refreshSpend(); }
     const skipped = localStorage.getItem("m2lab.setup") === "skipped";
     if (!app.state.setup_done && !skipped && r.name !== "settings") return viewSetup();
-    const views = { inbox: viewInbox, job: viewJob, scan: viewScan, expenses: viewExpenses, ask: viewAsk, graph: viewGraph, recipes: viewRecipes, settings: viewSettings, projects: viewProjects };
+    const views = { inbox: viewInbox, job: viewJob, scan: viewScan, expenses: viewExpenses, ask: viewAsk, graph: viewGraph, recipes: viewRecipes, settings: viewSettings, projects: viewProjects, ...extViews };
     (views[r.name] || viewInbox)(r);
     document.title = `${({ job: "Result", inbox: "Inbox", expenses: "Scan" })[r.name] || r.name[0].toUpperCase() + r.name.slice(1)} · ${app.state.product}`;
   }
@@ -4828,5 +4855,6 @@
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
     navigator.serviceWorker.register("/studio/sw.js", { scope: "/studio" }).catch(() => {});
   }
+  bootExtensions();
   render();
 })();

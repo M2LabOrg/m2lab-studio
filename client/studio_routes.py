@@ -75,6 +75,7 @@ def ledger() -> Ledger:
 from access_guard import FailureLimiter, cross_site, host_allowed as _host_allowed  # noqa: E402
 from access_guard import is_local as _is_local, pairing_required, phone_access_enabled  # noqa: E402,F401
 import phone_pairing as pp  # noqa: E402
+import extensions  # noqa: E402
 
 _pair_failures = FailureLimiter()
 
@@ -227,7 +228,8 @@ def pair():
 @bp.route("/studio")
 @bp.route("/studio/")
 def studio_page():
-    return render_template("studio.html", product=PRODUCT_NAME, asset_v=_asset_version())
+    ext = extensions.pages() if access_level() == "owner" else []  # extension pages are for the owner only
+    return render_template("studio.html", product=PRODUCT_NAME, asset_v=_asset_version(), ext=ext)
 
 
 def _asset_version() -> str:
@@ -295,6 +297,8 @@ def state():
         "access": access_level(),
         "allowed_extensions": sorted(ALLOWED_EXTENSIONS),
         "scan": _scan_state(s),
+        "extensions": [{"route": x["route"], "label": x["label"]} for x in extensions.pages()]
+        if access_level() == "owner" else [],
     })
 
 
@@ -1990,6 +1994,7 @@ def apply_pending_restore() -> None:
 
 def register(app) -> None:
     app.register_blueprint(bp)
+    extensions.load(app, _owner_only, S)  # only those named in M2LAB_EXTENSIONS; see extensions.py
     if os.environ.get("FLASK_DEBUG", "0") != "1" or os.environ.get("WERKZEUG_RUN_MAIN") == "true":
         apply_pending_restore()
     # With the debug reloader, only the child process (WERKZEUG_RUN_MAIN) runs the worker.
