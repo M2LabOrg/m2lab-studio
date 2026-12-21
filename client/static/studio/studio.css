@@ -1441,31 +1441,94 @@ main.is-wide { max-width: none; }
 .tw-item .chip { justify-self: start; }
 .chip.tw-wait { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
 .tw-new h2 { margin: 0; font-size: 20px; }
-.tw-new textarea, .tw-new input:not([type=checkbox]), .tw-gate textarea { width: 100%; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 9px 11px; background: var(--panel); }
+.tw-new textarea, .tw-new input:not([type=checkbox]) { width: 100%; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 9px 11px; background: var(--panel); }
 .tw-new .field > span { font-size: 14px; }
 .tw-privacy summary { cursor: pointer; color: var(--accent-text); font-size: 14px; }
 .tw-privacy .md { font-size: 14px; margin-top: 8px; }
-.tw-head { display: grid; gap: 2px; margin-bottom: 14px; }
-.tw-head h1 { margin: 0; }
-.tw-stages { list-style: none; padding: 0; margin: 0 0 22px; display: flex; flex-wrap: wrap; gap: 6px; counter-reset: tw; }
-.tw-stages li { counter-increment: tw; font-size: 13px; padding: 5px 12px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); }
-.tw-stages li::before { content: counter(tw) " · "; }
-.tw-stages li.done { color: var(--ok); }
-.tw-stages li.done::before { content: "✓ "; }
-.tw-stages li.now { background: var(--accent-soft); border-color: var(--accent-mark); color: var(--accent-text); font-weight: 600; }
-.tw-gate { border: 2px solid var(--accent-mark); margin-bottom: 26px; }
-.tw-gate h2 { margin: 0; font-size: 20px; }
-.tw-gate p { margin: 0; }
-.tw-confirm { font-weight: 500; }
-.tw-h { font-size: 19px; margin: 26px 0 10px; }
-.tw-file { margin-bottom: 14px; }
-.tw-doc > blockquote:first-child { border-left: 3px solid var(--accent-mark); background: var(--accent-soft); margin: 10px 0; padding: 8px 12px; border-radius: 0 8px 8px 0; }
-.tw-ed { width: 100%; font-size: 13px; line-height: 1.5; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px; background: var(--panel); margin: 10px 0; }
-.tw-pk { list-style: none; padding: 0; margin: 0 0 6px; display: flex; flex-wrap: wrap; gap: 8px; }
-.tw-log { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
-.tw-log li { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 10px; font-size: 14px; white-space: pre-line; }
-.tw-log time { color: var(--muted); font-size: 13px; }
-.tw-del { margin-top: 26px; }
-.tw-doc blockquote { margin: 4px 0; }
 .tw-new .chk { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; }
 .tw-new .chk input { margin-top: 4px; flex: none; }
+
+/* twin project page: where it is, the one thing to do now, the draft as a page */
+.tw-ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.tw-phead { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; margin-bottom: 22px; }
+.tw-phead h1 { margin: 0 0 4px; }
+.tw-phead p { margin: 0; }
+.tw-phead .chip { margin-top: 10px; }
+.tw-track { list-style: none; padding: 0; margin: 0 0 28px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.tw-track li { position: relative; display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 10px; align-items: start; padding-right: 10px; }
+.tw-track li:not(:last-child)::after { content: ""; position: absolute; left: 40px; right: 12px; top: 14px; height: 2px; border-radius: 2px; background: var(--line); }
+.tw-track li.done:not(:last-child)::after { background: var(--accent-mark); }
+.tw-dot { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 600; border: 2px solid var(--line); background: var(--panel); color: var(--muted); position: relative; z-index: 1; }
+.tw-track li.done .tw-dot { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.tw-track li.now .tw-dot { border-color: var(--accent-mark); color: var(--accent-text); box-shadow: 0 0 0 5px var(--accent-soft); }
+.tw-lbl { display: grid; gap: 1px; padding-top: 34px; margin-left: -40px; font-size: 13px; }
+.tw-lbl strong { font-weight: 600; font-size: 14px; color: var(--ink-2); }
+.tw-lbl span { color: var(--muted); }
+.tw-track li.now .tw-lbl strong { color: var(--accent-text); }
+.tw-track.is-stopped { opacity: .55; }
+.tw-proj { display: grid; gap: 24px 28px; grid-template-columns: minmax(0, 1fr) minmax(0, 360px); grid-template-areas: "main act" "main side"; grid-template-rows: auto 1fr; align-items: start; }
+.tw-act { grid-area: act; display: grid; gap: 12px; }
+.tw-main { grid-area: main; min-width: 0; }
+.tw-side { grid-area: side; display: grid; gap: 22px; }
+@media (max-width: 1000px) { .tw-proj { grid-template-columns: minmax(0, 1fr); grid-template-areas: "act" "main" "side"; } }
+@media (max-width: 640px) {
+  .tw-track { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .tw-track li { grid-template-columns: 30px minmax(0, 1fr); padding: 0 0 14px; }
+  .tw-track li:not(:last-child)::after { left: 14px; right: auto; top: 34px; bottom: 4px; width: 2px; height: auto; }
+  .tw-lbl { padding-top: 0; margin-left: 0; }
+}
+.tw-act.mine { border: 2px solid var(--accent-mark); }
+.tw-act h2 { margin: 0; font-size: 21px; }
+.tw-act p { margin: 0; }
+.tw-act textarea, .tw-new textarea, .tw-new input:not([type=checkbox]) { width: 100%; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 9px 11px; background: var(--panel); color: var(--ink); font: inherit; }
+.tw-act .field { margin: 0; }
+.tw-eyebrow { font-size: 13px; font-weight: 600; color: var(--accent-text); }
+.tw-eyebrow.tw-ok { color: var(--ok); }
+.tw-wide { width: 100%; justify-content: center; }
+.tw-choice { display: grid; gap: 10px; }
+.tw-choice h3 { margin: 4px 0 0; font-size: 15px; font-family: var(--sans); font-weight: 650; }
+.tw-act .chk { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; }
+.tw-act .chk input { margin-top: 4px; flex: none; accent-color: var(--accent-mark); }
+.tw-or { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 13px; }
+.tw-or::before, .tw-or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.tw-quiet { font-size: 13px; color: var(--muted); }
+.tw-steps { margin: 0; padding: 0; list-style: none; counter-reset: st; display: grid; gap: 10px; }
+.tw-steps li { counter-increment: st; display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 4px 10px; font-size: 14px; }
+.tw-steps li::before { content: counter(st); width: 22px; height: 22px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-text); font-size: 12px; font-weight: 700; display: grid; place-items: center; }
+.tw-steps li .btn { grid-column: 2; justify-self: start; display: inline-flex; gap: 6px; align-items: center; }
+.tw-files { margin-bottom: 12px; }
+.tw-paper { padding: 0; overflow: hidden; }
+.tw-paper-bar { display: flex; align-items: center; gap: 10px; padding: 12px 18px; border-bottom: 1px solid var(--line); background: var(--sunk); }
+.tw-fname { display: inline-flex; align-items: baseline; gap: 8px; font-weight: 600; flex: 1; min-width: 0; }
+.tw-fname .tw-ic { align-self: center; color: var(--muted); }
+.tw-doc { padding: 22px clamp(18px, 4vw, 40px) 30px; }
+.tw-doc > blockquote:first-child { border-left: 3px solid var(--accent-mark); background: var(--accent-soft); margin: 0 0 18px; padding: 10px 14px; border-radius: 0 8px 8px 0; font-size: 14px; color: var(--ink); }
+.md.tw-doc h3 { font-family: var(--serif); font-size: 19px; font-weight: 600; margin: 26px 0 8px; padding-top: 18px; border-top: 1px solid var(--line); }
+.md.tw-doc > blockquote:first-child + h3 { font-size: 26px; border-top: 0; padding-top: 0; margin-top: 6px; }
+.md.tw-doc blockquote { margin: 0 0 6px; }
+.md.tw-doc .tw-empty { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-top: 1px solid var(--line); padding: 12px 0; }
+.md.tw-doc .tw-empty h3 { margin: 0; padding: 0; border: 0; font-size: 17px; color: var(--ink-2); }
+.md.tw-doc .tw-empty + h3 { margin-top: 0; }
+.md.tw-doc .tw-empty + .tw-empty { padding-top: 12px; }
+.tw-todo { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); border: 1px dashed var(--line); border-radius: 99px; padding: 3px 12px; margin: 0; }
+.tw-todo::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent-mark); }
+.md.tw-doc ul:has(.tw-open) { list-style: none; padding-left: 0; display: grid; gap: 8px; }
+.md.tw-doc li.tw-open { display: flex; gap: 10px; align-items: flex-start; background: var(--accent-soft); border-radius: var(--radius-sm); padding: 9px 12px; }
+.md.tw-doc li.tw-open::marker { content: ""; }
+.tw-box { width: 16px; height: 16px; margin-top: 3px; flex: none; border: 2px solid var(--accent-mark); border-radius: 4px; }
+.tw-open.done .tw-box { background: var(--accent-mark); }
+.tw-ed { width: 100%; font-size: 13px; line-height: 1.5; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px; background: var(--panel); color: var(--ink); margin: 0 0 10px; }
+.tw-side h3 { font-family: var(--sans); font-size: 15px; font-weight: 650; margin: 0 0 10px; }
+.tw-pkgs ul { list-style: none; padding: 0; margin: 0 0 8px; display: grid; gap: 6px; }
+.tw-pkgs a { display: flex; gap: 8px; align-items: center; text-decoration: none; color: var(--accent-text); font-weight: 500; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--sunk); }
+.tw-pkgs a:hover { background: var(--accent-soft); }
+.tw-pkgs p { margin: 0; }
+.tw-log { list-style: none; padding: 0; margin: 0; display: grid; gap: 0; }
+.tw-log li { position: relative; display: grid; gap: 2px; padding: 0 0 14px 20px; font-size: 14px; white-space: pre-line; }
+.tw-log li::before { content: ""; position: absolute; left: 0; top: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent-mark); }
+.tw-log li::after { content: ""; position: absolute; left: 3.5px; top: 18px; bottom: 2px; width: 1px; background: var(--line); }
+.tw-log time { color: var(--muted); font-size: 12px; order: -1; }
+.tw-hist details summary, .tw-more summary { cursor: pointer; color: var(--accent-text); font-size: 14px; }
+.tw-hist details .tw-log { margin-top: 10px; }
+.tw-more { border-top: 1px solid var(--line); padding-top: 14px; }
+.tw-more .stack { margin-top: 10px; justify-items: start; }

@@ -4361,6 +4361,9 @@
   const TWIN_PHASE_WORDS = { review: "Waiting for your review", client: "Waiting for the client's feedback",
     signoff: "Waiting for your sign-off", delivered: "Delivered", stopped: "Stopped" };
   const TWIN_LABEL = /<!-- \/?m2lab:ai-label -->\n?/g;  // the markers; the label itself stays on show
+  const TWIN_PIPE_LABEL = { report: "Report", website: "Website", repository: "Repository" };
+  const TWIN_DL = '<svg class="tw-ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>';
+  const TWIN_DOC = '<svg class="tw-ic" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7zM14 3v5h5"/></svg>';
   const TWIN_LABEL_BLOCK = /<!-- m2lab:ai-label -->[\s\S]*?<!-- \/m2lab:ai-label -->\n*/;  // Studio puts it back on save
 
   async function viewTwin(r) {
@@ -4421,68 +4424,147 @@
     });
   }
 
-  function twinProject(p) {
-    const at = TWIN_STAGES.findIndex(([k]) => k === p.phase);
-    const waiting = p.actions.length > 0;
-    const can = (a) => p.actions.includes(a);
-    const finalWords = p.phase === "signoff" ? "as the final version" : "for the client";
-    let gate = "";
-    if (can("feedback")) {
-      gate = `
-        <h2>Client round</h2>
-        <p>Send <strong>${h(p.packages[p.packages.length - 1] || "the package")}</strong> to the client yourself, then paste what they said here. The twin works on it and stops for your sign-off.</p>
-        <label class="field">Client feedback<textarea id="tw-text" rows="5" maxlength="10000"></textarea></label>
-        <div class="row"><button class="btn primary" type="button" data-act="feedback">Add the client's feedback</button>
-          <button class="btn" type="button" data-act="no_changes">The client asked for no changes</button>
-          <span class="spacer"></span><button class="btn ghost danger" type="button" data-act="stop">Stop the project</button></div>`;
-    } else if (waiting) {
-      gate = `
-        <h2>${p.phase === "signoff" ? "Your sign-off" : "Your review"}</h2>
-        <p>${p.phase === "signoff" ? "The twin has worked on the client's feedback." : "The twin has finished a draft."} Read every file. Send notes and the twin works on them, or approve it ${finalWords}.</p>
-        <label class="field">Notes for the twin<textarea id="tw-text" rows="4" maxlength="10000" placeholder="One note per line"></textarea></label>
-        <div class="row"><button class="btn" type="button" data-act="notes">Send notes to the twin</button></div>
-        <label class="chk tw-confirm"><input type="checkbox" id="tw-ok"> I have read every file and approve ${p.phase === "signoff" ? "it" : "sharing it with the client"}. I will check the facts and figures myself.</label>
-        <div class="row"><button class="btn primary" type="button" data-act="approve" disabled>${p.phase === "signoff" ? "Sign off the final version" : "Approve for the client"}</button>
-          ${can("share_again") ? `<button class="btn" type="button" data-act="share_again" disabled>Share with the client again</button>` : ""}
-          <span class="spacer"></span><button class="btn ghost danger" type="button" data-act="stop">Stop the project</button></div>
-        <p class="notice">Approving makes a package on this computer, labelled as AI-assisted and reviewed by ${h(p.reviewer)}, with the privacy notice. Studio never sends it: you do.</p>`;
+  const TWIN_STEP_HINT = { review: "You read the draft", client: "The client gives feedback", signoff: "You approve the final", delivered: "Ready to send" };
+  const twinFileTitle = (name) => { const s = name.replace(/\.md$/, "").replace(/[-_]+/g, " ").trim(); return s ? s[0].toUpperCase() + s.slice(1) : name; };
+
+  // How far a draft has come: sections still marked "To write." and notes not yet ticked off.
+  function twinProgress(text) {
+    const parts = text.split(/^##\s+/m).slice(1);
+    let total = 0, todo = 0;
+    for (const part of parts) {
+      const [head, ...rest] = part.split("\n");
+      if (/^(the brief|review notes|client feedback)/i.test(head.trim())) continue;
+      total++;
+      if (/^\s*\*To write\.\*\s*$/m.test(rest.join("\n"))) todo++;
     }
+    return { total, written: total - todo, open: (text.match(/^\s*[-*]\s+\[ \]/gm) || []).length };
+  }
+
+  // The draft as a page: placeholders become quiet "To write" marks, open notes become tick-boxes to read.
+  const twinDoc = (text) => md(text.replace(TWIN_LABEL, ""))
+    .replace(/<h3>([^<]*(?:<(?!\/h3>)[^<]*)*)<\/h3><p><em>To write\.<\/em><\/p>/g, '<div class="tw-empty"><h3>$1</h3><span class="tw-todo">Not written yet</span></div>')
+    .replace(/<p><em>To write\.<\/em><\/p>/g, '<p class="tw-todo">Not written yet</p>')
+    .replace(/<li([^>]*)>\[ \]\s*/g, '<li$1 class="tw-open"><span class="tw-box" aria-hidden="true"></span><span class="sr-only">Open: </span>')
+    .replace(/<li([^>]*)>\[x\]\s*/gi, '<li$1 class="tw-open done"><span class="tw-box" aria-hidden="true"></span><span class="sr-only">Done: </span>');
+
+  function twinProject(p, opts = {}) {
+    const at = TWIN_STAGES.findIndex(([k]) => k === p.phase);
+    const can = (a) => p.actions.includes(a);
+    const names = Object.keys(p.files);
+    const shown = names.includes(opts.file) ? opts.file : names[0];
+    const label = (TWIN_PIPE_LABEL[p.pipeline] || p.pipeline);
+    const latest = p.packages[p.packages.length - 1];
+    const pkgUrl = (n) => `/api/studio/twin/${enc(p.id)}/packages/${enc(n)}`;
+    const waitingOnMe = ["review", "signoff"].includes(p.phase);
+    const outlineNote = p.drafter === "outline" && waitingOnMe
+      ? `<p class="tw-quiet">AI drafting is off for now, so the twin wrote an outline and listed your notes as open items. Use <strong>Edit</strong> on the draft to write in it yourself.</p>` : "";
+
+    // ── the one thing to do now ──
+    let act = "";
+    if (can("feedback")) {
+      act = `
+        <p class="tw-eyebrow">Step 2 of 4 · Waiting for the client</p>
+        <h2>Send it to the client</h2>
+        <ol class="tw-steps">
+          <li><span>Download the package.</span>${latest ? `<a class="btn sm" href="${pkgUrl(latest)}" download>${TWIN_DL}${h(latest)}</a>` : ""}</li>
+          <li><span>Send it to ${h(p.client || "the client")} yourself. Studio never sends anything.</span></li>
+          <li><span>When they answer, paste what they said here.</span></li>
+        </ol>
+        <label class="field">What the client said<textarea id="tw-text" rows="5" maxlength="10000" placeholder="Paste their email or notes"></textarea></label>
+        <button class="btn primary tw-wide" type="button" data-act="feedback">Give this to the twin</button>
+        <button class="btn tw-wide" type="button" data-act="no_changes">The client asked for no changes</button>
+        <p class="tw-quiet">The twin works on the feedback, then stops again for your sign-off.</p>`;
+    } else if (waitingOnMe && p.actions.length) {
+      const final = p.phase === "signoff";
+      act = `
+        <p class="tw-eyebrow">Step ${final ? 3 : 1} of 4 · Your turn</p>
+        <h2>${final ? "Sign off the final version" : "Review the draft"}</h2>
+        <p>${final ? "The twin has worked on the client's feedback. Read the draft, then choose one." : "Read the draft, then choose one."}</p>
+        <div class="tw-choice">
+          <h3>Needs changes</h3>
+          <label class="field"><span class="sr-only">Notes for the twin</span><textarea id="tw-text" rows="4" maxlength="10000" placeholder="One note per line, for example: The map legend is hard to read"></textarea></label>
+          <button class="btn tw-wide" type="button" data-act="notes">Send notes to the twin</button>
+        </div>
+        <div class="tw-or"><span>or</span></div>
+        <div class="tw-choice">
+          <h3>${final ? "Ready to deliver" : "Ready for the client"}</h3>
+          <label class="chk"><input type="checkbox" id="tw-ok"> I have read every file${final ? "" : " and approve sharing it with the client"}. I will check the facts and figures myself.</label>
+          <button class="btn primary tw-wide" type="button" data-act="approve" disabled>${final ? "Sign off the final version" : "Approve for the client"}</button>
+          ${can("share_again") ? `<button class="btn tw-wide" type="button" data-act="share_again" disabled>Share with the client again</button>` : ""}
+          <p class="tw-quiet">Approving makes a package on this computer, labelled as AI-assisted and reviewed by ${h(p.reviewer)}, with the privacy notice. Studio never sends it: you do.</p>
+        </div>
+        ${outlineNote}`;
+    } else if (p.phase === "delivered") {
+      act = `
+        <p class="tw-eyebrow tw-ok">Done</p>
+        <h2>Delivered</h2>
+        <p>You signed off the final version${p.signed_off_on ? ` on ${h(p.signed_off_on)}` : ""}. Send the package to ${h(p.client || "the client")} yourself.</p>
+        ${latest ? `<a class="btn primary tw-wide" href="${pkgUrl(latest)}" download>${TWIN_DL}Download ${h(latest)}</a>` : ""}`;
+    } else if (p.phase === "stopped") {
+      act = `<p class="tw-eyebrow">Stopped</p><h2>This project was stopped</h2><p>Nothing was shared. The drafts stay here until you delete them.</p>`;
+    } else {
+      act = `<p class="tw-eyebrow">Working</p><h2>The twin is working</h2><p>This page updates when the draft is ready for you.</p>`;
+    }
+
+    const log = p.log.slice().reverse();
+    const logItem = (e) => `<li><time>${h(ago(e.ts))}</time><span>${h(e.text)}</span></li>`;
+    const prog = twinProgress(p.files[shown] || "");
+
     main.innerHTML = `
       <a class="back" href="#/twin">← Twin projects</a>
-      <div class="tw-head"><h1>${h(p.title)}</h1>
-        <span class="small muted">${h(p.client || "No client named")} · ${h(p.pipeline)} · version ${p.version}</span></div>
-      <ol class="tw-stages" aria-label="Stages">${TWIN_STAGES.map(([k, label], i) =>
-        `<li class="${i < at || p.phase === "delivered" ? "done" : i === at ? "now" : ""}"${i === at ? ' aria-current="step"' : ""}>${h(label)}</li>`).join("")}</ol>
-      ${p.phase === "stopped" ? `<p class="card tw-note">This project was stopped. Nothing was shared.</p>` : ""}
-      ${p.drafter === "outline" && waiting && p.phase !== "client" ? `<p class="card tw-note">AI drafting is not switched on yet, so the twin wrote an outline and lists your notes as open items. Use <strong>Edit</strong> to write in the drafts yourself.</p>` : ""}
-      ${gate ? `<section class="card stack tw-gate">${gate}</section>` : ""}
-      <h2 class="tw-h">Files</h2>
-      ${Object.entries(p.files).map(([name, text]) => `
-        <article class="card tw-file" data-file="${h(name)}">
-          <div class="row"><strong class="mono">${h(name)}</strong><span class="spacer"></span>
-            ${can("edit") ? `<button class="btn sm" type="button" data-edit="${h(name)}">Edit</button>` : ""}</div>
-          <div class="md tw-doc">${md(text.replace(TWIN_LABEL, ""))}</div>
-        </article>`).join("")}
-      ${p.packages.length ? `<h2 class="tw-h">Packages for you to send</h2><ul class="tw-pk">${p.packages.map((n) =>
-        `<li><a class="btn sm" href="/api/studio/twin/${enc(p.id)}/packages/${enc(n)}" download>${h(n)}</a></li>`).join("")}</ul>
-        <p class="small muted">Each package holds the files with their AI label, a note on how the work was made, and the privacy notice.</p>` : ""}
-      <h2 class="tw-h">What happened</h2>
-      <ol class="tw-log">${p.log.slice().reverse().map((e) => `<li><time>${h(ago(e.ts))}</time><span>${h(e.text)}</span></li>`).join("")}</ol>
-      <p class="row tw-del"><button class="btn sm ghost danger" type="button" id="tw-delete">Delete this project's working files</button></p>`;
+      <header class="tw-phead">
+        <div><h1>${h(p.title)}</h1>
+          <p class="small muted">${h(p.client || "No client named")} · ${h(label)} · version ${p.version}</p></div>
+        <span class="chip${waitingOnMe ? " tw-wait" : p.phase === "delivered" ? " ok" : ""}">${h(TWIN_PHASE_WORDS[p.phase] || p.phase)}</span>
+      </header>
+      <ol class="tw-track${p.phase === "stopped" ? " is-stopped" : ""}" aria-label="Where this project is">${TWIN_STAGES.map(([k, words], i) => {
+        const done = i < at || p.phase === "delivered", now = i === at && p.phase !== "delivered";
+        return `<li class="${done ? "done" : now ? "now" : ""}"${now ? ' aria-current="step"' : ""}>
+          <span class="tw-dot" aria-hidden="true">${done ? "✓" : i + 1}</span>
+          <span class="tw-lbl"><strong>${h(words)}</strong><span>${h(TWIN_STEP_HINT[k])}</span></span></li>`; }).join("")}</ol>
+      <div class="tw-proj">
+        <section class="card tw-act${waitingOnMe ? " mine" : ""}" aria-label="What to do now">${act}</section>
+        <section class="tw-main" aria-label="The draft">
+          <div class="rc-sec"><h2>The draft</h2>
+            <span class="small muted">${prog.total ? `${prog.written} of ${prog.total} sections written` : ""}${prog.open ? ` · ${prog.open} open note${prog.open > 1 ? "s" : ""}` : ""}</span></div>
+          ${names.length > 1 ? `<div class="seg tw-files" role="group" aria-label="Files">${names.map((n) =>
+            `<button type="button" data-file="${h(n)}" aria-pressed="${n === shown}">${h(twinFileTitle(n))}</button>`).join("")}</div>` : ""}
+          ${shown ? `<article class="card tw-paper" data-file="${h(shown)}">
+            <div class="tw-paper-bar"><span class="tw-fname">${TWIN_DOC}${h(twinFileTitle(shown))}<span class="mono small muted">${h(shown)}</span></span>
+              ${can("edit") ? `<button class="btn sm" type="button" data-edit="${h(shown)}">Edit</button>` : ""}</div>
+            <div class="md tw-doc">${twinDoc(p.files[shown])}</div>
+          </article>` : `<p class="muted">No draft yet.</p>`}
+        </section>
+        <aside class="tw-side">
+          ${p.packages.length ? `<section class="card tw-pkgs"><h3>Packages for you to send</h3>
+            <ul>${p.packages.slice().reverse().map((n) => `<li><a href="${pkgUrl(n)}" download>${TWIN_DL}<span>${h(n)}</span></a></li>`).join("")}</ul>
+            <p class="tw-quiet">Each holds the files with their AI label, a note on how the work was made, and the privacy notice.</p></section>` : ""}
+          <section class="tw-hist"><h3>What happened</h3>
+            <ol class="tw-log">${log.slice(0, 3).map(logItem).join("")}</ol>
+            ${log.length > 3 ? `<details><summary>Show ${log.length - 3} earlier</summary><ol class="tw-log">${log.slice(3).map(logItem).join("")}</ol></details>` : ""}
+          </section>
+          <details class="tw-more"><summary>Project options</summary>
+            <div class="stack">
+              ${can("stop") ? `<button class="btn sm ghost danger" type="button" data-act="stop">Stop the project</button>` : ""}
+              <button class="btn sm ghost danger" type="button" id="tw-delete">Delete this project's working files</button>
+            </div></details>
+        </aside>
+      </div>`;
 
     const ok = $("#tw-ok");
     ok?.addEventListener("change", () => $$('[data-act="approve"], [data-act="share_again"]').forEach((b) => { b.disabled = !ok.checked; }));
     const send = async (body, btn) => {
       btn.disabled = true;
-      try { twinProject(await api(`/twin/${enc(p.id)}/decision`, { method: "POST", body })); announce("Saved."); }
+      try { twinProject(await api(`/twin/${enc(p.id)}/decision`, { method: "POST", body }), { file: shown }); announce("Saved."); }
       catch (err) { toast(err.message, 6000); btn.disabled = false; }
     };
+    $$("[data-file]", main).forEach((b) => b.tagName === "BUTTON" && b.addEventListener("click", () => twinProject(p, { file: b.dataset.file })));
     $$("[data-act]").forEach((b) => b.addEventListener("click", () => {
       const action = b.dataset.act;
       const body = { action };
       if (action === "notes" || action === "feedback") {
         body.text = $("#tw-text").value.trim();
-        if (!body.text) { $("#tw-text").focus(); return toast("Write the notes first."); }
+        if (!body.text) { $("#tw-text").focus(); return toast(action === "notes" ? "Write the notes first." : "Paste what the client said first."); }
       }
       if (action === "approve" || action === "share_again") body.confirm = !!(ok && ok.checked);
       if (action === "stop" && b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Press again to stop"; return; }
@@ -4490,13 +4572,14 @@
     }));
     $$("[data-edit]").forEach((b) => b.addEventListener("click", () => {
       const name = b.dataset.edit;
-      const card = b.closest(".tw-file");
+      const card = b.closest(".tw-paper");
       $(".tw-doc", card).innerHTML = `<label class="sr-only" for="tw-ed">Edit ${h(name)}</label>
         <textarea id="tw-ed" class="tw-ed mono" rows="22">${h(p.files[name].replace(TWIN_LABEL_BLOCK, ""))}</textarea>
         <div class="row"><span class="small muted">The AI label stays at the top whatever you write.</span><span class="spacer"></span>
           <button class="btn sm ghost" type="button" id="tw-ed-x">Cancel</button><button class="btn sm primary" type="button" id="tw-ed-save">Save</button></div>`;
       b.hidden = true;
-      $("#tw-ed-x").addEventListener("click", () => twinProject(p));
+      $("#tw-ed").focus();
+      $("#tw-ed-x").addEventListener("click", () => twinProject(p, { file: name }));
       $("#tw-ed-save").addEventListener("click", (e) => send({ action: "edit", files: { [name]: $("#tw-ed").value } }, e.currentTarget));
     }));
     $("#tw-delete").addEventListener("click", async (e) => {
