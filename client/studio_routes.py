@@ -554,6 +554,18 @@ def project_chats(pid):
     return jsonify(pr.chats(pid))
 
 
+@bp.route("/api/studio/projects/<pid>/dashboard")
+def project_dashboard(pid):
+    """The free first step of "Build dashboard": inventory, relatedness and price check.
+    Reads only what Studio already extracted; calls no model and changes nothing."""
+    from m2lab import dashboard
+
+    pr = projects()
+    if not pr.get(pid):
+        abort(404)
+    return jsonify(dashboard.check(S(), ledger(), pr, pid, pol.load_policy(), pol.audit_path()))
+
+
 @bp.route("/api/studio/chats/<cid>", methods=["GET", "POST", "DELETE"])
 def chat_item(cid):
     pr = projects()

@@ -1430,3 +1430,46 @@ main.is-wide { max-width: none; }
 .fb-list { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
 .fb-list:empty { display: none; }
 .fb-list li span { margin-right: 6px; }
+
+/* Build dashboard: the free check (inventory, relatedness, price) */
+.sheet-card.dsh-sheet { width: min(560px, 100%); max-height: calc(100vh - 32px); overflow: auto; }
+.dsh-free { margin-top: -4px; }
+.dsh-rel { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 12px; }
+.dsh-rel p { margin: 4px 0 0; }
+.dsh-rel.separate, .dsh-rel.mostly { border-color: var(--accent-mark); background: var(--accent-soft); }
+.dsh-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-top: 10px; }
+.dsh-groups > div { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px 10px; }
+.dsh-groups b, .dsh-groups small { display: block; }
+.dsh-groups small { color: var(--muted); }
+.dsh-files { margin: 6px 0 0; padding-left: 18px; }
+.dsh-files li span { display: block; }
+.dsh-tier { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 12px; }
+.dsh-tier.on { border-color: var(--accent-mark); background: var(--accent-soft); }
+.dsh-tier > i { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--accent-mark); }
+.dsh-tier.on > i { background: radial-gradient(var(--accent-mark) 45%, transparent 50%); }
+.dsh-tier b, .dsh-tier div span { display: block; }
+.dsh-tier div span { font-size: 13px; color: var(--muted); }
+.dsh-usd { font: 600 18px var(--serif); white-space: nowrap; }
+.dsh-meter { height: 8px; border-radius: 9px; background: var(--line); overflow: hidden; margin-top: 6px; }
+.dsh-meter i { display: block; height: 100%; background: var(--gold); }
+.dsh-meter i.w0 { width: 0%; }
+.dsh-meter i.w5 { width: 5%; }
+.dsh-meter i.w10 { width: 10%; }
+.dsh-meter i.w15 { width: 15%; }
+.dsh-meter i.w20 { width: 20%; }
+.dsh-meter i.w25 { width: 25%; }
+.dsh-meter i.w30 { width: 30%; }
+.dsh-meter i.w35 { width: 35%; }
+.dsh-meter i.w40 { width: 40%; }
+.dsh-meter i.w45 { width: 45%; }
+.dsh-meter i.w50 { width: 50%; }
+.dsh-meter i.w55 { width: 55%; }
+.dsh-meter i.w60 { width: 60%; }
+.dsh-meter i.w65 { width: 65%; }
+.dsh-meter i.w70 { width: 70%; }
+.dsh-meter i.w75 { width: 75%; }
+.dsh-meter i.w80 { width: 80%; }
+.dsh-meter i.w85 { width: 85%; }
+.dsh-meter i.w90 { width: 90%; }
+.dsh-meter i.w95 { width: 95%; }
+.dsh-meter i.w100 { width: 100%; }

@@ -3238,7 +3238,7 @@
     main.innerHTML = `
       <p class="small"><a href="#/projects">← Projects</a></p>
       <div class="row pj-head"><h1>${h(name)}</h1>
-        <div class="row"><button class="btn primary" type="button" id="pj-chat">Chat about it</button><button class="btn" type="button" id="pj-inbox">Show in Inbox</button></div></div>
+        <div class="row"><button class="btn primary" type="button" id="pj-chat">Chat about it</button>${pr.builtin ? "" : `<button class="btn" type="button" id="pj-dash" title="Free check first: what the files are, whether they belong together and what a dashboard would cost.">${DASH_ICON}Build dashboard</button>`}<button class="btn" type="button" id="pj-inbox">Show in Inbox</button></div></div>
       <p class="lede">${pr.builtin ? "Files in your inbox that are not in any project." : `Folder: <span class="mono">${h((app.state.settings.inbox_label || app.state.settings.inbox) + "/" + pr.folder)}</span>`}</p>
       <h2>Files <span class="st-count">${files.length || ""}</span></h2>
       <div class="card">${files.length ? `<ul class="pj-files">${files.map(row).join("")}</ul>` : `<p class="muted">No files yet.</p>`}
@@ -3254,6 +3254,7 @@
     const again = () => viewProject(pid);
     $("#pj-chat").addEventListener("click", () => { setProject(pid); location.hash = "#/ask"; });
     $("#pj-inbox").addEventListener("click", () => { setProject(pid); location.hash = "#/inbox"; });
+    $("#pj-dash")?.addEventListener("click", () => dashboardCheck(pr));
     $$("[data-move]").forEach((b) => b.addEventListener("click", async () => { if (await moveJob(b.dataset.move, b.dataset.title, pid)) { await loadProjects(); again(); } }));
     $$("[data-unlink]").forEach((b) => b.addEventListener("click", () => armConfirm(b, "Remove it?", async () => {
       try { await api(`/jobs/${enc(b.dataset.unlink)}/move`, { method: "POST", body: { project: "all" } }); toast("Removed from the project. The file is still in your inbox."); }
@@ -3280,6 +3281,45 @@
       try { await api(`/projects/${enc(pid)}`, { method: "DELETE" }); if (proj.id === pid) setProject("all"); await loadProjects(); toast("Project removed. Its folder and files are still in your inbox."); location.hash = "#/projects"; }
       catch (err) { toast(err.message); }
     }));
+  }
+  /* "Build dashboard", the free first step: inventory, relatedness and price check. Calls no model.
+     The paid preview and full run come next; until then the dialog says so instead of offering them. */
+  const DASH_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="9" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="5" rx="1.5"/><rect x="13.5" y="11.5" width="7" height="9" rx="1.5"/><rect x="3.5" y="15.5" width="7" height="5" rx="1.5"/></svg>`;
+  async function dashboardCheck(pr) {
+    let r;
+    try { r = await api(`/projects/${enc(pr.id)}/dashboard`); } catch (e) { toast(e.message); return; }
+    const usd = (v) => (v == null ? "unknown" : v < 0.01 ? "under 1 cent" : `~$${v.toFixed(2)}`);
+    const cost = r.price || {}, sp = r.spend || {}, rel = r.related || {};
+    const KIND = { drawing: "drawing", pdf: "PDF", word: "Word file", spreadsheet: "spreadsheet", csv: "CSV", text: "text file" };
+    const kindLine = (f) => [KIND[f.kind] || f.kind, f.pages ? `${f.pages} page${f.pages > 1 ? "s" : ""}` : "", f.rows ? `${f.rows.toLocaleString()} rows` : "", f.series.length ? "time series" : ""].filter(Boolean).join(" · ");
+    const groups = rel.groups || [];
+    const showGroups = ["separate", "mostly"].includes(rel.verdict) && groups.length > 1;
+    const head = { separate: "These files are not related", mostly: "Mostly related", related: "These files belong together", single: "One file" }[rel.verdict] || "";
+    const tier = (on, name, text, v) => `<div class="dsh-tier${on ? " on" : ""}"><i aria-hidden="true"></i><div><b>${name}</b><span>${text}</span></div><span class="dsh-usd">${usd(v)}</span></div>`;
+    const after = sp.after_preview ?? sp.spent ?? 0;
+    const pct = sp.cap ? Math.min(100, Math.round((after / sp.cap) * 100)) : 0;
+    const waitNote = r.waiting.length ? `<p class="small muted">Not counted yet: ${r.waiting.map((w) => h(w.name)).join(", ")} (still being read or waiting for your review).</p>` : "";
+    const body = !r.files.length
+      ? `<p>${h(r.ready)}</p>${waitNote}`
+      : `<p>${h(r.summary)}</p>${waitNote}
+        <div class="dsh-rel ${h(rel.verdict)}"><b>${head}</b><p class="small">${h(rel.summary)}</p>
+          ${showGroups ? `<div class="dsh-groups">${groups.map((g) => `<div><b>${h(g.label)}</b><small>${g.files.length} file${g.files.length > 1 ? "s" : ""}${g.shares.length ? ` · ${h(g.shares.slice(0, 2).join(", "))}` : ""}</small></div>`).join("")}</div>` : ""}</div>
+        <details class="small"><summary>What Studio found in each file</summary><ul class="dsh-files">${r.files.map((f) => `<li><strong>${h(f.title || f.name)}</strong><span class="muted">${h(kindLine(f))}</span></li>`).join("")}</ul></details>
+        ${cost.can ? `${tier(true, "Preview first", "Reads the start of each file for a rough first pass and a sketch layout, marked Preview. About 15% of the full price, never over $1.", cost.preview_usd)}
+          ${tier(false, "Full dashboard", `Every page${r.files.some((f) => f.kind === "drawing") ? ", drawings with your reading model" : ""}, every number traced to its page or cell.`, cost.full_usd)}
+          <p class="small muted">${cost.local ? "Your model runs on this computer, so there is nothing to pay." : `Priced with ${h(cost.model)}${cost.eyes_model && cost.eyes_model !== cost.model ? ` and ${h(cost.eyes_model)} for drawings` : ""}. A rough estimate.`}</p>
+          ${sp.cap ? `<div class="small">This month <b>$${(sp.spent || 0).toFixed(2)}</b> of your <b>$${sp.cap.toFixed(2)}</b> cap. After the preview: $${after.toFixed(2)}.${sp.fits_full ? "" : " The full run would pass your cap, so only the preview would be offered."}</div><div class="dsh-meter" aria-hidden="true"><i class="w${Math.round(pct / 5) * 5}"></i></div>` : ""}`
+          : `<p class="small">${h(cost.reason || "")}</p>`}
+        ${r.series.length ? `<p class="small">Forecast included: ${h(r.series.map((x) => `${x.file} (${x.frequency}, ${x.periods} periods)`).join("; "))}. It runs on this computer, so it costs nothing.</p>` : ""}`;
+    await openSheet(`<h2 id="sheet-h">Build a dashboard for “${h(pr.name)}”?</h2>
+      <p class="small muted dsh-free">Free check: Studio used what it had already read. No model was asked and nothing was spent.</p>
+      ${body}
+      ${r.files.length ? `<p class="small dsh-next"><b>${h(r.ready)}</b> Building it with a model is the next step and is not switched on yet.</p>` : ""}
+      <div class="row"><span class="spacer"></span><button class="btn ghost" type="button" data-x>Close</button>${r.files.length && cost.can ? `<button class="btn primary" type="button" disabled title="Coming in the next update">Run preview · ${usd(cost.preview_usd)}</button>` : ""}</div>`, null, (d) => {
+      $("form", d).classList.add("dsh-sheet");
+      $("form", d).addEventListener("submit", (e) => e.preventDefault());
+      $("[data-x]", d).focus({ preventScroll: true });
+    });
   }
   /* Choose files from the inbox (or other projects) to add to this project. Resolves to job ids. */
   async function pickFiles(p) {
