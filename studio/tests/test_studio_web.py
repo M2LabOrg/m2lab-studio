@@ -36,6 +36,14 @@ def test_page_and_state(web):
     assert st["setup_done"] is False and st["settings"]["agent_enabled"] is False
 
 
+def test_menu_can_be_folded(web):
+    page = web.get("/studio").get_data(as_text=True)
+    assert 'data-rail-flip aria-label="Fold the menu" aria-expanded="true"' in page
+    theme = web.get("/static/studio/theme.js").get_data(as_text=True)
+    css = web.get("/static/studio/studio.css").get_data(as_text=True)
+    assert "m2lab.menu" in theme and '[data-menu="folded"] .app' in css
+
+
 def test_csrf_header_required_for_writes(web):
     assert web.post("/api/studio/setup", json={"provider": "none"}).status_code == 403
     assert web.post("/api/studio/setup", json={"provider": "none"}, headers=H).status_code == 200
