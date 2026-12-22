@@ -21,6 +21,17 @@ EXAMPLE_ID = "deepseek/deepseek-v4-pro"
 ID_SHAPE = re.compile(r"^[a-z0-9][a-z0-9._-]*/[A-Za-z0-9._:-]+$")
 
 
+BATCH_SUFFIX = ":batch"
+
+
+def is_batch(model_id: str) -> bool:
+    """Batch variants answer within hours, not seconds, and keep data for 30 days, so Studio never uses them.
+
+    https://openrouter.ai/docs/guides/features/batch-api
+    """
+    return (model_id or "").endswith(BATCH_SUFFIX)
+
+
 def _cache_file(outbox: Path) -> Path:
     return Path(outbox) / ".state" / "openrouter-models.json"
 
@@ -41,6 +52,7 @@ def slim(raw: dict) -> dict | None:
     pricing = raw.get("pricing") or {}
     arch = raw.get("architecture") or {}
     mods = arch.get("input_modalities") or []
+    params = raw.get("supported_parameters")
     return {
         "id": mid,
         "name": name[:120],
@@ -48,6 +60,8 @@ def slim(raw: dict) -> dict | None:
         "in_price": _price(pricing.get("prompt")),
         "out_price": _price(pricing.get("completion")),
         "vision": "image" in mods,
+        # the review agent works by calling tools; None when OpenRouter does not say
+        "tools": "tools" in params if isinstance(params, list) and params else None,
     }
 
 
@@ -117,6 +131,11 @@ def resolve(text: str, models: list[dict]) -> tuple[str | None, list[dict]]:
     if not t:
         return None, []
     ids = {m["id"]: m for m in models}
+    # a batch model becomes its normal version, whether it came as an ID or as a name ending in "(batch)"
+    for end in (BATCH_SUFFIX, "(batch)"):
+        if t.lower().endswith(end):
+            t = t[:-len(end)].rstrip()
+    models = [m for m in models if not is_batch(m["id"])]
     if t in ids:
         return t, []
     low = t.lower()

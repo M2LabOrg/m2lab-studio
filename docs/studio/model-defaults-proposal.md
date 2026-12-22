@@ -3,6 +3,10 @@
 Status: **proposal only.** The default is still `anthropic/claude-sonnet-4.5` (`studio/m2lab/settings.py`) and
 the eyes default in the setup screen is `deepseek/deepseek-v4.1-flash`. Nothing switches until Michel approves.
 
+**Update, 22 Dec 2026:** the setup screen now offers two ready-made choices, *Everyday* (`deepseek/deepseek-v4.1-flash`
+for text and pictures) and *Careful* (`deepseek/deepseek-v4-pro-0813` with V4.1 Flash for pictures), and a first-time
+setup starts on Everyday. The code default used when only an API key is set in `.env` has not changed.
+
 ## Recommendation
 
 | Role | Model | Price per 1M tokens (in / out) | Why |

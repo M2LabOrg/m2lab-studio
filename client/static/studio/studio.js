@@ -269,14 +269,13 @@
           <div class="row"><button class="btn primary" id="samples" type="button">Try with sample files</button><button class="btn" id="own" type="button">I'll use my own files</button></div>`;
       }
       main.innerHTML = `<section class="setup" aria-labelledby="setup-h"><div class="row small muted" aria-hidden="true">${dots}</div><div class="card stack" id="setup-h">${body}</div></section>`;
-      $$(".choice button").forEach((b) => b.addEventListener("click", () => { st.provider = b.dataset.p; draw(); }));
-      bindModelPicker().then(drawEyesNote);
-      bindEyes(); bindFallbacks(); bindAgentMode();
+      $$("[data-p]").forEach((b) => b.addEventListener("click", () => { st.provider = b.dataset.p; draw(); }));
+      bindModelChoice(); bindAgentMode();
       $("#back")?.addEventListener("click", () => { st.step--; draw(); });
       $("#next")?.addEventListener("click", async (ev) => {
         ev.target.disabled = true;
         try {
-          if (st.step === 1) await api("/setup", { method: "POST", body: collectProvider(st.provider) });
+          if (st.step === 1) { const r = await api("/setup", { method: "POST", body: collectProvider(st.provider) }); if (r.note) toast(r.note); }
           if (st.step === 2) await api("/setup", { method: "POST", body: { provider: app.state.settings.provider, inbox: $("#inbox").value } });
           await loadState();
           st.step++;
@@ -301,15 +300,14 @@
         <label class="field">OpenRouter API key
           <input type="password" id="api_key" placeholder="${s.has_api_key && s.provider === "openrouter" ? h(s.api_key) + " (saved)" : "sk-or-…"}" autocomplete="off"></label>
         <p class="small muted">Get one at openrouter.ai/keys. It is stored only on this computer and never shown again.</p>
-        <div class="field mpick">
-          <label for="model">Model</label>
-          <div class="mbox"><input type="text" id="model" role="combobox" aria-expanded="false" aria-controls="mlist" aria-autocomplete="list" aria-describedby="mhint" autocomplete="off" spellcheck="false"
-            data-id="${h(s.provider === "openrouter" ? s.model : "anthropic/claude-sonnet-4.5")}" value="${h(s.provider === "openrouter" ? s.model : "anthropic/claude-sonnet-4.5")}" placeholder="Search by name, for example DeepSeek, Claude or GPT">
-          <ul id="mlist" class="mlist" role="listbox" aria-label="OpenRouter models" hidden></ul></div>
-          <p class="small muted" id="mhint">Type to search OpenRouter's models by name. The model's ID is saved for you.</p>
-        </div>
-        ${eyesFields(s)}
-        ${agentModeFields(s)}`;
+        ${modelChoice(s)}
+        <details class="more">
+          <summary>More options<span class="muted small">: backup models, how the review runs</span></summary>
+          <div class="stack">
+            ${fallbackFields(s)}
+            ${agentModeFields(s)}
+          </div>
+        </details>`;
     }
     if (p === "ollama" || p === "openai-compatible") {
       return `
@@ -346,50 +344,161 @@
       if (n) n.textContent = agentModeNote(agentModeChoice);
     }));
   }
-  // Looking at pages: one model for everything, or a thinking model plus a low-cost "eyes" model
+  // Ready-made model choices, so nobody has to know model names. The notes say only what Studio's own
+  // benchmark measured (benchmark/reviewer and benchmark/pdf_speed, 18 and 19 Dec 2026).
   const EYES_DEFAULT = "deepseek/deepseek-v4.1-flash";
-  function eyesFields(s) {
-    const two = !!(s.provider === "openrouter" && s.vision_model);
+  const PRESETS = [
+    { id: "everyday", name: "Everyday", tag: "Recommended", model: "deepseek/deepseek-v4.1-flash", eyes: "",
+      note: "Fast and very low cost. One model reads the text and looks at the pictures. It can flag things that turn out to be fine." },
+    { id: "careful", name: "Careful", model: "deepseek/deepseek-v4-pro-0813", eyes: EYES_DEFAULT,
+      note: "Fewer false alarms in our tests, but slower and it costs more. A second, low-cost model looks at the pictures." },
+  ];
+  const presetNames = { "deepseek/deepseek-v4.1-flash": "DeepSeek V4.1 Flash", "deepseek/deepseek-v4-pro-0813": "DeepSeek V4 Pro 0813" };
+  let modelPreset = "everyday";
+  const catalog = () => (modelCache && modelCache.models) || [];
+  const findModel = (id) => catalog().find((m) => m.id === id);
+  const modelName = (id) => (findModel(id) || {}).name || presetNames[id] || id;
+  const isBatch = (m) => /:batch$/.test(typeof m === "string" ? m : m.id);
+  // What a 30-page PDF used in our speed test (tokens in and out), plus four pictures for the model that looks at pages
+  const COST_TEXT = [398000, 10400], COST_PICS = [8000, 3600];
+  function pdfCost(main, eyes) {
+    const part = (m, [i, o]) => (!m || m.in_price == null || m.out_price == null ? null : (i * m.in_price + o * m.out_price) / 1e6);
+    const a = part(main, COST_TEXT), b = part(eyes || (main && main.vision ? main : null), COST_PICS);
+    return a == null || (eyes && b == null) ? null : a + (b || 0);
+  }
+  const costWords = (v) => (v === 0 ? "free" : v < 0.01 ? "less than 1 cent" : v < 0.995 ? `about ${Math.round(v * 100)} cent${Math.round(v * 100) === 1 ? "" : "s"}` : `about $${v.toFixed(2)}`);
+  function modelChoice(s) {
+    const mine = s.provider === "openrouter" && s.agent_enabled;
+    const model = mine ? s.model : PRESETS[0].model, eyes = mine ? s.vision_model || "" : PRESETS[0].eyes;
+    const hit = PRESETS.find((p) => p.model === model && p.eyes === eyes);
+    modelPreset = hit ? hit.id : "own";
+    const card = (id, name, tag, note, foot) => `<button type="button" data-preset="${id}" aria-pressed="${id === modelPreset}">
+        <span class="pr-top"><strong>${name}</strong>${tag ? `<span class="mbadge see">${tag}</span>` : ""}</span>
+        <small>${note}</small>${foot}</button>`;
+    return `
+        <div class="field presets" role="group" aria-labelledby="pr-h">
+          <span id="pr-h">Which AI should read your files?</span>
+          <div class="pr-grid">
+            ${PRESETS.map((p) => card(p.id, p.name, p.tag, p.note, `<small class="pr-cost" data-cost="${p.id}"></small><small class="pr-ids">${h([p.model, p.eyes].filter(Boolean).map((x) => presetNames[x]).join(" + "))}</small>`)).join("")}
+            ${card("own", "Choose my own", "", "Pick any model from OpenRouter by name.", "")}
+          </div>
+        </div>
+        <div id="ownf" class="stack"${modelPreset === "own" ? "" : " hidden"}>
+          <div class="field mpick">
+            <label for="model">Main model</label>
+            <div class="mbox"><input type="text" id="model" role="combobox" aria-expanded="false" aria-controls="mlist" aria-autocomplete="list" aria-describedby="mhint" autocomplete="off" spellcheck="false"
+              data-id="${h(model)}" value="${h(modelName(model))}" placeholder="Search by name, for example DeepSeek, Claude or GPT">
+            <ul id="mlist" class="mlist" role="listbox" aria-label="OpenRouter models" hidden></ul></div>
+            <p class="small muted" id="mhint">Type to search OpenRouter's models by name.</p>
+          </div>
+          ${eyesFields(eyes)}
+        </div>
+        <ul class="mcheck" id="mcheck" aria-label="Check of your choice" aria-live="polite"></ul>`;
+  }
+  function setModel(sel, id) {
+    const i = $(sel), m = findModel(id);
+    if (!i) return;
+    i.dataset.id = id; i.value = id ? modelName(id) : "";
+    const hint = $(sel === "#model" ? "#mhint" : "#vhint");
+    if (hint) hint.textContent = m ? modelFacts(m) : "";
+  }
+  function setEyesMode(two) {
+    $$("[data-eyes]").forEach((x) => x.setAttribute("aria-pressed", String((x.dataset.eyes === "two") === two)));
+    if ($("#eyesf")) $("#eyesf").hidden = !two;
+  }
+  function bindModelChoice() {
+    if (!$("[data-preset]")) return;
+    $$("[data-preset]").forEach((b) => b.addEventListener("click", () => {
+      modelPreset = b.dataset.preset;
+      $$("[data-preset]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      $("#ownf").hidden = modelPreset !== "own";
+      const p = PRESETS.find((x) => x.id === modelPreset);
+      if (p) { setModel("#model", p.model); setModel("#vmodel", p.eyes); setEyesMode(!!p.eyes); }
+      drawModelCheck();
+      $("#mres") && ($("#mres").textContent = "");
+    }));
+    drawModelCheck();
+    bindModelPicker({ only: (m) => m.tools !== false, onChange: drawModelCheck }).then(drawModelCheck);
+    bindEyes(); bindFallbacks();
+  }
+  /* Says in plain words whether the choice makes sense, before anything is saved or paid for. */
+  function drawModelCheck() {
+    const box = $("#mcheck");
+    if (!box) return;
+    PRESETS.forEach((p) => {
+      const el = $(`[data-cost="${p.id}"]`), c = pdfCost(findModel(p.model), p.eyes ? findModel(p.eyes) : null);
+      if (el) el.textContent = c == null ? "" : `${costWords(c)[0].toUpperCase()}${costWords(c).slice(1)} for a 30-page PDF`;
+    });
+    drawFallbacks();
+    const id = $("#model").dataset.id, main = findModel(id), two = eyesMode() === "two";
+    const eyesId = two ? $("#vmodel").dataset.id : "", eyes = findModel(eyesId);
+    const rows = [], add = (ok, text, extra = "") => rows.push(`<li class="${ok ? "ok" : "warn"}"><span aria-hidden="true">${ok ? "✓" : "!"}</span><span><span class="sr-only">${ok ? "Good: " : "Check: "}</span>${h(text)}${extra}</span></li>`);
+    if (!id && catalog().length) add(false, "Pick a main model from the list.");
+    [["#model", id], ["#vmodel", eyesId]].forEach(([sel, x]) => {
+      if (x && isBatch(x)) add(false, `${modelName(x)} is made for jobs that can wait: answers can take up to 24 hours, and your data is kept for 30 days.`,
+        ` <button type="button" class="btn sm" data-unbatch="${sel}">Use the normal version</button>`);
+    });
+    if (main && !isBatch(id)) {
+      if (main.tools === false) add(false, `${main.name} cannot use tools, which Studio's agent needs. Pick another model.`);
+      if (main.vision && !two) add(true, "Reads text and pictures.");
+      else if (two && !eyesId) add(false, "Pick a model to look at the pictures, or choose The main model above.");
+      else if (two) add(true, main.vision ? `${modelName(eyesId)} looks at the pictures. Your main model can see them too, so one model would also work.` : `Reads text, and ${modelName(eyesId)} looks at the pictures.`);
+      else add(false, `${main.name} reads text only, so scans, photos and figures would be missed.`, ` <button type="button" class="btn sm" data-addeyes>Add a model that sees pictures</button>`);
+      const c = pdfCost(main, two ? eyes : null);
+      if (c != null && !(two && !eyesId) && !(eyesId && isBatch(eyesId))) add(c < 0.5, `Costs ${costWords(c)} for a 30-page PDF.${c < 0.5 ? "" : " That is a lot for everyday files."}`);
+    }
+    // the ready-made choices already say all this on their card
+    box.innerHTML = modelPreset === "own" ? rows.join("") : "";
+    $$("[data-unbatch]", box).forEach((b) => b.addEventListener("click", () => {
+      setModel(b.dataset.unbatch, $(b.dataset.unbatch).dataset.id.replace(/:batch$/, "")); drawModelCheck();
+    }));
+    $("[data-addeyes]", box)?.addEventListener("click", () => $('[data-eyes="two"]').click());
+  }
+  function eyesFields(eyes) {
     return `
         <div class="field eyes" role="group" aria-labelledby="eyes-h">
-          <span id="eyes-h">Looking at pages</span>
-          <div class="seg" role="group" aria-label="How Studio looks at pages">
-            <button type="button" data-eyes="one" aria-pressed="${!two}">One model for everything</button>
-            <button type="button" data-eyes="two" aria-pressed="${two}">Thinking model + eyes</button>
+          <span id="eyes-h">Who looks at pictures, scans and figures?</span>
+          <div class="seg" role="group" aria-label="Who looks at pictures">
+            <button type="button" data-eyes="one" aria-pressed="${!eyes}">The main model</button>
+            <button type="button" data-eyes="two" aria-pressed="${!!eyes}">A second model</button>
           </div>
-          <div class="mpick" id="eyesf"${two ? "" : " hidden"}>
-            <label for="vmodel">Eyes model</label>
+          <div class="mpick" id="eyesf"${eyes ? "" : " hidden"}>
+            <label for="vmodel">Model for pictures</label>
             <div class="mbox"><input type="text" id="vmodel" role="combobox" aria-expanded="false" aria-controls="vlist" aria-autocomplete="list" aria-describedby="vhint" autocomplete="off" spellcheck="false"
-              data-id="${h(s.vision_model || "")}" value="${h(s.vision_model || "")}" placeholder="Search models that see images">
+              data-id="${h(eyes)}" value="${h(eyes ? modelName(eyes) : "")}" placeholder="Search models that see images">
             <ul id="vlist" class="mlist" role="listbox" aria-label="Models that see images" hidden></ul></div>
             <p class="small muted" id="vhint"></p>
           </div>
-          <p class="small eyes-note" id="eyes-note"></p>
-        </div>
-        ${fallbackFields(s)}`;
+        </div>`;
   }
-  // Fallback models: tried in order when the main model does not answer. Off until the user adds one.
+  // Backup models: tried in order when the main model does not answer. Off until the user adds one.
   let fallbackIds = [];
   function fallbackFields(s) {
     fallbackIds = [...(s.fallback_models || [])];
     return `
         <div class="field mpick" role="group" aria-labelledby="fb-h">
-          <span id="fb-h">Fallback models <span class="muted small">(optional)</span></span>
-          <ol class="fb-list" id="fblist" aria-label="Fallback models, tried in this order"></ol>
+          <span id="fb-h">Backup models <span class="muted small">(optional)</span></span>
+          <p class="small muted">Only used if your main model does not answer. Most people don't need one. A backup never costs more than your main model.</p>
+          <ol class="fb-list" id="fblist" aria-label="Backup models, tried in this order"></ol>
           <div class="mbox"><input type="text" id="fbmodel" role="combobox" aria-expanded="false" aria-controls="fbopts" aria-autocomplete="list" aria-describedby="fbhint" autocomplete="off" spellcheck="false"
-            placeholder="Search models that cost the same or less">
-          <ul id="fbopts" class="mlist" role="listbox" aria-label="Fallback model choices" hidden></ul></div>
-          <p class="small muted" id="fbhint">If your main model does not answer in time, Studio tries these in order, through the same policy and spending cap. Off while the list is empty.</p>
+            placeholder="Add a backup model">
+          <ul id="fbopts" class="mlist" role="listbox" aria-label="Backup model choices" hidden></ul></div>
+          <p class="small muted" id="fbhint"></p>
         </div>`;
+  }
+  const mainModel = () => findModel($("#model")?.dataset.id);
+  function costsMore(m) {
+    const main = mainModel();
+    return !!(m && main && m.in_price != null && main.in_price != null && (m.in_price > main.in_price || (m.out_price || 0) > (main.out_price || 0)));
   }
   function drawFallbacks() {
     const ol = $("#fblist");
     if (!ol) return;
-    const models = (modelCache && modelCache.models) || [];
-    const name = (id) => (models.find((m) => m.id === id) || {}).name || id;
-    ol.innerHTML = fallbackIds.map((id, i) => `<li><span>${h(name(id))}</span>
-      ${i ? `<button type="button" class="btn sm ghost" data-fbup="${i}" aria-label="Move ${h(name(id))} up">Up</button>` : ""}
-      <button type="button" class="btn sm ghost" data-fbrm="${i}" aria-label="Remove ${h(name(id))}">Remove</button></li>`).join("");
+    ol.innerHTML = fallbackIds.map((id, i) => `<li><span>${h(modelName(id))}</span>
+      ${i ? `<button type="button" class="btn sm ghost" data-fbup="${i}" aria-label="Move ${h(modelName(id))} up">Up</button>` : ""}
+      <button type="button" class="btn sm ghost" data-fbrm="${i}" aria-label="Remove ${h(modelName(id))}">Remove</button>
+      ${id === $("#model")?.dataset.id ? `<small class="fb-off">Same as your main model, so it won't be used.</small>` : costsMore(findModel(id)) ? `<small class="fb-off">Costs more than your main model, so it won't be used.</small>` : ""}</li>`).join("");
+    $("#fbmodel").closest(".mbox").hidden = fallbackIds.length >= 3;
     $$("[data-fbrm]", ol).forEach((b) => b.addEventListener("click", () => {
       fallbackIds = fallbackIds.filter((_, j) => j !== +b.dataset.fbrm); drawFallbacks();
     }));
@@ -399,47 +508,25 @@
   }
   function bindFallbacks() {
     if (!$("#fbmodel")) return;
-    const cheaper = (m) => {
-      const main = ((modelCache && modelCache.models) || []).find((x) => x.id === $("#model")?.dataset.id);
-      if (!main || main.in_price == null || m.in_price == null) return !main || m.id !== main.id;
-      return m.id !== main.id && m.in_price <= main.in_price && (m.out_price || 0) <= (main.out_price || 0);
-    };
-    bindModelPicker({ input: "#fbmodel", list: "#fbopts", hint: "#fbhint", opt: "fbopt", only: cheaper,
-      onPick: (m) => { if (!fallbackIds.includes(m.id) && fallbackIds.length < 3) fallbackIds.push(m.id); drawFallbacks(); } }).then(drawFallbacks);
+    bindModelPicker({ input: "#fbmodel", list: "#fbopts", hint: "#fbhint", opt: "fbopt",
+      only: (m) => m.tools !== false && m.id !== $("#model")?.dataset.id && !fallbackIds.includes(m.id) && !costsMore(m),
+      onPick: (m) => { if (fallbackIds.length < 3) fallbackIds.push(m.id); drawFallbacks(); } }).then(drawFallbacks);
   }
   function eyesMode() { return $('[data-eyes="two"]')?.getAttribute("aria-pressed") === "true" ? "two" : "one"; }
-  function drawEyesNote() {
-    const note = $("#eyes-note");
-    if (!note) return;
-    const models = (modelCache && modelCache.models) || [];
-    const main = models.find((m) => m.id === $("#model")?.dataset.id);
-    note.classList.remove("warn");
-    if (eyesMode() === "two") {
-      note.textContent = "Recommended. The thinking model reads the text and does the checking. The eyes model is called only for pages that need looking at, such as scans, figures, formulas and pages Studio read badly, so you pay for pictures only where they help. Pick a low-cost model marked Sees images.";
-    } else if (main && !main.vision) {
-      note.textContent = `${main.name} reads text only, so Studio cannot look at pages. Choose Thinking model + eyes, or a model marked Sees images.`;
-      note.classList.add("warn");
-    } else {
-      note.textContent = main ? `${main.name} sees images, so it reads the text and looks at pages too. Simple, but every picture goes to this model.` : "One model reads the text and, if it sees images, looks at pages too.";
-    }
-  }
   function bindEyes() {
     if (!$("[data-eyes]")) return;
     $$("[data-eyes]").forEach((b) => b.addEventListener("click", () => {
-      $$("[data-eyes]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
       const two = b.dataset.eyes === "two";
-      $("#eyesf").hidden = !two;
-      const v = $("#vmodel");
-      if (two && !v.dataset.id) {
-        const models = (modelCache && modelCache.models) || [];
-        const pick = models.find((m) => m.id === EYES_DEFAULT) || models.filter((m) => m.vision && m.in_price > 0).sort((a, b) => a.in_price - b.in_price)[0];
-        if (pick) { v.value = pick.name; v.dataset.id = pick.id; $("#vhint").textContent = modelFacts(pick); }
+      setEyesMode(two);
+      if (two && !$("#vmodel").dataset.id) {
+        const pick = findModel(EYES_DEFAULT) || catalog().filter((m) => m.vision && !isBatch(m) && m.in_price > 0).sort((a, b) => a.in_price - b.in_price)[0];
+        if (pick) setModel("#vmodel", pick.id);
       }
-      drawEyesNote();
+      drawModelCheck();
       $("#mres") && ($("#mres").textContent = "");
     }));
-    bindModelPicker({ input: "#vmodel", list: "#vlist", hint: "#vhint", only: (m) => m.vision, opt: "vopt",
-      empty: "Type to search models that see images. Low cost ones work well for this." }).then(drawEyesNote);
+    bindModelPicker({ input: "#vmodel", list: "#vlist", hint: "#vhint", only: (m) => m.vision, opt: "vopt", onChange: drawModelCheck,
+      empty: "Type to search models that see images. Low cost ones work well for this." }).then(drawModelCheck);
   }
   function collectProvider(p) {
     const body = { provider: p };
@@ -459,7 +546,7 @@
   const ctx = (n) => (n ? (n >= 1e6 ? `${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : `${Math.round(n / 1000)}k`) + " context" : "");
   function modelFacts(m) {
     const price = m.in_price == null ? "" : m.in_price === 0 && m.out_price === 0 ? "free" : `${usd(m.in_price)} in / ${usd(m.out_price)} out per 1M tokens`;
-    return [m.id, ctx(m.context), price, m.vision ? "sees images" : "text only"].filter(Boolean).join(" · ");
+    return [m.vision ? "Sees images" : "Text only", price, ctx(m.context), m.id].filter(Boolean).join(" · ");
   }
   function modelBadges(m) {
     const b = [];
@@ -470,17 +557,18 @@
   async function bindModelPicker(o = {}) {
     const input = $(o.input || "#model"), list = $(o.list || "#mlist"), hint = $(o.hint || "#mhint"), opt = o.opt || "mopt";
     if (!input || !list) return;
-    let models = [], shown = [], active = -1;
-    const show = (m) => { input.value = m.name; input.dataset.id = m.id; hint.textContent = modelFacts(m); if (!o.input) drawEyesNote(); };
+    let all = [], shown = [], active = -1;
+    const show = (m) => { input.value = m.name; input.dataset.id = m.id; hint.textContent = modelFacts(m); o.onChange && o.onChange(); };
     const close = () => { list.hidden = true; input.setAttribute("aria-expanded", "false"); input.setAttribute("aria-activedescendant", ""); active = -1; };
     if (o.empty && !input.dataset.id) hint.textContent = o.empty;
     const paint = () => {
+      const models = all.filter((m) => !isBatch(m) && (!o.only || o.only(m))); // read now: what fits depends on the other choices
       const q = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
       const picked = input.dataset.id && models.find((m) => m.id === input.dataset.id && m.name === input.value);
       shown = (picked || !q.length ? models : models.filter((m) => { const t = (m.name + " " + m.id).toLowerCase(); return q.every((w) => t.includes(w)); })).slice(0, 60);
       list.innerHTML = shown.length
         ? shown.map((m, i) => `<li role="option" id="${opt}-${i}" data-i="${i}" aria-selected="${i === active}"><strong>${h(m.name)} ${modelBadges(m)}</strong><small>${h(modelFacts(m))}</small></li>`).join("")
-        : `<li class="muted small" aria-disabled="true">No model matches. You can also type an ID such as deepseek/deepseek-v4-pro.</li>`;
+        : `<li class="muted small" aria-disabled="true">${o.onPick ? "No model matches that costs the same or less than your main model." : "No model matches. You can also type an ID such as deepseek/deepseek-v4-pro."}</li>`;
       list.hidden = false;
       input.setAttribute("aria-expanded", "true");
       input.setAttribute("aria-activedescendant", active >= 0 ? `${opt}-${active}` : "");
@@ -488,14 +576,14 @@
     };
     const pick = (i) => {
       if (!shown[i]) return;
-      if (o.onPick) { o.onPick(shown[i]); input.value = ""; input.dataset.id = ""; close(); return; }
+      if (o.onPick) { o.onPick(shown[i]); input.value = ""; input.dataset.id = ""; hint.textContent = ""; close(); return; }
       show(shown[i]); close();
     };
-    input.addEventListener("input", () => { input.dataset.id = ""; active = -1; hint.textContent = "Pick a model from the list."; if (models.length) paint(); });
-    input.addEventListener("focus", () => { if (models.length) { input.select(); paint(); } });
+    input.addEventListener("input", () => { input.dataset.id = ""; active = -1; hint.textContent = input.value.trim() || !o.onPick ? "Pick a model from the list." : ""; if (all.length) paint(); o.onChange && o.onChange(); });
+    input.addEventListener("focus", () => { if (all.length) { input.select(); paint(); } });
     input.addEventListener("blur", () => setTimeout(close, 150));
     input.addEventListener("keydown", (e) => {
-      if (list.hidden && (e.key === "ArrowDown" || e.key === "ArrowUp") && models.length) { paint(); return; }
+      if (list.hidden && (e.key === "ArrowDown" || e.key === "ArrowUp") && all.length) { paint(); return; }
       if (e.key === "ArrowDown") { e.preventDefault(); active = Math.min(active + 1, shown.length - 1); paint(); }
       else if (e.key === "ArrowUp") { e.preventDefault(); active = Math.max(active - 1, 0); paint(); }
       else if (e.key === "Enter" && !list.hidden && active >= 0) { e.preventDefault(); pick(active); }
@@ -504,16 +592,16 @@
     list.addEventListener("mousedown", (e) => { const li = e.target.closest("[data-i]"); if (li) { e.preventDefault(); pick(+li.dataset.i); } });
     try {
       if (!modelCache) modelCache = await api("/models");
-      models = (modelCache.models || []).filter(o.only || (() => true));
-    } catch { models = []; }
+      all = modelCache.models || [];
+    } catch { all = []; }
     if (!document.body.contains(input)) return;
-    if (!models.length) {
+    if (!all.length) {
       hint.textContent = modelCache && modelCache.source === "off"
         ? "Your policy is set to No AI at all, so the model list is not loaded. Type a model ID, for example deepseek/deepseek-v4-pro."
         : "Could not load OpenRouter's model list. Type a model ID in the form provider/model, for example deepseek/deepseek-v4-pro.";
       return;
     }
-    const cur = models.find((m) => m.id === input.dataset.id);
+    const cur = all.find((m) => m.id === input.dataset.id);
     if (cur && document.activeElement !== input) show(cur);
   }
 
@@ -4674,11 +4762,9 @@
       provider = b.dataset.prov;
       $$("[data-prov]").forEach((x) => x.setAttribute("aria-pressed", x === b));
       $("#provf").innerHTML = providerFields(provider, s);
-      bindModelPicker().then(drawEyesNote);
-      bindEyes(); bindFallbacks(); bindAgentMode();
+      bindModelChoice(); bindAgentMode();
     }));
-    bindModelPicker().then(drawEyesNote);
-    bindEyes(); bindFallbacks(); bindAgentMode();
+    bindModelChoice(); bindAgentMode();
     const mres = (text, state = "") => { const el = $("#mres"); el.textContent = text; el.className = `small mres ${state}`; };
     $("#provf").addEventListener("input", () => mres(""));
     $$("[data-prov]").forEach((b) => b.addEventListener("click", () => mres("")));

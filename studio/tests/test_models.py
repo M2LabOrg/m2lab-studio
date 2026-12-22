@@ -126,3 +126,45 @@ def test_page_images_only_go_to_models_that_read_them(env, tmp_path):
     assert _model_reads_images(s("openrouter", "anthropic/claude-sonnet-4.5")) is True
     assert _model_reads_images(s("openrouter", "someone/unknown")) is True  # unknown: keep the user's setting
     assert _model_reads_images(s("ollama", "llava")) is True
+
+
+FLASH = "deepseek/deepseek-v4-flash"
+BATCH = {"id": FLASH + ":batch", "name": "DeepSeek: DeepSeek V4 Flash (batch)", "context": 1, "in_price": 0.05,
+         "out_price": 0.14, "vision": False, "tools": True}
+
+
+def test_slim_says_whether_a_model_can_use_tools():
+    from m2lab.models import slim
+
+    raw = {"id": "a/b", "name": "B"}
+    assert slim(raw)["tools"] is None
+    assert slim({**raw, "supported_parameters": ["tools", "temperature"]})["tools"] is True
+    assert slim({**raw, "supported_parameters": ["temperature"]})["tools"] is False
+
+
+@pytest.mark.parametrize("typed", [FLASH + ":batch", "DeepSeek: DeepSeek V4 Flash (batch)", "DeepSeek V4 Flash (batch)"])
+def test_batch_models_become_their_normal_version(typed):
+    from m2lab.models import resolve
+
+    assert resolve(typed, models() + [BATCH]) == (FLASH, [])
+
+
+def test_batch_without_a_normal_version_is_never_suggested():
+    from m2lab.models import resolve
+
+    mid, sugg = resolve("x/only:batch", [{**BATCH, "id": "x/only:batch", "name": "Only (batch)"}])
+    assert mid is None and sugg == []
+
+
+def test_setup_saves_the_normal_version_and_leaves_out_pricier_backups(web, monkeypatch):
+    """Changing to a cheaper main model used to block saving because an old backup now cost more."""
+    import m2lab.models as om
+
+    monkeypatch.setattr(om, "_fetch", lambda: models() + [BATCH])
+    r = web.post("/api/studio/setup", headers=H, json={
+        "provider": "openrouter", "api_key": "sk-or-v1-" + "a" * 40, "model": FLASH + ":batch",
+        "fallback_models": ["deepseek/deepseek-v4-pro"]})
+    body = r.get_json()
+    assert r.status_code == 200, body
+    assert body["settings"]["model"] == FLASH and body["settings"]["fallback_models"] == []
+    assert "normal version" in body["note"] and "DeepSeek V4 Pro" in body["note"]
