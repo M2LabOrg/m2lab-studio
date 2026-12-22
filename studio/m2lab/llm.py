@@ -37,7 +37,7 @@ def model_timeout_s() -> float:
 
 
 def make_model(settings: Settings, policy: dict, max_tokens: int | None = None, reasoning: dict | None = None):
-    """``reasoning`` (OpenRouter only), e.g. {"effort": "low"}: thinking models spend output tokens
+    """``reasoning`` (OpenRouter and Ollama), e.g. {"effort": "low"}: thinking models spend output tokens
     on reasoning first, so a short budget can leave no room for the answer itself."""
     max_tokens = max_tokens or int(policy.get("limits", {}).get("max_output_tokens_per_call", 4096))
     if settings.provider == "openrouter":
@@ -63,8 +63,18 @@ def make_model(settings: Settings, policy: dict, max_tokens: int | None = None, 
     base = settings.base_url.rstrip("/")
     if settings.provider == "ollama" and not base.endswith("/v1"):
         base += "/v1"
-    return ChatOpenAI(model=settings.model, base_url=base, api_key=settings.api_key or "not-needed",
+    # Other OpenAI-compatible servers may refuse a setting they do not know, so only Ollama gets it
+    extra = {"reasoning_effort": _ollama_effort(reasoning)} if reasoning and settings.provider == "ollama" else {}
+    return ChatOpenAI(**extra, model=settings.model, base_url=base, api_key=settings.api_key or "not-needed",
                       max_tokens=max_tokens, temperature=0, max_retries=1, timeout=600)
+
+
+def _ollama_effort(reasoning: dict) -> str:
+    """Many local models can only think fully or not at all, and Ollama reads "low" as fully, which takes
+    minutes on a laptop. So a call that asks for little thinking gets none. Models that cannot switch it
+    off (GPT-OSS) use their lowest level, and models that never think ignore it."""
+    effort = str(reasoning.get("effort") or "")
+    return "none" if reasoning.get("enabled") is False or effort in {"", "none", "minimal", "low"} else effort
 
 
 def _redact_content(content: Any, policy: dict, counts: dict[str, int]) -> Any:

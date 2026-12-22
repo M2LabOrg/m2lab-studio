@@ -81,5 +81,5 @@ def recheck(settings: Settings, policy: dict, finding: dict, passages: dict[str,
                            detail=str(shown.get("detail") or "")[:1500], fix=str(shown.get("recommendation") or "")[:800],
                            passages=text)
     msg = gated_invoke(settings, policy, [HumanMessage(prompt)], purpose="reviewer-recheck", job_id=job_id,
-                       rel_path=rel_path, max_tokens=1200, reasoning={"effort": "low"} if settings.provider == "openrouter" else None)
+                       rel_path=rel_path, max_tokens=1200, reasoning={"effort": "low"})
     return parse(str(msg.content))
