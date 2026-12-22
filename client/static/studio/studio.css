@@ -53,10 +53,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
 [hidden] { display: none !important; }
 
 /* ── layout ─────────────────────────────────────────────── */
-.app { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; }
+.app { display: grid; grid-template-columns: 256px minmax(0, 1fr); min-height: 100vh; }
 .rail { position: sticky; top: 0; z-index: 12; height: 100vh; display: flex; flex-direction: column; gap: 2px; padding: 12px 12px 18px; border-right: 1px solid var(--line); }
-.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; padding: 4px 10px 14px; min-height: 52px; flex: none; }
-.brand-name { font-family: var(--serif); font-weight: 700; font-size: 19px; letter-spacing: -.01em; color: var(--ink); }
+.rail-head { display: flex; align-items: center; gap: 4px; min-height: 40px; margin: 0 -8px 14px 0; flex: none; }
+.brand { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; text-decoration: none; padding: 4px 0 4px 10px; }
+.brand-name { white-space: nowrap; font-family: var(--serif); font-weight: 700; font-size: 19px; letter-spacing: -.01em; color: var(--ink); }
 .brand-sub { font-weight: 400; color: var(--muted); }
 .brand-mark { width: 30px; height: 30px; flex: none; color: var(--accent-text); transition: transform .6s cubic-bezier(.3, .7, .2, 1); }
 .brand:hover .brand-mark { transform: rotate(-10deg) scale(1.08); }
@@ -95,8 +96,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 main:focus-visible { outline: none; }  /* main takes focus on navigation; the skip link and controls carry the visible focus */
 main { padding: 40px clamp(16px, 5vw, 64px) 96px; max-width: 1080px; width: 100%; margin: 0 auto; outline: none; }
 
-/* the menu button: folds the menu to its icons, and the page takes the room */
-.rail-flip { position: relative; flex: none; width: 44px; height: 36px; margin-bottom: 4px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 9px; background: none; color: var(--muted); cursor: pointer; }
+/* the menu button, at the end of the logo row: folds the menu to its icons, and the page takes the room */
+.rail-flip { position: relative; flex: none; width: 32px; height: 32px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 9px; background: none; color: var(--muted); cursor: pointer; }
 .rail-flip svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .rail-flip:hover { background: var(--sunk); color: var(--ink); }
 .rail-tip { display: none; }
@@ -108,8 +109,8 @@ main { padding: 40px clamp(16px, 5vw, 64px) 96px; max-width: 1080px; width: 100%
 @media (min-width: 761px) {
   [data-menu="folded"] .app { grid-template-columns: 64px minmax(0, 1fr); }
   [data-menu="folded"] .rail { padding: 12px 10px 18px; }
-  [data-menu="folded"] .brand { padding: 4px 7px 14px; }
-  [data-menu="folded"] .brand > :not(.brand-mark) { display: none; }
+  [data-menu="folded"] .rail-head { margin: 0 0 14px; justify-content: center; }  /* only the button: it stays at the top, apart from the menu */
+  [data-menu="folded"] .brand { display: none; }
   [data-menu="folded"] .rail .nav { position: relative; justify-content: center; padding: 10px 0; }
   [data-menu="folded"] .rail .gear { position: relative; margin: 0; padding: 9px; }
   /* names stay readable by a screen reader, and appear beside the icon on hover or focus */
@@ -130,7 +131,7 @@ body.phone-mode .nav:not([data-route="scan"]), body.phone-mode .rail-foot, body.
   .rail { position: fixed; bottom: 0; top: auto; left: 0; right: 0; height: auto; flex-direction: row; justify-content: space-around;
           padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); border-right: 0; border-top: 1px solid var(--line);
           background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(12px); z-index: 20; }
-  .brand, .rail-foot, .rail-flip { display: none; }
+  .rail-head, .rail-foot { display: none; }
   .nav.mob { display: flex; }
   .nav { flex-direction: column; gap: 2px; font-size: 11px; padding: 6px 8px; position: relative; }
   .nav[aria-current="page"] { box-shadow: none; background: transparent; color: var(--accent-text); }
@@ -1267,7 +1268,7 @@ details.more > .stack { margin-top: 14px; }
 @media (max-width: 1100px) { #gbox .g-chips { top: 58px; } }
 /* Pages grow with the window: tools and tables use the width, reading columns keep their own limits */
 main { max-width: 1480px; }
-[data-menu="folded"] main:not(.is-studio, .is-ws, .is-wide) { max-width: 1648px; }  /* and the room the menu gave up */
+[data-menu="folded"] main:not(.is-studio, .is-ws, .is-wide) { max-width: 1672px; }  /* and the room the menu gave up */
 main.is-wide { max-width: none; }
 .ibx-main { max-width: 1280px; }
 .ws-main { max-width: 1100px; }
