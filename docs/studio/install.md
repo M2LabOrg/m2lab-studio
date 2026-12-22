@@ -114,5 +114,6 @@ in Settings. See [the main README](../../README.md#models).
 | `make: docker: No such file or directory` | You have an older copy. Run `git pull`, then `make demo-local` (no Docker), or install Docker (Option 2). |
 | Docker Desktop says *Engine running*, but the Terminal says `docker` isn't found | Open a new Terminal window and try again. Docker Desktop's command only appears in windows opened after it was installed. `make demo` finds it anyway and says how to fix it for good. |
 | *Port 5001 is already in use* | Studio is probably already running: open http://localhost:5001/studio. If it runs in Docker, `make stop` first. Or use another port: `scripts/run-local.sh --port 5002`. |
+| Studio freezes, or pages such as Settings stay blank (Mac, without Docker) | Homebrew's SQLite 3.51.0 and 3.51.1 have a fault that can freeze Studio. Press Ctrl+C, run `git pull`, then `make run-local`: it spots the faulty version and replaces Studio's Python. Your files and jobs are kept. |
 | The install stops with an error about a package | Delete the `.venv` folder in `m2lab-studio` and run `make demo-local` again. If it still fails, [open an issue](https://github.com/M2LabOrg/m2lab-studio/issues) and paste the last lines. |
 | `xcrun: error: invalid active developer path` | Run `xcode-select --install`, click Install, then try again. |

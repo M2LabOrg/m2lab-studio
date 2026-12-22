@@ -39,6 +39,13 @@ py_minor() {  # prints the minor version of a python 3 interpreter, or nothing
   "$1" -c 'import sys; print(sys.version_info[1] if sys.version_info[0] == 3 else "")' 2>/dev/null || true
 }
 
+# SQLite 3.51.0 and 3.51.1 can freeze programs that use a database from several threads at once,
+# as Studio does (fixed in 3.51.2: https://sqlite.org/releaselog/3_51_2.html). Homebrew's Python
+# uses Homebrew's SQLite, so it can have one of these. uv's own Python never shipped them.
+sqlite_freezes() {  # succeeds if this Python uses one of those versions
+  "$1" -c 'import sqlite3, sys; sys.exit(sqlite3.sqlite_version_info[:3] not in ((3, 51, 0), (3, 51, 1)))' 2>/dev/null
+}
+
 find_python() {
   local c m
   for c in python3.12 python3.13 python3.11 \
@@ -46,7 +53,8 @@ find_python() {
            /usr/local/bin/python3.12 /usr/local/bin/python3.13 /usr/local/bin/python3.11 python3; do
     command -v "$c" >/dev/null 2>&1 || continue
     m=$(py_minor "$c")
-    if [ -n "$m" ] && [ "$m" -ge $PY_OK_MIN ] && [ "$m" -le $PY_OK_MAX ]; then
+    if [ -n "$m" ] && [ "$m" -ge $PY_OK_MIN ] && [ "$m" -le $PY_OK_MAX ] &&
+       { [ -n "${FREEZE_OK:-}" ] || ! sqlite_freezes "$c"; }; then
       command -v "$c"
       return 0
     fi
@@ -80,6 +88,56 @@ explain_python() {
 EOF
 }
 
+explain_sqlite() {
+  cat <<EOF
+
+  The Python on this computer uses a version of SQLite (3.51.0 or 3.51.1) with a fault that can
+  make Studio freeze. Either of these fixes it:
+      - Install "uv", a small free tool that gives Studio its own Python:
+            curl -LsSf https://astral.sh/uv/install.sh | sh
+      - If your Python came from Homebrew:  brew update && brew upgrade sqlite
+
+  Then run this command again.
+
+EOF
+}
+
+offer_uv() {  # asks first; does nothing when there is nobody to answer
+  [ -t 0 ] && [ -t 1 ] || return 0
+  local answer
+  printf '  Install uv now? [Y/n] '
+  read -r answer || answer=n
+  case "$answer" in
+    ""|y|Y|yes|Yes)
+      curl -LsSf https://astral.sh/uv/install.sh | sh || true
+      UV=$(find_uv || true)
+      ;;
+  esac
+}
+
+make_venv() {
+  if [ -n "$UV" ]; then
+    # Prefer uv's own Python 3.12, downloaded if needed: left to choose, uv may pick Homebrew's
+    UV_PYTHON_PREFERENCE=only-managed "$UV" venv --quiet --seed --python 3.12 "$VENV" && return 0
+    [ -n "$PY" ] || return 1
+    say "Could not download Python, so using the one already on this computer."
+    "$UV" venv --quiet --seed --python "$PY" "$VENV"
+  else
+    "$PY" -m venv "$VENV"
+  fi
+}
+
+# While .venv is being replaced, the old one waits here and comes back if anything goes wrong.
+OLD_VENV="$ROOT/.venv-replaced"
+restore_venv() {
+  if [ -d "$OLD_VENV" ]; then
+    rm -rf "$VENV"
+    mv "$OLD_VENV" "$VENV"
+    say "The new Python could not be set up, so the previous one was put back. Studio may still freeze."
+    say "Check your internet connection and run this command again."
+  fi
+}
+
 # ── 1. A private Python environment in .venv ──────────────────────────────────
 UV=$(find_uv || true)
 if [ -x "$VENV/bin/python" ]; then
@@ -90,31 +148,39 @@ if [ -x "$VENV/bin/python" ]; then
   fi
 fi
 
-if [ ! -x "$VENV/bin/python" ]; then
-  PY=$(find_python || true)
+PY=$(find_python || true)
+
+if [ -x "$VENV/bin/python" ] && sqlite_freezes "$VENV/bin/python"; then
   if [ -z "$UV" ] && [ -z "$PY" ]; then
-    explain_python
-    if [ -t 0 ] && [ -t 1 ]; then
-      printf '  Install uv now? [Y/n] '
-      read -r answer || answer=n
-      case "$answer" in
-        ""|y|Y|yes|Yes)
-          curl -LsSf https://astral.sh/uv/install.sh | sh
-          UV=$(find_uv || true)
-          ;;
-      esac
+    explain_sqlite
+    offer_uv
+  fi
+  if [ -n "$UV" ] || [ -n "$PY" ]; then
+    say "Studio's Python has a fault that can make Studio freeze. Replacing it (your files and jobs are not touched)."
+    say "If you added your own packages to .venv, install them again afterwards."
+    rm -rf "$OLD_VENV"
+    trap restore_venv EXIT
+    trap 'exit 130' INT TERM
+    mv "$VENV" "$OLD_VENV"
+  else
+    say "Starting anyway. If Studio stops responding, press Ctrl+C and follow the steps above."
+  fi
+fi
+
+if [ ! -x "$VENV/bin/python" ]; then
+  if [ -z "$UV" ] && [ -z "$PY" ]; then
+    if FREEZE_OK=1 find_python >/dev/null; then
+      explain_sqlite
+    else
+      explain_python
     fi
+    offer_uv
     if [ -z "$UV" ]; then
       exit 1
     fi
   fi
-  say "First run: setting up Python for M2Lab Studio in .venv (only this folder is changed)."
-  if [ -n "$UV" ]; then
-    # uv downloads Python 3.12 if this computer doesn't have a suitable one
-    "$UV" venv --quiet --seed --python 3.12 "$VENV"
-  else
-    "$PY" -m venv "$VENV"
-  fi
+  [ -d "$OLD_VENV" ] || say "First run: setting up Python for M2Lab Studio in .venv (only this folder is changed)."
+  make_venv
 fi
 
 # ── 2. Install or update Studio (skipped when nothing changed) ──────────────────
@@ -132,6 +198,10 @@ if [ "$want" != "$have" ] || ! [ -x "$VENV/bin/m2lab" ]; then
   echo "$want" > "$STAMP"
   say "Installed."
 fi
+if [ -d "$OLD_VENV" ]; then  # the replacement works, so the old one can go
+  rm -rf "$OLD_VENV"
+fi
+trap - EXIT INT TERM
 
 # ── 3. Folders, samples, and a free port ───────────────────────────────────────
 mkdir -p inbox outbox
