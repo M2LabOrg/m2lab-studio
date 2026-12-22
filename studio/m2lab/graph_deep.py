@@ -277,7 +277,7 @@ def deepen_one(settings: Settings, policy: dict, graph, d: dict) -> int:
         msg = gated_invoke(settings, policy, [HumanMessage(prompt)], purpose="graph-deepen", job_id=d["job"],
                            rel_path=d.get("rel_path"), max_tokens=max_tokens,
                            # this is reading, not puzzling: thinking would spend the budget before the answer
-                           reasoning={"enabled": False} if settings.provider == "openrouter" else None)
+                           reasoning={"enabled": False})
         return _parse(str(msg.content))
 
     try:
