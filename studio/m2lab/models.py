@@ -132,7 +132,9 @@ def resolve(text: str, models: list[dict]) -> tuple[str | None, list[dict]]:
         return None, []
     ids = {m["id"]: m for m in models}
     # a batch model becomes its normal version, whether it came as an ID or as a name ending in "(batch)"
-    t = re.sub(r"(:batch|\s*\(batch\))$", "", t, flags=re.IGNORECASE)
+    for end in (BATCH_SUFFIX, "(batch)"):
+        if t.lower().endswith(end):
+            t = t[:-len(end)].rstrip()
     models = [m for m in models if not is_batch(m["id"])]
     if t in ids:
         return t, []
