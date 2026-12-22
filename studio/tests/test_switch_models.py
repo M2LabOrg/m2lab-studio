@@ -133,7 +133,7 @@ def ollama():
 
         def do_GET(self):
             if self.path == "/api/tags":
-                self._send({"models": [{"name": n} for n in ("qwen3:8b", "qwen3-vl:8b", "nomic-embed-text")]})
+                self._send({"models": [*({"name": n} for n in ("qwen3:8b", "qwen3-vl:8b", "nomic-embed-text")), {"name": "broken", "capabilities": ["completion"]}]})
             elif self.path == "/moved/api/tags":
                 self._send({}, 302)
             elif self.path == "/lm/v1/models":
@@ -143,6 +143,8 @@ def ollama():
 
         def do_POST(self):
             name = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["model"]
+            if name == "broken":
+                return self._send({}, 500)
             self._send({"capabilities": {"qwen3:8b": ["completion", "tools"], "qwen3-vl:8b": ["completion", "tools", "vision"]}.get(name, ["embedding"])})
 
         def log_message(self, *_a):
@@ -157,7 +159,8 @@ def ollama():
 def test_list_local_models(web, out, ollama):  # noqa: F811
     url, seen = ollama
     save_setup(out, CLOUD)
-    want = [{"id": "qwen3:8b", "vision": False, "tools": True}, {"id": "qwen3-vl:8b", "vision": True, "tools": True}]
+    want = [{"id": "qwen3:8b", "vision": False, "tools": True}, {"id": "qwen3-vl:8b", "vision": True, "tools": True},
+            {"id": "broken", "vision": False, "tools": False}]
     assert list_local(url + "/v1") == want
     assert web.post("/api/studio/local-models", headers=H, json={"base_url": url}).get_json().items() >= {"ok": True, "models": want}.items()
     assert list_local(url + "/lm/v1") == [{"id": "gemma", "vision": None, "tools": None}]

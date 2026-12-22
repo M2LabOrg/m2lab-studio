@@ -73,6 +73,7 @@ def list_local(base_url: str) -> list[dict]:
     except (OSError, ValueError):
         tags = None
     if isinstance(tags, list):
+        listed = {m["name"]: m.get("capabilities") for m in tags if isinstance(m, dict) and isinstance(m.get("name"), str)}
         names = [m["name"] for m in tags if isinstance(m, dict) and isinstance(m.get("name"), str)][:MAX_MODELS]
         deadline = time.monotonic() + 6
 
@@ -83,6 +84,8 @@ def list_local(base_url: str) -> list[dict]:
                     caps = _fetch(root + "/api/show", {"model": name}, timeout=2.0).get("capabilities")
                 except (OSError, ValueError):
                     pass
+            if not isinstance(caps, list):
+                caps = listed.get(name)  # newer servers say it in the list too
             known = isinstance(caps, list)
             if known and "completion" not in caps:
                 return {}  # an embedding model cannot read or answer

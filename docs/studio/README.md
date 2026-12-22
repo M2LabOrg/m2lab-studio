@@ -89,7 +89,8 @@ first-run screen or **Settings → Model**, and use **Test connection**.
 
 For local models, Settings recommends the ones we tested and warns about the rest. The test was
 11 questions about four published papers on a 16 GB MacBook Pro (22 December 2026): Gemma 4 12B gave no
-wrong answers, and Qwen3.5 9B gave 2. It is a small test, so still check the sources. Studio unloads an
+wrong answers but missed one when asked again later, and Qwen3.5 9B gave 2. It is a small test, so always
+check the sources. Studio unloads an
 Ollama model on the same computer after 2 minutes without a question, to give its memory back
 (`M2LAB_LOCAL_IDLE_S`, in seconds; `0` leaves it to Ollama).
 

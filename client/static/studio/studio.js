@@ -432,8 +432,8 @@
   // Local models Studio's own test covered: 11 questions about four published papers, each answer checked
   // against the paper, on a 16 GB MacBook Pro, 22 Dec 2026. Anything else is called untested.
   const LOCAL_TESTED = [
-    { id: "gemma", name: "Gemma 4 12B", tag: "Best in our test", is: /^gemma4:12b/, get: "gemma4:12b", mac: "gemma4:12b-mlx", gb: 16,
-      note: "No wrong answers in our test. It is slow: about a minute for each.", foot: "8 GB to download. Needs 16 GB of memory." },
+    { id: "gemma", name: "Gemma 4 12B", tag: "Best we tried", is: /^gemma4:12b/, get: "gemma4:12b", mac: "gemma4:12b-mlx", gb: 16,
+      note: "The most reliable local model we tried, but not perfect: check its sources. Slow, about a minute for each answer.", foot: "8 GB to download. Needs 16 GB of memory." },
     { id: "qwen", name: "Qwen3.5 9B", warn: "It made up some answers in our test, so check its sources before you rely on them.", tag: "Check its answers", is: /^qwen3\.5:9b/, get: "qwen3.5:9b", gb: 16,
       note: "Quicker, about 40 seconds, but 2 of 11 answers were wrong. It made up results a paper never mentions.", foot: "7 GB to download. Needs 16 GB of memory." },
   ];
@@ -454,7 +454,7 @@
             ${card({ id: "own", name: "Choose another model", note: "Studio has not tested the others, and some local models make things up." })}
           </div>
           <details class="more"><summary class="muted">How we tested</summary>
-            <p class="small muted">We asked each model the same 11 questions about four published papers on a MacBook Pro with 16 GB of memory, and checked every answer against the papers (22 December 2026). It is a small test, so still check the sources. DeepSeek V4.1 Flash, on OpenRouter, had no wrong answers either, in about 8 seconds each. We have not tested local models on reviews of document packages.</p></details>
+            <p class="small muted">We asked each model the same 11 questions about four published papers on a MacBook Pro with 16 GB of memory, and checked every answer against the papers (22 December 2026). Gemma got them all right that day, but missed one when we asked it again, and Qwen3.5 got 2 wrong. DeepSeek V4.1 Flash, on OpenRouter, got them all right in about 8 seconds each. It is a small test, so always check the sources. We have not tested local models on reviews of document packages.</p></details>
         </div>
         <div id="lownf" class="field"${localPreset === "own" ? "" : " hidden"}><label for="model">Main model</label>
           <input type="text" id="model" value="${h(id)}"${s.chosen ? "" : " data-default"} autocomplete="off" spellcheck="false">
