@@ -29,3 +29,38 @@
   });
   window.m2labTheme = { get, set, apply };
 })();
+
+// The left menu: full, or folded to its icons to give the page more room (kept in this browser).
+// Set here, before the page paints, so a folded menu never flashes open.
+(function () {
+  const KEY = "m2lab.menu";
+  const root = document.documentElement;
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform || "");
+  function folded() { return root.dataset.menu === "folded"; }
+  function show() {
+    const words = folded() ? "Open the menu" : "Fold the menu";
+    document.querySelectorAll("[data-rail-flip]").forEach((b) => {
+      b.setAttribute("aria-label", words);
+      b.setAttribute("aria-expanded", String(!folded()));
+      b.setAttribute("aria-keyshortcuts", mac ? "Meta+B" : "Control+B");
+      b.querySelector("b").textContent = words;
+      b.querySelector("kbd").textContent = mac ? "\u2318B" : "Ctrl B";
+    });
+  }
+  function flip() {
+    if (folded()) delete root.dataset.menu; else root.dataset.menu = "folded";
+    try { localStorage.setItem(KEY, folded() ? "folded" : "open"); } catch (e) { /* private mode: this visit only */ }
+    show();
+    window.dispatchEvent(new Event("resize"));  // charts and the map measure their space again
+  }
+  try { if (localStorage.getItem(KEY) === "folded") root.dataset.menu = "folded"; } catch (e) { /* private mode */ }
+  document.addEventListener("DOMContentLoaded", show);
+  document.addEventListener("click", (e) => { if (e.target.closest("[data-rail-flip]")) flip(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key.toLowerCase() !== "b" || !(mac ? e.metaKey : e.ctrlKey) || e.shiftKey || e.altKey || (mac && e.ctrlKey) || e.repeat) return;
+    const b = document.querySelector("[data-rail-flip]");
+    if (!b || !b.offsetParent || document.querySelector("dialog[open]")) return;  // no menu on a phone
+    e.preventDefault();
+    flip();
+  });
+})();
