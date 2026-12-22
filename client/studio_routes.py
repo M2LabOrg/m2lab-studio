@@ -44,6 +44,7 @@ from m2lab import policy as pol  # noqa: E402  (stdlib-only modules)
 from m2lab import recipes as rec  # noqa: E402
 from m2lab.graph_store import GraphStore  # noqa: E402
 from m2lab.ledger import BUSY, Ledger  # noqa: E402
+from m2lab.paths import inside  # noqa: E402
 from m2lab.settings import ALLOWED_EXTENSIONS, PRODUCT_NAME, delete_openrouter_key, load_settings, save_setup  # noqa: E402
 
 log = logging.getLogger("m2lab.studio")
@@ -329,7 +330,7 @@ def setup():
         if isinstance(data.get(k), bool):
             clean[k] = data[k]
     if isinstance(data.get("inbox"), str) and data["inbox"].strip():
-        inbox = Path(data["inbox"]).expanduser()
+        inbox = Path(os.path.expanduser(data["inbox"].strip()))
         if not inbox.is_absolute():
             return jsonify({"error": "Use a full folder path, for example /Users/you/Documents/Inbox"}), 400
         clean["inbox"] = str(inbox)
@@ -1508,9 +1509,9 @@ def scan_file():
     saved = []
     for tmp, name in out:  # move in only once written: the watcher sees complete files
         where.mkdir(parents=True, exist_ok=True)
-        dest, i = where / name, 2
+        dest, i = inside(where, name), 2
         while dest.exists() or dest.is_symlink():  # two scans in the same second: never replace the first
-            dest = where / f"{Path(name).stem}-{i}{Path(name).suffix}"
+            dest = inside(where, f"{Path(name).stem}-{i}{Path(name).suffix}")
             i += 1
         _move_into(tmp, dest)
         saved.append(dest.name)
@@ -1549,7 +1550,7 @@ def expenses_list():
 
 @bp.route("/api/studio/expenses/<trip>")
 def expenses_trip(trip: str):
-    if not TRIP.match(trip):
+    if not TRIP.fullmatch(trip):
         abort(404)
     t = _expenses().trip(trip)
     if not t["count"]:
@@ -1559,7 +1560,7 @@ def expenses_trip(trip: str):
 
 @bp.route("/api/studio/expenses/<trip>", methods=["POST"])
 def expenses_trip_update(trip: str):
-    if not TRIP.match(trip):
+    if not TRIP.fullmatch(trip):
         abort(404)
     data = request.get_json(force=True, silent=True) or {}
     ex = _expenses()
@@ -1594,7 +1595,7 @@ def expenses_item(item_id: int):
 
 @bp.route("/api/studio/expenses/<trip>/download/<name>")
 def expenses_download(trip: str, name: str):
-    if not TRIP.match(trip) or name not in EXPENSE_FILES:
+    if not TRIP.fullmatch(trip) or name not in EXPENSE_FILES:
         abort(404)
     folder = S().outbox / "expenses" / trip
     if not (folder / name).exists():

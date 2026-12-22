@@ -222,8 +222,9 @@
     if (!app.spendLoaded) { app.spendLoaded = true; refreshSpend(); }
     const skipped = localStorage.getItem("m2lab.setup") === "skipped";
     if (!app.state.setup_done && !skipped && r.name !== "settings") return viewSetup();
-    const views = { inbox: viewInbox, job: viewJob, scan: viewScan, expenses: viewExpenses, ask: viewAsk, graph: viewGraph, recipes: viewRecipes, settings: viewSettings, projects: viewProjects, ...extViews };
-    (views[r.name] || viewInbox)(r);
+    const views = new Map(Object.entries({ inbox: viewInbox, job: viewJob, scan: viewScan, expenses: viewExpenses, ask: viewAsk, graph: viewGraph, recipes: viewRecipes, settings: viewSettings, projects: viewProjects, ...extViews }));
+    const view = views.get(r.name); // a Map: names such as "constructor" find nothing
+    (typeof view === "function" ? view : viewInbox)(r);
     document.title = `${({ job: "Result", inbox: "Inbox", expenses: "Scan" })[r.name] || r.name[0].toUpperCase() + r.name.slice(1)} · ${app.state.product}`;
   }
   window.addEventListener("hashchange", () => { render(); main.focus({ preventScroll: true }); window.scrollTo(0, 0); });

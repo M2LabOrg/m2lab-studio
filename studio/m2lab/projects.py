@@ -21,6 +21,7 @@ import threading
 import time
 from pathlib import Path
 
+from .paths import inside
 from .watcher import PROJECT_MARKER, is_project_folder
 
 SCHEMA = """
@@ -87,7 +88,7 @@ class Projects:
         return [self._pdict(r) for r in rows]
 
     def get(self, pid: str) -> dict | None:
-        if not ID.match(pid or ""):
+        if not ID.fullmatch(pid or ""):
             return None
         with self._conn() as c:
             r = c.execute("SELECT *, 0 AS chats FROM projects WHERE id=?", (pid,)).fetchone()
@@ -109,7 +110,7 @@ class Projects:
                 return True
             # a file or folder someone dropped with this name is not turned into a project (a folder left
             # behind by a deleted project, with its marker, is taken back)
-            here = Path(self.inbox) / folder
+            here = inside(self.inbox, folder)
             return (here.exists() or here.is_symlink()) and not is_project_folder(here)
 
         with self._lock, self._conn() as c:
@@ -148,8 +149,10 @@ class Projects:
         if folder and not FOLDER.fullmatch(folder):
             raise ValueError(OUTSIDE)
         root = os.path.realpath(self.inbox)
-        p = os.path.realpath(os.path.join(root, folder)) if folder else root
-        if p != root and not p.startswith(root + os.sep):
+        if not folder:
+            return Path(root)
+        p = os.path.realpath(os.path.join(root, folder))
+        if not p.startswith(root.rstrip(os.sep) + os.sep):
             raise ValueError(OUTSIDE)
         return Path(p)
 

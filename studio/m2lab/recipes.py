@@ -16,6 +16,8 @@ import json
 import re
 from pathlib import Path
 
+from .paths import inside
+
 # The catalogue. `worker` is shown in the UI ("who does this").
 STEPS: dict[str, dict] = {
     "read": {"title": "Read the files", "worker": "Extractor", "icon": "doc",
@@ -218,11 +220,11 @@ class RecipeBook:
     def save(self, recipe: dict) -> dict:
         r = normalize(recipe)
         r.pop("builtin", None)
-        (self.dir / f"{r['id']}.json").write_text(json.dumps(r, indent=2))
+        inside(self.dir, f"{r['id']}.json").write_text(json.dumps(r, indent=2))
         return r
 
     def delete(self, rid: str) -> bool:
-        p = self.dir / f"{_slug(rid)}.json"
+        p = inside(self.dir, f"{_slug(rid)}.json")
         if p.exists():
             p.unlink()
             return True
