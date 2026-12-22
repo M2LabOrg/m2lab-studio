@@ -9,11 +9,15 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import os
 import re
 import socket
+import sys
+import threading
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 MAX_MODELS = 30
@@ -91,3 +95,95 @@ def list_local(base_url: str) -> list[dict]:
         raise ValueError("not a model server")
     return [{"id": m["id"], "vision": None, "tools": None}
             for m in data if isinstance(m, dict) and isinstance(m.get("id"), str)][:MAX_MODELS]
+
+
+def on_this_computer(base_url: str) -> bool:
+    try:
+        host = urlsplit(base_url).hostname or ""
+        return host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def computer(base_url: str) -> dict:
+    """The memory in GB and the system of the computer that runs the models, or None when it is another one."""
+    if not on_this_computer(base_url):
+        return {"memory_gb": None, "mac": None}
+    try:
+        gb = round(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30)
+    except (AttributeError, OSError, ValueError):
+        gb = None
+    return {"memory_gb": gb if gb and gb > 0 else None, "mac": sys.platform == "darwin"}
+
+
+# ── giving the memory back ──
+def idle_seconds() -> float:
+    """Seconds without a question before Studio unloads a model from Ollama (M2LAB_LOCAL_IDLE_S, 0 leaves it to Ollama)."""
+    try:
+        return max(0.0, float(os.environ.get("M2LAB_LOCAL_IDLE_S", "120")))
+    except ValueError:
+        return 120.0
+
+
+def unload(base_url: str, model: str) -> bool:
+    """Ask Ollama to unload a model that sits idle. One that was set to stay loaded for longer is left alone."""
+    try:
+        root = check_address(base_url)
+        root = root[:-3] if root.endswith("/v1") else root
+        names = {model, f"{model}:latest"}
+        loaded = next((m for m in _fetch(root + "/api/ps").get("models") or [] if isinstance(m, dict) and m.get("name") in names), None)
+        if not loaded or _stays(str(loaded.get("expires_at") or "")):
+            return False
+        _fetch(root + "/api/generate", {"model": loaded["name"], "keep_alive": 0}, timeout=10.0)
+        return True
+    except (OSError, ValueError):
+        return False  # Ollama unloads it by itself later
+
+
+def _stays(expires_at: str) -> bool:
+    """Whether the person told Ollama to keep models for longer than its usual 5 minutes."""
+    m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?(Z|[+-]\d\d:\d\d)$", expires_at)
+    if not m:
+        return False
+    try:
+        left = datetime.fromisoformat(m[1] + m[2].replace("Z", "+00:00")) - datetime.now(timezone.utc)
+    except (ValueError, OverflowError):
+        return True  # a date too far away to count
+    return left.total_seconds() > 330
+
+
+class IdleWatch:
+    """Counts the calls to each local model, and unloads a model once it has been quiet for a while."""
+
+    def __init__(self):
+        self._lock, self._busy, self._timers = threading.Lock(), {}, {}
+
+    def started(self, key: tuple[str, str]) -> None:
+        with self._lock:
+            self._busy[key] = self._busy.get(key, 0) + 1
+            timer = self._timers.pop(key, None)
+        if timer:
+            timer.cancel()
+
+    def ended(self, key: tuple[str, str]) -> None:
+        wait = idle_seconds()
+        with self._lock:
+            self._busy[key] = max(0, self._busy.get(key, 0) - 1)
+            if self._busy[key] or not wait:
+                return
+            old = self._timers.pop(key, None)
+            if old:
+                old.cancel()
+            timer = self._timers[key] = threading.Timer(wait, self._quiet, (key,))
+            timer.daemon = True
+            timer.start()
+
+    def _quiet(self, key: tuple[str, str]) -> None:
+        with self._lock:
+            if self._busy.get(key):
+                return
+            self._timers.pop(key, None)
+        unload(*key)
+
+
+idle = IdleWatch()

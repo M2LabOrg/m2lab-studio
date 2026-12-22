@@ -317,11 +317,14 @@
     }
     if (p === "ollama" || p === "openai-compatible") {
       return `
-        <label class="field">Server address<input type="url" id="base_url" value="${h(was.base_url || "http://localhost:11434")}" spellcheck="false"></label>
-        <p class="small muted" id="lstate" role="status">Ollama, LM Studio, vLLM and llama.cpp servers work.</p>
-        <div class="field"><label for="model">Main model</label>
-          <input type="text" id="model" value="${h(s.model || "qwen3:8b")}"${s.chosen ? "" : " data-default"} autocomplete="off" spellcheck="false">
-          <div class="row lpick" data-lpick="#model"></div></div>
+        ${localChoice(s)}
+        <p class="small muted" id="lstate" role="status"></p>
+        <ul class="mcheck" id="lcheck" aria-label="Check of your choice" aria-live="polite"></ul>
+        <details class="more" id="lmore">
+          <summary>More options<span class="muted small">: server address, a second model for pictures, how the review runs</span></summary>
+          <div class="stack">
+            <label class="field">Server address<input type="url" id="base_url" value="${h(was.base_url || "http://localhost:11434")}" spellcheck="false">
+              <span class="small muted">Ollama, LM Studio, vLLM and llama.cpp servers work.</span></label>
         <div class="field eyes" role="group" aria-labelledby="eyes-h">
           <span id="eyes-h">Who looks at pictures, scans and figures?</span>
           <div class="seg" role="group" aria-label="Who looks at pictures">
@@ -332,8 +335,9 @@
             <input type="text" id="vmodel" value="${h(s.vision_model)}" autocomplete="off" spellcheck="false" placeholder="For example qwen3-vl:8b">
             <div class="row lpick" data-lpick="#vmodel"></div></div>
         </div>
-        <ul class="mcheck" id="lcheck" aria-label="Check of your choice" aria-live="polite"></ul>
-        ${agentModeFields(s)}`;
+            ${agentModeFields(s)}
+          </div>
+        </details>`;
     }
     return "";
   }
@@ -425,30 +429,88 @@
     $$("[data-eyes]").forEach((x) => x.setAttribute("aria-pressed", String((x.dataset.eyes === "two") === two)));
     if ($("#eyesf")) $("#eyesf").hidden = !two;
   }
-  // Local models: offer what the server has installed, and say what is missing before anything is saved
+  // Local models Studio's own test covered: 11 questions about four published papers, each answer checked
+  // against the paper, on a 16 GB MacBook Pro, 22 Dec 2026. Anything else is called untested.
+  const LOCAL_TESTED = [
+    { id: "gemma", name: "Gemma 4 12B", tag: "Best in our test", is: /^gemma4:12b/, get: "gemma4:12b", mac: "gemma4:12b-mlx", gb: 16,
+      note: "No wrong answers in our test. It is slow: about a minute for each.", foot: "8 GB to download. Needs 16 GB of memory." },
+    { id: "qwen", name: "Qwen3.5 9B", warn: "It made up some answers in our test, so check its sources before you rely on them.", tag: "Check its answers", is: /^qwen3\.5:9b/, get: "qwen3.5:9b", gb: 16,
+      note: "Quicker, about 40 seconds, but 2 of 11 answers were wrong. It made up results a paper never mentions.", foot: "7 GB to download. Needs 16 GB of memory." },
+  ];
+  const testedLocal = (id) => LOCAL_TESTED.find((t) => t.is.test(id || ""));
+  const inCloud = (id) => /[:-]cloud$/.test(id || "");
+  let localPreset = "gemma", localPc = {};
+  function localChoice(s) {
+    const id = s.model || LOCAL_TESTED[0].get, hit = testedLocal(id);
+    localPreset = hit ? hit.id : "own";
+    const card = (t) => `<button type="button" data-lcard="${t.id}" aria-pressed="${t.id === localPreset}">
+        <span class="pr-top"><strong>${t.name}</strong>${t.tag ? `<span class="mbadge${t.id === "gemma" ? " see" : ""}">${t.tag}</span>` : ""}</span>
+        <small>${t.note}</small><small class="pr-ids" data-lfoot="${t.id}">${t.foot || ""}</small></button>`;
+    return `
+        <div class="field presets" role="group" aria-labelledby="lp-h">
+          <span id="lp-h">Which model should read your files on this computer?</span>
+          <div class="pr-grid">
+            ${LOCAL_TESTED.map(card).join("")}
+            ${card({ id: "own", name: "Choose another model", note: "Studio has not tested the others, and some local models make things up." })}
+          </div>
+          <details class="more"><summary class="muted">How we tested</summary>
+            <p class="small muted">We asked each model the same 11 questions about four published papers on a MacBook Pro with 16 GB of memory, and checked every answer against the papers (22 December 2026). It is a small test, so still check the sources. DeepSeek V4.1 Flash, on OpenRouter, had no wrong answers either, in about 8 seconds each. We have not tested local models on reviews of document packages.</p></details>
+        </div>
+        <div id="lownf" class="field"${localPreset === "own" ? "" : " hidden"}><label for="model">Main model</label>
+          <input type="text" id="model" value="${h(id)}"${s.chosen ? "" : " data-default"} autocomplete="off" spellcheck="false">
+          <div class="row lpick" data-lpick="#model"></div></div>`;
+  }
+  // The tested model as this server has it, or the name to download
+  const localId = (t) => ((localModels || []).find((m) => t.is.test(m.id) && !inCloud(m.id)) || {}).id || (localPc.mac && t.mac) || t.get;
+  function pickLocal(id) {
+    localPreset = id;
+    $$("[data-lcard]").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.lcard === id)));
+    $("#lownf").hidden = id !== "own";
+    const t = LOCAL_TESTED.find((x) => x.id === id), i = $("#model");
+    if (t && !(t.is.test(i.value.trim()) && findLocal(i.value.trim()))) i.value = localId(t);
+    if (!t && testedLocal(i.value)) i.value = "";
+  }
+  const findLocal = (id) => (localModels || []).find((m) => m.id === id || m.id === `${id}:latest`);
+  // Offer what the server has installed, and say what is missing before anything is saved
   let localModels = null;
   function drawLocal() {
     if (!$("#lcheck")) return;
     const two = eyesMode() === "two", main = $("#model").value.trim(), eyes = $("#vmodel").value.trim();
     $$("[data-lpick]").forEach((box) => {
-      const sel = box.dataset.lpick, fits = (localModels || []).filter((m) => (sel === "#model" ? m.tools : m.vision) !== false);
+      const sel = box.dataset.lpick, fits = (localModels || []).filter((m) => (sel === "#model" ? m.tools !== false && !testedLocal(m.id) : m.vision !== false));
       box.innerHTML = fits.map((m) => `<button type="button" class="btn sm" data-lm="${h(m.id)}" aria-pressed="${$(sel).value.trim() === m.id}">${h(m.id)}${m.vision ? ' <span class="muted">sees images</span>' : ""}</button>`).join("");
       $$("[data-lm]", box).forEach((b) => b.addEventListener("click", () => { $(sel).value = b.dataset.lm; $(sel).removeAttribute("data-default"); drawLocal(); }));
     });
-    const rows = [], add = (ok, text) => rows.push(`<li class="${ok ? "ok" : "warn"}"><span aria-hidden="true">${ok ? "✓" : "!"}</span><span><span class="sr-only">${ok ? "Good: " : "Check: "}</span>${h(text)}</span></li>`);
-    const find = (id) => (localModels || []).find((m) => m.id === id || m.id === `${id}:latest`);
-    if (localModels && localModels.length) {
-      (two ? [main, eyes] : [main]).filter(Boolean).forEach((id) => { if (!find(id)) add(false, `${id} is not on this server yet. With Ollama, run: ollama pull ${id}`); });
+    const rows = [], add = (ok, text, extra = "") => rows.push(`<li class="${ok ? "ok" : "warn"}"><span aria-hidden="true">${ok ? "✓" : "!"}</span><span><span class="sr-only">${ok ? "Good: " : "Check: "}</span>${h(text)}${extra}</span></li>`);
+    const find = findLocal, tested = testedLocal(main);
+    LOCAL_TESTED.forEach((t) => {
+      const el = $(`[data-lfoot="${t.id}"]`);
+      if (el) el.textContent = (localModels || []).some((m) => t.is.test(m.id) && !inCloud(m.id)) ? "Ready to use. Needs 16 GB of memory." : t.foot;
+    });
+    if (!main) add(false, "Pick a model from the list, or type its name.");
+    else if (inCloud(main)) add(false, `${main} runs on Ollama's servers, not on this computer, so your text would leave it.`);
+    else if (!tested) add(false, `Studio has not tested ${main}, so it may make things up. Try it on a paper you know well, and ask something the paper does not answer.`);
+    if (two && inCloud(eyes)) add(false, `${eyes} runs on Ollama's servers, not on this computer, so your pictures would leave it.`);
+    if (tested && tested.warn) add(false, tested.warn);
+    if (tested && localPc.memory_gb && localPc.memory_gb < tested.gb - 1) add(false, `This computer has ${localPc.memory_gb} GB of memory, so ${tested.name} would be very slow or not start. OpenRouter would suit it better.`);
+    if (localModels) {
+      (two ? [main, eyes] : [main]).filter(Boolean).forEach((id) => { if (!find(id)) add(false, `${(testedLocal(id) || {}).name || id} is not on this computer yet. With Ollama, open Terminal and run: ollama pull ${id}`, ` <button type="button" class="btn sm" data-pull="${h(id)}">Copy the command</button>`); });
       const m = find(main), v = find(eyes);
       if (m && m.tools === false) add(false, `${main} cannot use tools, which Studio's agent needs. Pick another model.`);
       if (!two && m && m.vision) add(true, "Reads text and pictures.");
-      if (!two && m && m.vision === false) add(false, `${main} reads text only, so scans, photos and figures would be missed. Choose A second model above.`);
+      if (!two && m && m.vision === false) add(false, `${main} reads text only, so scans, photos and figures would be missed.`, ` <button type="button" class="btn sm" data-ladd>Add a model that sees pictures</button>`);
       if (two && v && v.vision === false) add(false, `${eyes} reads text only, so it cannot look at pictures.`);
+      if (m && m.tools != null && !inCloud(main) && localPc.memory_gb) add(true, "Studio frees the model's memory after 2 minutes without a question.");
       if (two && m && v && v.vision && eyes !== main) add(true, `Reads text with ${main}, and ${eyes} looks at the pictures.`);
     }
-    if (two && !eyes) add(false, "Pick a model to look at the pictures, or choose The main model above.");
+    if (two && !eyes) add(false, "Pick a model to look at the pictures under More options, or choose The main model there.");
     if (two && eyes && eyes !== main) add(true, "If both models do not fit in memory together, the server swaps between them, which is slower.");
     $("#lcheck").innerHTML = rows.join("");
+    $$("[data-pull]").forEach((b) => b.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(`ollama pull ${b.dataset.pull}`); toast("Copied. Paste it in Terminal, then come back here."); }
+      catch { toast(`Type this in Terminal: ollama pull ${b.dataset.pull}`); }
+    }));
+    $("[data-ladd]")?.addEventListener("click", () => { $("#lmore").open = true; $('[data-eyes="two"]').click(); $("#vmodel").focus(); });
   }
   async function loadLocal() {
     const url = $("#base_url").value.trim(), state = $("#lstate");
@@ -458,13 +520,10 @@
     let r = {};
     try { r = await api("/local-models", { method: "POST", body: { base_url: url } }); } catch { /* shown below */ }
     if (!document.body.contains(state) || $("#base_url").value.trim() !== url) return;
-    localModels = r.ok ? r.models : null;
-    state.textContent = !r.ok ? "No model server answered at this address. Start Ollama or LM Studio, or type the model names yourself."
-      : !r.models.length ? "The server is running but has no models yet. With Ollama, run: ollama pull qwen3:8b"
-        : `Found ${r.models.length} model${r.models.length === 1 ? "" : "s"} on this server. Click one to choose it.`;
-    // nothing chosen before: start from a model that is really there
-    const i = $("#model"), first = (localModels || []).find((m) => m.tools !== false);
-    if (i.hasAttribute("data-default") && first && !localModels.some((m) => m.id === i.value)) i.value = first.id;
+    localModels = r.ok ? r.models : null; localPc = r;
+    state.textContent = r.ok ? "" : "No model server answered. Start Ollama or LM Studio, or change the address under More options.";
+    // nothing chosen before: start from the model that did best, even when another one is already here
+    if ($("#model").hasAttribute("data-default")) pickLocal(LOCAL_TESTED[0].id);
     drawLocal();
   }
   function bindLocal() {
@@ -472,6 +531,15 @@
     $$("[data-eyes]").forEach((b) => b.addEventListener("click", () => { setEyesMode(b.dataset.eyes === "two"); drawLocal(); }));
     ["#model", "#vmodel"].forEach((sel) => $(sel).addEventListener("input", () => { $(sel).removeAttribute("data-default"); drawLocal(); }));
     $("#base_url").addEventListener("change", loadLocal);
+    $$("[data-lcard]").forEach((b) => b.addEventListener("click", () => {
+      $("#model").removeAttribute("data-default"); pickLocal(b.dataset.lcard); drawLocal();
+      $("#mres") && ($("#mres").textContent = "");
+    }));
+    // a model installed while this page was in the background is found on the way back
+    window.addEventListener("focus", function again() {
+      if (!$("#lcheck")) return window.removeEventListener("focus", again);
+      if (localModels && !findLocal($("#model").value.trim())) loadLocal();
+    });
     loadLocal();
   }
   function bindModelChoice() {
