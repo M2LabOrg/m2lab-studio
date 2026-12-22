@@ -305,7 +305,7 @@ class Pipeline:
             quiet = "Timeout" in type(exc).__name__ or "timed out" in str(exc).lower()
             why = "The model did not answer in time" if quiet else f"The model call failed ({type(exc).__name__})"
             self.ledger.event(job_id, "warning", f"{why}, so this file was checked by the rules only. "
-                              "Run it again, or add a fallback model in Settings.", {"error": str(exc)[:500]})
+                              "Run it again, or add a backup model in Settings.", {"error": str(exc)[:500]})
             return {"mode": "degraded", "mode_label": "Rules only: the model did not answer" if quiet
                     else "Rules only: the model call failed", "findings": findings, "files": files}
         for fid, c in result["classifications"].items():

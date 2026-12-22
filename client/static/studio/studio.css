@@ -1046,8 +1046,25 @@ ul.lessons li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .mbadge.see { background: var(--accent-soft); color: var(--accent-text); }
 .eyes { display: grid; gap: 8px; font-size: 14px; }
 .eyes > span { font-weight: 550; }
-.eyes-note { margin: 0; color: var(--muted); }
-.eyes-note.warn { color: var(--warm); }
+.presets { display: grid; gap: 8px; font-size: 14px; }
+.presets > span { font-weight: 550; }
+.pr-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.pr-grid button { display: flex; flex-direction: column; gap: 6px; text-align: left; padding: 14px 16px; border-radius: var(--radius); border: 1.5px solid var(--line); background: var(--panel); cursor: pointer; }
+.pr-grid button[aria-pressed="true"] { border-color: var(--accent-mark); background: var(--accent-soft); }
+.pr-grid [data-preset="own"] { grid-column: 1 / -1; }
+.pr-grid small { color: var(--ink-2); font-size: 13px; line-height: 1.45; }
+.pr-grid .pr-cost { color: var(--ink); font-weight: 550; margin-top: auto; }
+.pr-grid .pr-cost:empty { display: none; }
+.pr-grid .pr-ids { color: var(--muted); }
+.mcheck { list-style: none; margin: 0; padding: 12px 14px; display: grid; gap: 8px; border-radius: var(--radius-sm); background: var(--sunk); font-size: 14px; }
+.mcheck:empty { display: none; }
+.mcheck li { display: grid; grid-template-columns: 18px minmax(0, 1fr); }
+.mcheck li > span:first-child { font-weight: 700; color: var(--ok); }
+.mcheck li.warn > span:first-child { color: var(--warm); }
+.mcheck .btn { margin: 4px 0 0 4px; }
+details.more > summary { cursor: pointer; font-size: 14px; font-weight: 550; }
+details.more > .stack { margin-top: 14px; }
+.fb-off { display: block; color: var(--warm); }
 
 /* Reviewer re-check of one issue */
 .rd-recheck { margin-top: 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); display: grid; gap: 6px; font-size: 14px; }

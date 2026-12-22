@@ -131,7 +131,7 @@ More: [docs/studio/README.md](docs/studio/README.md) (architecture, recipes, hum
 
 ## Models
 
-- **OpenRouter** with your own key: any model they offer. Default `anthropic/claude-sonnet-4.5`.
+- **OpenRouter** with your own key: setup offers two ready-made choices, *Everyday* (DeepSeek V4.1 Flash) and *Careful* (DeepSeek V4 Pro), or pick any model they offer. With only a key in `.env`, the default is `anthropic/claude-sonnet-4.5`.
 - **Local**: Ollama, LM Studio, vLLM, llama.cpp or any OpenAI-compatible server.
 - **No AI**: extraction, rule checks, knowledge graph and search still work.
 
