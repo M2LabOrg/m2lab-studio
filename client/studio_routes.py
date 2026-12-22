@@ -411,7 +411,10 @@ def setup():
 @bp.route("/api/studio/openrouter-key", methods=["DELETE"])
 def forget_openrouter_key():
     """The saved key stays through every switch of provider; this is how the person removes it."""
+    from m2lab.spend import forget_key_info
+
     delete_openrouter_key(S().outbox)
+    forget_key_info()
     if _inbox_ref is not None:
         _inbox_ref.reload_settings()
     return jsonify({"ok": True, "settings": S().public_dict()})

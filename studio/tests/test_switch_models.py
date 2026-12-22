@@ -82,10 +82,13 @@ def test_only_delete_removes_the_key(web, out, active):  # noqa: F811
     save_setup(out, CLOUD)
     if active == "ollama":
         save_setup(out, LOCAL)
+    from m2lab import spend
+
+    spend.openrouter_key_info(KEY, fetch=lambda _k: {"data": {"usage_monthly": 1}})
     assert web.delete("/api/studio/openrouter-key").status_code == 403  # another website cannot do it
     r = web.delete("/api/studio/openrouter-key", headers=H).get_json()
     assert r["settings"]["openrouter_key_hint"] == "" and not r["settings"]["openrouter_key_saved"]
-    assert KEY not in json.dumps(_file(out))
+    assert KEY not in json.dumps(_file(out)) and not spend._cache
     save_setup(out, {"provider": "openrouter"})
     s = load_settings()
     assert s.api_key == "" and s.model == CLOUD["model"]

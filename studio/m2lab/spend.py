@@ -17,7 +17,6 @@ policy keeps calls on this computer, Studio's own count is shown instead.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import threading
@@ -33,7 +32,7 @@ FAIL_TTL = 60             # seconds before a failed lookup is tried again
 MAX_BYTES = 256 * 1024
 LEVELS = (100, 75, 50)    # gentle notices at these shares of the cap
 
-_cache: dict[str, tuple[float, dict | None, str]] = {}
+_cache: dict[str, tuple[float, dict | None, str]] = {}  # by API key; in memory only, never written or logged
 _cache_lock = threading.Lock()
 _month_cache: dict[str, tuple[tuple, str, float]] = {}
 
@@ -118,15 +117,20 @@ def _fetch_key_info(api_key: str) -> dict:
     return json.loads(body)
 
 
+def forget_key_info() -> None:
+    """Drop the cached answers, and the keys they are filed under, when the person deletes the key."""
+    with _cache_lock:
+        _cache.clear()
+
+
 def openrouter_key_info(api_key: str, fetch: Callable[[str], dict] | None = None, refresh: bool = False) -> tuple[dict | None, str]:
     """(info, reason). info holds only the numbers Studio shows; reason explains a missing answer
     in plain words. Exceptions never carry the key out of here."""
     if not api_key:
         return None, "No OpenRouter key is saved."
-    ck = hashlib.sha256(api_key.encode()).hexdigest()
     now = time.time()
     with _cache_lock:
-        hit = _cache.get(ck)
+        hit = _cache.get(api_key)
     if hit and not refresh and now - hit[0] < (LOOKUP_TTL if hit[1] else FAIL_TTL):
         return hit[1], hit[2]
     info, reason = None, ""
@@ -149,7 +153,7 @@ def openrouter_key_info(api_key: str, fetch: Callable[[str], dict] | None = None
     except Exception:  # offline, DNS, timeout, bad JSON: never show details that could hold the key
         reason = "OpenRouter could not be reached."
     with _cache_lock:
-        _cache[ck] = (now, info, reason)
+        _cache[api_key] = (now, info, reason)
     return info, reason
 
 
