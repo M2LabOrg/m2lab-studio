@@ -73,8 +73,10 @@ retention and no training, and writes an audit log without content.
   start without these checks.
 - DNS rebinding is blocked: requests must name `localhost`, an IP address, a `*.local`
   name, or a host you list in `M2LAB_ALLOWED_HOSTS`.
-- A saved API key is only used with the provider and server it was entered for:
-  switching provider or server address without entering a key forgets it.
+- A saved API key is only used with the provider and server it was entered for. The
+  OpenRouter key stays saved while a local model is in use, is only ever sent to
+  OpenRouter, and is removed only with *Delete saved key* in Settings. The key of any
+  other server is forgotten when its address changes.
 
 **The repository**
 - `main` is protected: changes arrive only through pull requests, which need the

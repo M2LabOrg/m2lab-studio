@@ -294,12 +294,17 @@
     draw();
   }
 
-  function providerFields(p, s) {
+  function providerFields(p, now) {
+    // each side shows its own remembered choices, whichever one is in use now
+    const side = p === "openrouter" ? "openrouter" : "local", was = (now.choices || {})[side] || {};
+    const s = { ...now, chosen: !!was.model, model: was.model || "", vision_model: was.vision_model || "", fallback_models: was.fallback_models || [] };
     if (p === "openrouter") {
       return `
         <label class="field">OpenRouter API key
-          <input type="password" id="api_key" placeholder="${s.has_api_key && s.provider === "openrouter" ? h(s.api_key) + " (saved)" : "sk-or-…"}" autocomplete="off"></label>
-        <p class="small muted">Get one at openrouter.ai/keys. It is stored only on this computer and never shown again.</p>
+          <input type="password" id="api_key" placeholder="${s.openrouter_key_hint ? h(s.openrouter_key_hint) + " (saved)" : "sk-or-…"}" autocomplete="off"></label>
+        ${s.openrouter_key_saved
+          ? `<div class="row small muted"><span>Your key stays saved on this computer when you switch to a local model.</span><button type="button" class="btn sm" id="keydel">Delete saved key</button></div>`
+          : `<p class="small muted">Get one at openrouter.ai/keys. It is stored only on this computer and never shown again.</p>`}
         ${modelChoice(s)}
         <details class="more">
           <summary>More options<span class="muted small">: backup models, how the review runs</span></summary>
@@ -311,9 +316,22 @@
     }
     if (p === "ollama" || p === "openai-compatible") {
       return `
-        <label class="field">Server address<input type="url" id="base_url" value="${h(s.base_url || "http://localhost:11434")}" spellcheck="false"></label>
-        <label class="field">Model<input type="text" id="model" value="${h(s.provider === p ? s.model : "qwen3:8b")}" spellcheck="false"></label>
-        <p class="small muted">Ollama: run <span class="mono">ollama pull qwen3:8b</span> first. LM Studio, vLLM and llama.cpp servers work too.</p>
+        <label class="field">Server address<input type="url" id="base_url" value="${h(was.base_url || "http://localhost:11434")}" spellcheck="false"></label>
+        <p class="small muted" id="lstate" role="status">Ollama, LM Studio, vLLM and llama.cpp servers work.</p>
+        <div class="field"><label for="model">Main model</label>
+          <input type="text" id="model" value="${h(s.model || "qwen3:8b")}"${s.chosen ? "" : " data-default"} autocomplete="off" spellcheck="false">
+          <div class="row lpick" data-lpick="#model"></div></div>
+        <div class="field eyes" role="group" aria-labelledby="eyes-h">
+          <span id="eyes-h">Who looks at pictures, scans and figures?</span>
+          <div class="seg" role="group" aria-label="Who looks at pictures">
+            <button type="button" data-eyes="one" aria-pressed="${!s.vision_model}">The main model</button>
+            <button type="button" data-eyes="two" aria-pressed="${!!s.vision_model}">A second model</button>
+          </div>
+          <div class="field" id="eyesf"${s.vision_model ? "" : " hidden"}><label for="vmodel">Model for pictures</label>
+            <input type="text" id="vmodel" value="${h(s.vision_model)}" autocomplete="off" spellcheck="false" placeholder="For example qwen3-vl:8b">
+            <div class="row lpick" data-lpick="#vmodel"></div></div>
+        </div>
+        <ul class="mcheck" id="lcheck" aria-label="Check of your choice" aria-live="polite"></ul>
         ${agentModeFields(s)}`;
     }
     return "";
@@ -368,7 +386,7 @@
   }
   const costWords = (v) => (v === 0 ? "free" : v < 0.01 ? "less than 1 cent" : v < 0.995 ? `about ${Math.round(v * 100)} cent${Math.round(v * 100) === 1 ? "" : "s"}` : `about $${v.toFixed(2)}`);
   function modelChoice(s) {
-    const mine = s.provider === "openrouter" && s.agent_enabled;
+    const mine = s.chosen;
     const model = mine ? s.model : PRESETS[0].model, eyes = mine ? s.vision_model || "" : PRESETS[0].eyes;
     const hit = PRESETS.find((p) => p.model === model && p.eyes === eyes);
     modelPreset = hit ? hit.id : "own";
@@ -406,7 +424,63 @@
     $$("[data-eyes]").forEach((x) => x.setAttribute("aria-pressed", String((x.dataset.eyes === "two") === two)));
     if ($("#eyesf")) $("#eyesf").hidden = !two;
   }
+  // Local models: offer what the server has installed, and say what is missing before anything is saved
+  let localModels = null;
+  function drawLocal() {
+    if (!$("#lcheck")) return;
+    const two = eyesMode() === "two", main = $("#model").value.trim(), eyes = $("#vmodel").value.trim();
+    $$("[data-lpick]").forEach((box) => {
+      const sel = box.dataset.lpick, fits = (localModels || []).filter((m) => (sel === "#model" ? m.tools : m.vision) !== false);
+      box.innerHTML = fits.map((m) => `<button type="button" class="btn sm" data-lm="${h(m.id)}" aria-pressed="${$(sel).value.trim() === m.id}">${h(m.id)}${m.vision ? ' <span class="muted">sees images</span>' : ""}</button>`).join("");
+      $$("[data-lm]", box).forEach((b) => b.addEventListener("click", () => { $(sel).value = b.dataset.lm; $(sel).removeAttribute("data-default"); drawLocal(); }));
+    });
+    const rows = [], add = (ok, text) => rows.push(`<li class="${ok ? "ok" : "warn"}"><span aria-hidden="true">${ok ? "✓" : "!"}</span><span><span class="sr-only">${ok ? "Good: " : "Check: "}</span>${h(text)}</span></li>`);
+    const find = (id) => (localModels || []).find((m) => m.id === id || m.id === `${id}:latest`);
+    if (localModels && localModels.length) {
+      (two ? [main, eyes] : [main]).filter(Boolean).forEach((id) => { if (!find(id)) add(false, `${id} is not on this server yet. With Ollama, run: ollama pull ${id}`); });
+      const m = find(main), v = find(eyes);
+      if (m && m.tools === false) add(false, `${main} cannot use tools, which Studio's agent needs. Pick another model.`);
+      if (!two && m && m.vision) add(true, "Reads text and pictures.");
+      if (!two && m && m.vision === false) add(false, `${main} reads text only, so scans, photos and figures would be missed. Choose A second model above.`);
+      if (two && v && v.vision === false) add(false, `${eyes} reads text only, so it cannot look at pictures.`);
+      if (two && m && v && v.vision && eyes !== main) add(true, `Reads text with ${main}, and ${eyes} looks at the pictures.`);
+    }
+    if (two && !eyes) add(false, "Pick a model to look at the pictures, or choose The main model above.");
+    if (two && eyes && eyes !== main) add(true, "If both models do not fit in memory together, the server swaps between them, which is slower.");
+    $("#lcheck").innerHTML = rows.join("");
+  }
+  async function loadLocal() {
+    const url = $("#base_url").value.trim(), state = $("#lstate");
+    localModels = null; drawLocal();
+    if (!/^https?:\/\//.test(url)) return;
+    state.textContent = "Looking for models on this server…";
+    let r = {};
+    try { r = await api("/local-models", { method: "POST", body: { base_url: url } }); } catch { /* shown below */ }
+    if (!document.body.contains(state) || $("#base_url").value.trim() !== url) return;
+    localModels = r.ok ? r.models : null;
+    state.textContent = !r.ok ? "No model server answered at this address. Start Ollama or LM Studio, or type the model names yourself."
+      : !r.models.length ? "The server is running but has no models yet. With Ollama, run: ollama pull qwen3:8b"
+        : `Found ${r.models.length} model${r.models.length === 1 ? "" : "s"} on this server. Click one to choose it.`;
+    // nothing chosen before: start from a model that is really there
+    const i = $("#model"), first = (localModels || []).find((m) => m.tools !== false);
+    if (i.hasAttribute("data-default") && first && !localModels.some((m) => m.id === i.value)) i.value = first.id;
+    drawLocal();
+  }
+  function bindLocal() {
+    if (!$("#lcheck")) return;
+    $$("[data-eyes]").forEach((b) => b.addEventListener("click", () => { setEyesMode(b.dataset.eyes === "two"); drawLocal(); }));
+    ["#model", "#vmodel"].forEach((sel) => $(sel).addEventListener("input", () => { $(sel).removeAttribute("data-default"); drawLocal(); }));
+    $("#base_url").addEventListener("change", loadLocal);
+    loadLocal();
+  }
   function bindModelChoice() {
+    bindLocal();
+    $("#keydel")?.addEventListener("click", async (ev) => {
+      if (!confirm("Delete the saved OpenRouter key from this computer? You will need to paste it again to use OpenRouter.")) return;
+      ev.target.disabled = true;
+      try { await api("/openrouter-key", { method: "DELETE" }); await loadState(); toast("The OpenRouter key was deleted from this computer."); render(); }
+      catch (e) { toast(e.message); ev.target.disabled = false; }
+    });
     if (!$("[data-preset]")) return;
     $$("[data-preset]").forEach((b) => b.addEventListener("click", () => {
       modelPreset = b.dataset.preset;
@@ -536,7 +610,11 @@
     if (p === "openrouter" && $("#vmodel")) body.vision_model = eyesMode() === "two" ? ($("#vmodel").dataset.id || $("#vmodel").value.trim()) : "";
     if ($("#base_url")) body.base_url = $("#base_url").value;
     if ($("#api_key") && $("#api_key").value.trim()) body.api_key = $("#api_key").value.trim();
-    if (p === "ollama" && body.base_url && !/11434/.test(body.base_url)) body.provider = "openai-compatible";
+    if ($("#lcheck")) {
+      const eyes = eyesMode() === "two" ? $("#vmodel").value.trim() : "";
+      body.vision_model = eyes === body.model.trim() ? "" : eyes;
+      body.provider = !body.base_url || /11434/.test(body.base_url) ? "ollama" : "openai-compatible";
+    }
     return body;
   }
 
@@ -4761,7 +4839,7 @@
     $$("[data-prov]").forEach((b) => b.addEventListener("click", () => {
       provider = b.dataset.prov;
       $$("[data-prov]").forEach((x) => x.setAttribute("aria-pressed", x === b));
-      $("#provf").innerHTML = providerFields(provider, s);
+      $("#provf").innerHTML = providerFields(provider, app.state.settings);
       bindModelChoice(); bindAgentMode();
     }));
     bindModelChoice(); bindAgentMode();
@@ -4775,6 +4853,7 @@
       try {
         const r = await api("/setup", { method: "POST", body: collectProvider(provider) });
         await loadState();
+        $(".model-now strong").textContent = app.state.settings.model_label || "No AI";
         if (r.settings && $("#model") && r.settings.model && provider === "openrouter") $("#model").dataset.id = r.settings.model;
         if (!r.settings || !r.settings.agent_enabled) { mres(provider === "none" ? "✓ Saved. No AI is used." : "Saved, but the model is not complete yet.", provider === "none" ? "ok" : "err"); return; }
         mres(`${r.note ? r.note + " " : ""}Testing the connection…`, "busy");
