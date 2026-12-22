@@ -12,7 +12,7 @@ import re
 from datetime import date
 
 # ── amounts and currencies ──────────────────────────────────────────────────
-_AMOUNT = re.compile(r"(?<![\d.,])(-?\d{1,3}(?:[ .,’']\d{3})*(?:[.,]\d{2})|-?\d+[.,]\d{2})(?![\d])")
+_AMOUNT = re.compile(r"(?<![\d.,])(-?\d{1,3}(?:[ .,’']\d{3}){0,5}[.,]\d{2}|-?\d{1,18}[.,]\d{2})(?!\d)")  # bounded: long rows of digits stay fast
 SYMBOLS = {"€": "EUR", "£": "GBP", "R$": "BRL", "US$": "USD", "$": "USD", "¥": "JPY", "₹": "INR", "₩": "KRW",
            "zł": "PLN", "CHF": "CHF", "Fr.": "CHF", "Kč": "CZK", "₺": "TRY"}
 CODES = {"EUR", "GBP", "USD", "BRL", "JPY", "CHF", "NOK", "SEK", "DKK", "CAD", "AUD", "NZD", "PLN", "CZK", "HUF",

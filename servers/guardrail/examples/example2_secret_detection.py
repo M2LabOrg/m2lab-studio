@@ -5,8 +5,8 @@ This example shows how a guardrail MCP can detect secrets and
 credentials accidentally committed to code.
 """
 
-# Example code with various secrets:
-CODE_WITH_SECRETS = """
+# Example code to scan. Every credential in it is made up (AWS's documentation keys and placeholders):
+UNSAFE_SAMPLE = """
 # AWS Configuration
 aws_access_key_id = "AKIAIOSFODNN7EXAMPLE"
 aws_secret_access_key = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
@@ -143,7 +143,7 @@ print("=" * 70)
 print("\nThis example shows how guardrails prevent secret leaks:\n")
 print("VULNERABLE CODE (with secrets):")
 print("-" * 40)
-print(CODE_WITH_SECRETS)
+print(UNSAFE_SAMPLE)
 print("\n" + "=" * 70)
 print("GUARDRAIL DETECTION:")
 print("-" * 40)

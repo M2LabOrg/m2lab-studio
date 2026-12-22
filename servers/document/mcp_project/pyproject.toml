@@ -2,7 +2,7 @@
 name = "document-mcp"
 version = "1.0.0"
 description = "Unified Document MCP Server — Excel, PDF, and Word processing for LLM & RAG pipelines"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "mcp>=1.27.0,<2",
     # Excel

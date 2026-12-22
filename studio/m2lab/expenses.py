@@ -24,6 +24,7 @@ import time
 from pathlib import Path
 
 from .extract.receipts import CATEGORIES, parse_amount
+from .paths import inside
 from .outputs import _cell  # values come from photos of paper: never start a spreadsheet formula
 
 UNFILED = "unfiled"
@@ -207,7 +208,7 @@ class Expenses:
     # ── reports ─────────────────────────────────────────────────────────────
     def write_reports(self, trip: str, out_dir: Path) -> dict:
         t = self.trip(trip)
-        out_dir = Path(out_dir) / "expenses" / trip
+        out_dir = inside(Path(out_dir) / "expenses", trip)
         out_dir.mkdir(parents=True, exist_ok=True)
         _write_csv(t, out_dir / "expenses.csv")
         _write_xlsx(t, out_dir / "expense-report.xlsx")
