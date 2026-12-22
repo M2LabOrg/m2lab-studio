@@ -66,6 +66,19 @@ def cmd_demo(args) -> int:
     return cmd_watch(args)
 
 
+def sqlite_warning() -> str:
+    """What to do if this Python's SQLite can freeze Studio, or an empty string if it is fine.
+
+    3.51.0 and 3.51.1 can deadlock when several threads use a database (fixed in 3.51.2).
+    """
+    import sqlite3
+
+    if sqlite3.sqlite_version_info[:3] not in {(3, 51, 0), (3, 51, 1)}:
+        return ""
+    return (f"SQLite {sqlite3.sqlite_version} has a fault that can make Studio freeze. Stop Studio and start it with "
+            "`make run-local`, which replaces it, or if you use Homebrew run `brew update && brew upgrade sqlite`.")
+
+
 def cmd_studio(args) -> int:
     """Run the web app (the Studio at /studio) with the inbox worker."""
     import os
@@ -86,6 +99,8 @@ def cmd_studio(args) -> int:
     os.environ["PORT"] = str(args.port)
     url = f"http://localhost:{args.port}/studio"
     print(f"{PRODUCT_NAME}: {url}")
+    if warning := sqlite_warning():
+        print(f"  ! {warning}")
     if not args.no_browser:
         threading_timer = __import__("threading").Timer(1.5, lambda: webbrowser.open(url))
         threading_timer.daemon = True
@@ -266,6 +281,9 @@ def cmd_doctor(args) -> int:
     print(f"  Model:   {s.describe_model()}")
     if s.provider == "openrouter" and not s.api_key:
         print("  ! OpenRouter selected but no key. Set OPENROUTER_API_KEY or use the setup page.")
+        ok = False
+    if warning := sqlite_warning():
+        print(f"  ! {warning}")
         ok = False
     pol = load_policy()
     print(f"  Policy:  {policy_path()} ({'custom' if policy_path().exists() else 'defaults'}), mode={pol['mode']}")
