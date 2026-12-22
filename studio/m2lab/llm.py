@@ -20,9 +20,10 @@ from typing import Any, Callable
 
 from langchain.agents.middleware import AgentMiddleware
 from langgraph.errors import GraphBubbleUp
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
-from . import policy as pol
+from . import local_models, policy as pol
 from .settings import PRODUCT_NAME, Settings
 
 
@@ -65,8 +66,26 @@ def make_model(settings: Settings, policy: dict, max_tokens: int | None = None, 
         base += "/v1"
     # Other OpenAI-compatible servers may refuse a setting they do not know, so only Ollama gets it
     extra = {"reasoning_effort": _ollama_effort(reasoning)} if reasoning and settings.provider == "ollama" else {}
+    if settings.provider == "ollama" and local_models.on_this_computer(base):
+        extra["callbacks"] = [_LocalUse(base, settings.model)]
     return ChatOpenAI(**extra, model=settings.model, base_url=base, api_key=settings.api_key or "not-needed",
                       max_tokens=max_tokens, temperature=0, max_retries=1, timeout=600)
+
+
+class _LocalUse(BaseCallbackHandler):
+    """Tells the idle watch when a local model is working, so its memory is given back afterwards."""
+
+    def __init__(self, base: str, model: str):
+        self.key = (base, model)
+
+    def on_chat_model_start(self, *_a, **_k) -> None:
+        local_models.idle.started(self.key)
+
+    def on_llm_end(self, *_a, **_k) -> None:
+        local_models.idle.ended(self.key)
+
+    def on_llm_error(self, *_a, **_k) -> None:
+        local_models.idle.ended(self.key)
 
 
 def _ollama_effort(reasoning: dict) -> str:

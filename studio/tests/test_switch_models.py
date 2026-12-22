@@ -159,7 +159,7 @@ def test_list_local_models(web, out, ollama):  # noqa: F811
     save_setup(out, CLOUD)
     want = [{"id": "qwen3:8b", "vision": False, "tools": True}, {"id": "qwen3-vl:8b", "vision": True, "tools": True}]
     assert list_local(url + "/v1") == want
-    assert web.post("/api/studio/local-models", headers=H, json={"base_url": url}).get_json() == {"ok": True, "models": want}
+    assert web.post("/api/studio/local-models", headers=H, json={"base_url": url}).get_json().items() >= {"ok": True, "models": want}.items()
     assert list_local(url + "/lm/v1") == [{"id": "gemma", "vision": None, "tools": None}]
     with pytest.raises((OSError, ValueError)):
         list_local(url + "/moved")

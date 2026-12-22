@@ -424,15 +424,16 @@ def forget_openrouter_key():
 @bp.route("/api/studio/local-models", methods=["POST"])
 def local_models():
     """The models installed on a local server. A POST, so another website cannot trigger it."""
-    from m2lab.local_models import list_local
+    from m2lab.local_models import computer, list_local
 
     url = (request.get_json(force=True, silent=True) or {}).get("base_url")
     if not isinstance(url, str) or not re.match(r"^https?://", url.strip()):
         return jsonify({"error": "The server address must start with http:// or https://"}), 400
+    url = url.strip()[:300]
     try:
-        return jsonify({"ok": True, "models": list_local(url.strip()[:300])})
+        return jsonify({"ok": True, "models": list_local(url), **computer(url)})
     except (OSError, ValueError):
-        return jsonify({"ok": False, "models": []})
+        return jsonify({"ok": False, "models": [], **computer(url)})
 
 
 def _catalog_allowed() -> bool:

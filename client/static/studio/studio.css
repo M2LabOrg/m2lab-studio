@@ -1080,7 +1080,7 @@ ul.lessons li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 620px) { .pr-grid { grid-template-columns: minmax(0, 1fr); } }
 .pr-grid button { display: flex; flex-direction: column; gap: 6px; text-align: left; padding: 14px 16px; border-radius: var(--radius); border: 1.5px solid var(--line); background: var(--panel); cursor: pointer; }
 .pr-grid button[aria-pressed="true"] { border-color: var(--accent-mark); background: var(--accent-soft); }
-.pr-grid [data-preset="own"] { grid-column: 1 / -1; }
+.pr-grid [data-preset="own"], .pr-grid [data-lcard="own"] { grid-column: 1 / -1; }
 .pr-grid small { color: var(--ink-2); font-size: 13px; line-height: 1.45; }
 .pr-grid .pr-cost { color: var(--ink); font-weight: 550; margin-top: auto; }
 .pr-grid .pr-cost:empty { display: none; }
