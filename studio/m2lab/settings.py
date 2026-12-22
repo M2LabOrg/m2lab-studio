@@ -29,6 +29,10 @@ PRODUCT_NAME = os.environ.get("M2LAB_PRODUCT_NAME", "M2Lab Studio")
 DEFAULT_OPENROUTER_MODEL = "anthropic/claude-sonnet-4.5"
 DEFAULT_OLLAMA_MODEL = "qwen3:8b"
 PROVIDERS = ("openrouter", "ollama", "openai-compatible", "none")
+# Choices remembered for each side (OpenRouter, local), so people can switch back and forth
+CHOICE_KEYS = ("provider", "model", "vision_model", "fallback_models", "base_url")
+# Where the OpenRouter key waits while another provider is in use
+PARKED_KEY = "openrouter_api_key"
 
 # Files the inbox accepts. Anything else is recorded as "skipped" with a reason.
 ALLOWED_EXTENSIONS = {
@@ -80,6 +84,9 @@ class Settings:
     agent_mode: str = "single"  # how the review is split between agents: single | parallel | swarm (see agent.py)
     api_key: str = ""
     base_url: str = ""
+    openrouter_key_hint: str = ""  # masked, also while a local model is in use
+    openrouter_key_saved: bool = False  # in the settings file (not the environment), so it can be deleted there
+    choices: dict = field(default_factory=dict)  # {"openrouter": {...}, "local": {...}}: the models picked on each side
 
     hitl: str = "auto"  # off | auto | always
     redact: bool = True
@@ -170,6 +177,43 @@ def _read_file_settings(outbox: Path) -> dict:
     return dict(data)
 
 
+def _side(provider: str | None) -> str:
+    return "openrouter" if provider == "openrouter" else "local" if provider in {"ollama", "openai-compatible"} else ""
+
+
+def _saved_choices(saved: dict) -> dict:
+    c = saved.get("choices")
+    return {k: v for k, v in c.items() if k in {"openrouter", "local"} and isinstance(v, dict)} if isinstance(c, dict) else {}
+
+
+def _saved_openrouter_key(saved: dict) -> str:
+    return (saved.get("api_key") if saved.get("provider", "openrouter") == "openrouter" else saved.get(PARKED_KEY)) or ""
+
+
+def switch_provider(current: dict, provider: str, base_url: str | None = None) -> None:
+    """Point saved settings at another provider or server, in place.
+
+    A key is only ever used with the server it was entered for. The OpenRouter key is parked while
+    another provider is in use and comes back with OpenRouter; only deleting it removes it. The key
+    of any other server is forgotten, because its address can change."""
+    old = current.get("provider") or ("openrouter" if current.get("api_key") else "none")
+    moved = base_url is not None and base_url != (current.get("base_url") or "")
+    if provider != old or (provider != "openrouter" and moved):
+        key = current.pop("api_key", None)
+        if key and old == "openrouter":
+            current[PARKED_KEY] = key
+        if provider == "openrouter" and current.get(PARKED_KEY):
+            current["api_key"] = current.pop(PARKED_KEY)
+    if _side(provider) != _side(old):
+        choices = _saved_choices(current)
+        mine = {k: current.pop(k) for k in CHOICE_KEYS if k in current}
+        if _side(old):
+            choices[_side(old)] = mine
+        current.update({k: v for k, v in choices.pop(_side(provider), {}).items() if k in CHOICE_KEYS})
+        current["choices"] = choices
+    current["provider"] = provider
+
+
 def load_settings(**overrides) -> Settings:
     """Build settings from env, the setup file and defaults."""
     try:  # load the repo .env if python-dotenv is around; never required
@@ -189,7 +233,7 @@ def load_settings(**overrides) -> Settings:
     if "inbox" in overrides and overrides["inbox"]:
         s.inbox = Path(overrides["inbox"]).expanduser()
 
-    saved = _read_file_settings(s.outbox)
+    saved = file_settings = _read_file_settings(s.outbox)
     if saved.get("inbox") and not os.environ.get("M2LAB_INBOX") and not overrides.get("inbox"):
         s.inbox = Path(saved["inbox"]).expanduser()
 
@@ -203,8 +247,19 @@ def load_settings(**overrides) -> Settings:
     else:
         s.provider = saved.get("provider", "none")
 
+    # The environment can pick another provider than the saved one: then use that side's own choices
+    choices = _saved_choices(saved)
+    saved_provider = saved.get("provider", s.provider)
+    if _side(saved_provider):
+        choices[_side(saved_provider)] = {k: saved[k] for k in CHOICE_KEYS if k in saved}
+    if _side(s.provider) != _side(saved_provider):
+        saved = {**{k: v for k, v in saved.items() if k not in CHOICE_KEYS}, **choices.get(_side(s.provider), {})}
+    openrouter_key = _saved_openrouter_key(file_settings)
+    s.openrouter_key_saved = bool(openrouter_key)
+    s.openrouter_key_hint = mask_secret(env_key or openrouter_key)
+
     if s.provider == "openrouter":
-        s.api_key = env_key or saved.get("api_key", "")
+        s.api_key = env_key or openrouter_key
         s.model = os.environ.get("M2LAB_MODEL") or saved.get("model") or DEFAULT_OPENROUTER_MODEL
         s.base_url = "https://openrouter.ai/api/v1"
     elif s.provider == "ollama":
@@ -215,7 +270,8 @@ def load_settings(**overrides) -> Settings:
     elif s.provider == "openai-compatible":
         s.base_url = os.environ.get("M2LAB_LLM_BASE_URL") or saved.get("base_url", "")
         s.model = os.environ.get("M2LAB_MODEL") or saved.get("model", "")
-        s.api_key = os.environ.get("M2LAB_LLM_API_KEY") or saved.get("api_key", "")
+        s.api_key = os.environ.get("M2LAB_LLM_API_KEY") or (
+            file_settings.get("api_key", "") if saved_provider == "openai-compatible" else "")
     else:
         s.provider = "none"
     if s.provider != "none":
@@ -224,6 +280,10 @@ def load_settings(**overrides) -> Settings:
         env_fb = os.environ.get("M2LAB_FALLBACK_MODELS")
         fb = env_fb.split(",") if env_fb is not None else saved.get("fallback_models") or []
         s.fallback_models = [m.strip() for m in fb if isinstance(m, str) and m.strip() and m.strip() != s.model][:3]
+    if s.agent_enabled:
+        choices[_side(s.provider)] = {"provider": s.provider, "model": s.model, "vision_model": s.vision_model,
+                                      "fallback_models": s.fallback_models, "base_url": s.base_url}
+    s.choices = choices
 
     mode = (os.environ.get("M2LAB_AGENT_MODE") or saved.get("agent_mode") or "single").strip().lower()
     s.agent_mode = mode if mode in {"single", "parallel", "swarm"} else "single"
@@ -253,23 +313,30 @@ def load_settings(**overrides) -> Settings:
 def save_setup(outbox: Path, data: dict) -> None:
     """Persist first-run setup choices (owner-only permissions, atomic write)."""
     allowed = {"provider", "model", "vision_model", "fallback_models", "agent_mode", "api_key", "base_url", "inbox", "hitl", "redact", "vision", "learn"}
-    state = outbox / ".state"
-    state.mkdir(parents=True, exist_ok=True)
     current = _read_file_settings(outbox)
-    # A saved key only ever goes to the server it was entered for: if the provider or
-    # server address changes and no new key is given, forget the old key.
-    if not data.get("api_key") and current.get("api_key") and (
-            ("provider" in data and data["provider"] != current.get("provider"))
-            or ("base_url" in data and (data["base_url"] or "") != (current.get("base_url") or ""))):
-        current.pop("api_key", None)
+    provider = data.get("provider", current.get("provider"))
+    switch_provider(current, provider if provider in PROVIDERS else "none", data.get("base_url"))
     for k, v in data.items():
-        if k not in allowed:
+        if k not in allowed or k == "provider":
             continue
         if k == "api_key" and not v:
             continue  # empty means "keep the saved key"
         current[k] = v
-    if current.get("provider") not in PROVIDERS:
-        current["provider"] = "none"
+    _write_file_settings(outbox, current)
+
+
+def delete_openrouter_key(outbox: Path) -> None:
+    """The only thing that removes a saved OpenRouter key: the person asked to delete it."""
+    current = _read_file_settings(outbox)
+    current.pop(PARKED_KEY, None)
+    if current.get("provider", "openrouter") == "openrouter":
+        current.pop("api_key", None)
+    _write_file_settings(outbox, current)
+
+
+def _write_file_settings(outbox: Path, current: dict) -> None:
+    state = outbox / ".state"
+    state.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=state, prefix=".settings-", suffix=".json")
     try:
         with os.fdopen(fd, "w") as fh:

@@ -1063,6 +1063,10 @@ ul.lessons li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .mcheck li > span:first-child { font-weight: 700; color: var(--ok); }
 .mcheck li.warn > span:first-child { color: var(--warm); }
 .mcheck .btn { margin: 4px 0 0 4px; }
+.lpick { gap: 6px; margin-top: 8px; }
+#lcheck { margin-top: 4px; }
+.lpick:empty { display: none; }
+.lpick .btn[aria-pressed="true"] { border-color: var(--ink); font-weight: 600; }
 details.more > summary { cursor: pointer; font-size: 14px; font-weight: 550; }
 details.more > .stack { margin-top: 14px; }
 .fb-off { display: block; color: var(--warm); }

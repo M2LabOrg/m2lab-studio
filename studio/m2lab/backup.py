@@ -34,7 +34,7 @@ PENDING = "restore-pending.zip"  # inside the state folder: applied when Studio 
 # State files that must never leave this computer, or that a new install should make afresh
 SKIP_STATE = {"owner-code", "pairing-code", "phones.json", "phone-address", "openrouter-models.json", PENDING}
 # Settings that belong to this computer, not to the data
-LOCAL_SETTINGS = {"api_key", "inbox"}
+LOCAL_SETTINGS = {"api_key", "openrouter_api_key", "inbox"}
 MAX_TOTAL_BYTES = 20 * 1024**3  # refuse a zip that would unpack to more than 20 GB
 MAX_RATIO = 200  # or that compresses suspiciously well (a zip bomb)
 
@@ -180,11 +180,12 @@ def restore(s: Settings, zip_path: Path) -> dict:
     """Put a backup back. Saves a backup of the current data first. Stop Studio before calling this
     (the web app stages the zip and applies it at the next start, see :func:`stage`)."""
     from .policy import policy_path
-    from .settings import _read_file_settings
+    from .settings import PARKED_KEY, _read_file_settings, switch_provider
 
     manifest = inspect(zip_path)
     safety = create(s, label="before-restore") if (s.state_dir.exists() or s.indexer_db.exists()) else None
-    keep = {k: v for k, v in _read_file_settings(s.outbox).items() if k in LOCAL_SETTINGS}
+    before = _read_file_settings(s.outbox)
+    keep = {k: v for k, v in before.items() if k in LOCAL_SETTINGS}
     targets = {"state": s.state_dir, "outbox": s.outbox}
     with tempfile.TemporaryDirectory(dir=s.outbox if s.outbox.exists() else None) as tmp, zipfile.ZipFile(zip_path) as zf:
         staged = Path(tmp)
@@ -220,7 +221,13 @@ def restore(s: Settings, zip_path: Path) -> dict:
     if keep:  # this computer's key and inbox folder win over the backup's
         path = s.state_dir / "settings.json"
         data = json.loads(path.read_text()) if path.exists() else {}
-        data.update(keep)
+        # a backup may name another provider or server: this computer's key must not follow it there
+        data.setdefault("provider", "none")
+        own = {k: v for k, v in before.items() if k in {"provider", "base_url", "api_key", PARKED_KEY}}
+        switch_provider(own, data["provider"], data.get("base_url") or "")
+        data.update({k: v for k, v in own.items() if k in {"api_key", PARKED_KEY}})
+        if "inbox" in keep:
+            data["inbox"] = keep["inbox"]
         path.write_text(json.dumps(data, indent=2))
         os.chmod(path, 0o600)
     return {"restored": restored, "created": manifest.get("created"), "safety_backup": str(safety) if safety else None}

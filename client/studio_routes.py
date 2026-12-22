@@ -44,7 +44,7 @@ from m2lab import policy as pol  # noqa: E402  (stdlib-only modules)
 from m2lab import recipes as rec  # noqa: E402
 from m2lab.graph_store import GraphStore  # noqa: E402
 from m2lab.ledger import BUSY, Ledger  # noqa: E402
-from m2lab.settings import ALLOWED_EXTENSIONS, PRODUCT_NAME, load_settings, save_setup  # noqa: E402
+from m2lab.settings import ALLOWED_EXTENSIONS, PRODUCT_NAME, delete_openrouter_key, load_settings, save_setup  # noqa: E402
 
 log = logging.getLogger("m2lab.studio")
 bp = Blueprint("studio", __name__)
@@ -406,6 +406,32 @@ def setup():
     if _inbox_ref is not None:  # the embedded worker picks up the new model, review and privacy settings
         _inbox_ref.reload_settings()
     return jsonify({"ok": True, "note": note, "settings": S().public_dict()})
+
+
+@bp.route("/api/studio/openrouter-key", methods=["DELETE"])
+def forget_openrouter_key():
+    """The saved key stays through every switch of provider; this is how the person removes it."""
+    from m2lab.spend import forget_key_info
+
+    delete_openrouter_key(S().outbox)
+    forget_key_info()
+    if _inbox_ref is not None:
+        _inbox_ref.reload_settings()
+    return jsonify({"ok": True, "settings": S().public_dict()})
+
+
+@bp.route("/api/studio/local-models", methods=["POST"])
+def local_models():
+    """The models installed on a local server. A POST, so another website cannot trigger it."""
+    from m2lab.local_models import list_local
+
+    url = (request.get_json(force=True, silent=True) or {}).get("base_url")
+    if not isinstance(url, str) or not re.match(r"^https?://", url.strip()):
+        return jsonify({"error": "The server address must start with http:// or https://"}), 400
+    try:
+        return jsonify({"ok": True, "models": list_local(url.strip()[:300])})
+    except (OSError, ValueError):
+        return jsonify({"ok": False, "models": []})
 
 
 def _catalog_allowed() -> bool:

@@ -82,7 +82,9 @@ the facts are given to the model as numbered citations `[G1]`. The read-only
 
 ## Models
 
-OpenRouter (your key), Ollama, any OpenAI-compatible server, or none. Set them in the
+OpenRouter (your key), Ollama, any OpenAI-compatible server, or none. You can switch back
+and forth: your key and the models you picked on each side are remembered. On either side,
+one model can read the text and a second one can look at pictures. Set them in the
 first-run screen or **Settings → Model**, and use **Test connection**.
 
 ## Backup
