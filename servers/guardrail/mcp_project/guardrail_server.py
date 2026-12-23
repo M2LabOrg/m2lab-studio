@@ -340,13 +340,6 @@ PII_PATTERNS = {
         "category": "Infrastructure",
         "redact_with": "[REDACTED-INTERNAL-IP]",
     },
-    "date_of_birth": {
-        "pattern": r'(?i)(?:dob|date[\s_-]of[\s_-]birth|birth[\s_-]date)[\s:=]+\d{1,2}[/\-]\d{1,2}[/\-]\d{2,4}',
-        "message": "Date of birth indicator detected",
-        "severity": Severity.HIGH,
-        "category": "PII",
-        "redact_with": "[REDACTED-DOB]",
-    },
     "national_id": {
         "pattern": r'(?i)(?:national[\s_-]id|id[\s_-]number|nin|nric|national[\s_-]insurance)[\s:=]+[A-Z0-9]{6,15}',
         "message": "National ID number detected",
@@ -374,6 +367,56 @@ PII_PATTERNS = {
         "severity": Severity.CRITICAL,
         "category": "PII",
         "redact_with": "[REDACTED-PASSPORT]",
+    },
+    # These seven are the same in studio/m2lab/personal.py. Change both together.
+    "person_name": {
+        "pattern": '(?i)\\b((?:person(?:\'s|al)? name|(?:first|last|full|middle|maiden|given|family) names?|fore ?names?|surname|next of kin|(?:patient|respondent|participant)(?:\'s)? name)[\\"\']?\\s*[:=]\\s*[\\"\']?)[^\\s|,;\\"\\n][^|,;\\"\\n]{0,80}',
+        "message": "Name of a person detected",
+        "severity": Severity.HIGH,
+        "category": "PII",
+        "redact_with": '\\g<1>[REDACTED-NAME]',
+    },
+    "person_address": {
+        "pattern": '(?i)\\b((?:person\'s address|(?:home|postal) address)[\\"\']?\\s*[:=]\\s*[\\"\']?)[^\\s|\\"\\n][^|\\"\\n]{0,200}',
+        "message": "Home address detected",
+        "severity": Severity.HIGH,
+        "category": "PII",
+        "redact_with": '\\g<1>[REDACTED-ADDRESS]',
+    },
+    "phone_uk": {
+        "pattern": '(?<![\\d.+/\\-])(?:\\+44\\s?\\(0\\)\\s?\\d(?:[\\s\\-]?\\d){8,9}|07\\d{3}[\\s\\-]?\\d{3}[\\s\\-]?\\d{3}|\\(?0(?:1\\d{2,4}|2\\d{1,2}|3\\d{2}|8\\d{2})\\)?[\\s\\-]\\d{3,4}[\\s\\-]?\\d{3,4})(?![\\d/\\-]|\\.\\d)',
+        "message": "UK phone number detected",
+        "severity": Severity.HIGH,
+        "category": "PII",
+        "redact_with": '[REDACTED-PHONE]',
+    },
+    "postcode_uk": {
+        "pattern": '\\b(?:AB|AL|BA|BB|BD|BH|BL|BN|BR|BS|BT|B|CA|CB|CF|CH|CM|CO|CR|CT|CV|CW|DA|DD|DE|DG|DH|DL|DN|DT|DY|EC|EH|EN|EX|E|FK|FY|GL|GU|G|HA|HD|HG|HP|HR|HS|HU|HX|IG|IP|IV|KA|KT|KW|KY|LA|LD|LE|LL|LN|LS|LU|L|ME|MK|ML|M|NE|NG|NN|NP|NR|NW|N|OL|OX|PA|PE|PH|PL|PO|PR|RG|RH|RM|SA|SE|SG|SK|SL|SM|SN|SO|SP|SR|SS|ST|SW|SY|S|TA|TD|TF|TN|TQ|TR|TS|TW|UB|WA|WC|WD|WF|WN|WR|WS|WV|W|YO|ZE)\\d[A-Z\\d]? \\d[ABD-HJLNP-UW-Z]{2}\\b|(?i:\\bpostcode[\\"\']?\\s*[:=]\\s*[\\"\']?)[A-Za-z]{1,2}\\d[A-Za-z\\d]? ?\\d[A-Za-z]{2}\\b',
+        "message": "UK postcode detected",
+        "severity": Severity.MEDIUM,
+        "category": "PII",
+        "redact_with": '[REDACTED-POSTCODE]',
+    },
+    "national_insurance": {
+        "pattern": '\\b(?!BG|GB|KN|NK|NT|TN|ZZ)[A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z] ?\\d{2} ?\\d{2} ?\\d{2} ?[A-D]\\b',
+        "message": "UK National Insurance number detected",
+        "severity": Severity.CRITICAL,
+        "category": "PII",
+        "redact_with": '[REDACTED-NATIONAL-ID]',
+    },
+    "nhs_number": {
+        "pattern": '(?i)\\b(nhs (?:number|no\\.?)[\\"\']?\\s*[:=]?\\s*[\\"\']?)\\d{3}[\\s\\-]?\\d{3}[\\s\\-]?\\d{4}\\b',
+        "message": "NHS number detected",
+        "severity": Severity.CRITICAL,
+        "category": "PII/PHI",
+        "redact_with": '\\g<1>[REDACTED-MEDICAL-ID]',
+    },
+    "date_of_birth": {
+        "pattern": '(?i)\\b((?:d\\.?o\\.?b\\.?|date[\\s_\\-]of[\\s_\\-]birth|birth[\\s_\\-]?date|born(?: on)?)[\\"\']?[\\s:=]+[\\"\']?)(?:\\d{1,2}[/.\\-]\\d{1,2}[/.\\-]\\d{2,4}|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}(?:st|nd|rd|th)?\\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*,?\\s+\\d{4})',
+        "message": "Date of birth detected",
+        "severity": Severity.HIGH,
+        "category": "PII",
+        "redact_with": '\\g<1>[REDACTED-DOB]',
     },
     "tax_id": {
         "pattern": r'(?i)(?:tax[\s_-]?(?:id|identification)|tin|ein|taxpayer[\s_-]id)[\s:=]+\d{2}-\d{7}',
@@ -2065,7 +2108,7 @@ async def check_pii(args: Dict[str, Any]) -> List[TextContent]:
                 line=line_num,
                 column=None,
                 file=filename,
-                fix=f"Remove or replace with {cfg['redact_with']} before sharing",
+                fix=f"Remove or replace with {cfg['redact_with'].removeprefix(chr(92) + 'g<1>')} before sharing",
                 rule_id=f"pii_{pii_type}",
             ))
 

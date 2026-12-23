@@ -10,17 +10,20 @@ The output is a plain JSON-able dict (it is stored in LangGraph checkpoints).
 
 from __future__ import annotations
 
-import csv
 import hashlib
 import io
 import json
 import re
+from collections import Counter
 from pathlib import Path
 
+from .. import personal, sheets
 from . import parsers, receipts
 
 TEXT_CHUNK_CHARS = 900
 MAX_TEXT_CHARS = 400_000  # per file, guards memory on huge text files
+MAX_SHEET_ROWS = 50_000   # rows of one sheet that are read
+TEXT_ROWS = 300           # rows of one sheet that a model can read as text
 
 
 SCAN_NAME = re.compile(r"^(receipt|book|note|document)--([a-z0-9-]{1,60})--", re.I)
@@ -60,7 +63,7 @@ def sniff_kind(path: Path) -> str:
             or head[:2] == b"BM" or (head[:4] == b"RIFF" and head[8:12] == b"WEBP"):
         return "image"
     if head[:4] == b"PK\x03\x04":
-        if ext in {".xlsx", ".xlsm"}:
+        if ext in sheets.EXCEL | sheets.ODS:
             return "spreadsheet"
         if ext == ".docx":
             return "word"
@@ -94,6 +97,16 @@ class _Builder:
         for i in range(0, len(text), TEXT_CHUNK_CHARS):
             self.evidence.append({"id": self.new_id("T"), "kind": "text", "text": text[i:i + TEXT_CHUNK_CHARS], "loc": loc})
 
+    def add_rows(self, rows: list[str], loc: str) -> None:
+        """Rows of a table, never cut inside a row, so a label stays with its value."""
+        block: list[str] = []
+        for row in [r for r in rows if r.strip()]:
+            if block and sum(len(x) + 1 for x in block) + len(row) > TEXT_CHUNK_CHARS:
+                self.add_text("\n".join(block), loc)
+                block = []
+            block.append(row)
+        self.add_text("\n".join(block), loc)
+
 
 def extract_file(path: Path, file_id: str, out_dir: Path, rel_path: str | None = None,
                  render_previews: bool = True) -> dict:
@@ -123,10 +136,8 @@ def extract_file(path: Path, file_id: str, out_dir: Path, rel_path: str | None =
             lines, dxf_dims, metadata = _read_dxf(path, b, warnings)
             if render_previews:
                 previews = _render_dxf_preview(path, file_id, out_dir, warnings)
-        elif kind == "spreadsheet":
-            lines, tables = _read_xlsx(path, b, warnings)
-        elif kind == "csv":
-            lines, tables = _read_csv(path, b)
+        elif kind in {"spreadsheet", "csv"}:
+            lines, tables = _read_sheets(path, b, warnings)
         elif kind == "word":
             lines, tables = _read_docx(path, b)
         elif kind == "image":
@@ -673,38 +684,46 @@ def _render_dxf_preview(path: Path, fid: str, out_dir: Path, warnings: list[str]
         return []
 
 
-def _read_xlsx(path: Path, b: _Builder, warnings: list[str]):
-    import openpyxl
-
-    wb = openpyxl.load_workbook(str(path), read_only=True, data_only=True)
+def _read_sheets(path: Path, b: _Builder, warnings: list[str]):
+    """Tables from a spreadsheet or a CSV file. The column names can sit under a title."""
     lines, tables = [], []
-    for ws in wb.worksheets:
-        rows = []
-        for r_i, row in enumerate(ws.iter_rows(values_only=True), start=1):
-            if r_i > 5000:
-                warnings.append(f"Sheet {ws.title}: only the first 5000 rows were read.")
-                break
-            cells = ["" if c is None else str(c) for c in row]
-            if any(c.strip() for c in cells):
-                rows.append(cells)
-                lines.append(("   ".join(c for c in cells if c), f"sheet {ws.title}, row {r_i}"))
-        if rows:
-            tables.append({"name": ws.title, "columns": rows[0], "rows": rows[1:200], "row_count": len(rows) - 1,
-                           "loc": f"sheet {ws.title}"})
-            b.add_text("\n".join(" | ".join(r) for r in rows[:300]), f"sheet {ws.title}")
-    wb.close()
+    csv_file = path.suffix.lower() in sheets.TEXT
+    for sheet in sheets.read(path, keep=MAX_SHEET_ROWS):
+        where = (lambda n: f"row {n}") if csv_file else (lambda n, s=sheet.name: f"sheet {s}, row {n}")
+        place = "table" if csv_file else f"sheet {sheet.name}"
+        if sheet.truncated:
+            warnings.append(f"{'The table' if csv_file else f'Sheet {sheet.name}'} has {sheet.count:,} rows: only the first {MAX_SHEET_ROWS:,} were read.")
+        found = sheets.find_tables(sheet)
+        said = {}  # row number: the row with its personal cells labelled
+        for t in found:
+            who = personal.columns(t.header, t.rows)
+            made = [[sheets.text(c) for c in r] for r in t.rows]
+            tables.append({"name": sheet.name, "columns": t.header, "rows": made[:200], "row_count": t.count, "loc": place,
+                           "header_row": t.header_row, "personal": {t.header[i]: k for i, k in who.items()}})
+            if who:
+                said |= {n: personal.label(r, who) for n, r in zip(t.numbers[:TEXT_ROWS], made)}
+            if t.count > TEXT_ROWS:
+                b.add_text(_totals(t, made, who), f"{place}, all rows")
+        plain = [(n, [sheets.text(c) for c in cells]) for n, cells in sheet.rows]
+        lines += [("   ".join(c for c in cells if c), where(n)) for n, cells in plain[:5000]]
+        b.add_rows([" | ".join(said.get(n, cells)) for n, cells in plain[:TEXT_ROWS]], place)
     return lines, tables
 
 
-def _read_csv(path: Path, b: _Builder):
-    raw = path.read_text(errors="replace")[:MAX_TEXT_CHARS]
-    dialect = csv.excel_tab if path.suffix.lower() == ".tsv" else csv.excel
-    rows = [r for r in csv.reader(io.StringIO(raw), dialect=dialect) if any(c.strip() for c in r)]
-    lines = [("   ".join(r), f"row {i + 1}") for i, r in enumerate(rows)]
-    tables = [{"name": path.stem, "columns": rows[0] if rows else [], "rows": rows[1:200],
-               "row_count": max(len(rows) - 1, 0), "loc": "table"}] if rows else []
-    b.add_text("\n".join(" | ".join(r) for r in rows[:300]), "table")
-    return lines, tables
+def _totals(t: sheets.Table, rows: list[list[str]], who: dict[int, str]) -> str:
+    """What a long table holds, from every row that was read, because the model is only given the first ones."""
+    out = [f"Worked out from {'all' if t.count == len(rows) else 'the first'} {len(rows):,} rows of this table:"]
+    for i, name in enumerate(t.header[:40]):
+        if i in who:
+            continue
+        vals = [r[i] for r in rows if r[i]]
+        nums = [float(n) for v in vals if (n := sheets.number(v)) is not None]
+        kinds = Counter(vals)
+        if vals and len(nums) >= .9 * len(vals) and len(kinds) > 12:
+            out.append(f"{name}: sum {sheets.text(round(sum(nums), 6))}, lowest {sheets.text(min(nums))}, highest {sheets.text(max(nums))}, {len(nums):,} numbers")
+        elif 1 < len(kinds) <= 12:
+            out.append(f"{name}: " + ", ".join(f"{v[:60]} {n:,} rows" for v, n in kinds.most_common()))
+    return "\n".join(out)
 
 
 def _read_docx(path: Path, b: _Builder):
@@ -719,11 +738,12 @@ def _read_docx(path: Path, b: _Builder):
     for t_i, t in enumerate(d.tables, start=1):
         rows = [[c.text.strip() for c in r.cells] for r in t.rows]
         if rows:
+            who = personal.columns(rows[0], rows[1:])
             tables.append({"name": f"Table {t_i}", "columns": rows[0], "rows": rows[1:200],
-                           "row_count": len(rows) - 1, "loc": f"table {t_i}"})
+                           "row_count": len(rows) - 1, "loc": f"table {t_i}", "personal": {rows[0][i]: k for i, k in who.items()}})
             for r_i, r in enumerate(rows, start=1):
                 lines.append(("   ".join(r), f"table {t_i}, row {r_i}"))
-            b.add_text("\n".join(" | ".join(r) for r in rows), f"table {t_i}")
+            b.add_rows([" | ".join(r if n == 0 else personal.label(r, who)) for n, r in enumerate(rows)], f"table {t_i}")
     return lines, tables
 
 

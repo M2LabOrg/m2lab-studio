@@ -39,7 +39,7 @@ variables (see [`../.env.example`](../.env.example)). The main ones:
 
 | Module | |
 |---|---|
-| `extract/` | Deterministic reading of any file type (PDF, DXF, images, Excel, CSV, Word, text) with evidence ids |
+| `extract/` | Deterministic reading of any file type (PDF, DXF, images, Excel, ODS, CSV, Word, text) with evidence ids |
 | `rules.py` | Type guess and instant checks (drawings, BOMs, data, cross-file, history) |
 | `pipeline.py` | The recipe-driven LangGraph: read → privacy → checks → agent → approval → export → knowledge → graph |
 | `agent.py` | The Deep Agent: tools, subagents (reviewer, cross-checker), skills, tool deny-list |

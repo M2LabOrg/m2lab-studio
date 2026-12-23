@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from . import personal
 from .settings import REPO_ROOT, scrub
 
 DEFAULT_POLICY: dict[str, Any] = {
@@ -241,6 +242,7 @@ _FALLBACK_PII = {
     "iban": (r"\b[A-Z]{2}\d{2}[A-Z0-9]{4}\d{7}(?:[A-Z0-9]{0,16})?\b", "[REDACTED-IBAN]"),
     "credit_card": (r"\b(?:4[0-9]{12}(?:[0-9]{3})?|5[1-5][0-9]{14}|3[47][0-9]{13})\b", "[REDACTED-CARD]"),
     "ssn": (r"\b\d{3}-\d{2}-\d{4}\b", "[REDACTED-SSN]"),
+    **personal.PATTERNS,
 }
 _FALLBACK_SECRETS = {
     "openrouter_key": r"sk-or-v1-[A-Za-z0-9]{16,}",
@@ -249,9 +251,8 @@ _FALLBACK_SECRETS = {
     "github_token": r"gh[pousr]_[A-Za-z0-9]{30,}",
     "private_key": r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
 }
-# Patterns from the guardrail server that are too noisy for engineering
-# documents (e.g. "date_of_birth" would hit every revision date).
-_SKIP_GUARDRAIL = {"date_of_birth", "ip_address_private", "phone_us"}
+# Patterns from the guardrail server that are too noisy for engineering documents.
+_SKIP_GUARDRAIL = {"ip_address_private", "phone_us"}
 
 
 def _guardrail_module():
