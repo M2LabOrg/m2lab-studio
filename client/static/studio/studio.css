@@ -177,9 +177,10 @@ label.field { display: grid; gap: 6px; font-size: 14px; }
 input[type=text], input[type=password], input[type=url], input[type=number], select, textarea {
   width: 100%; border: 1px solid var(--line); background: var(--panel); border-radius: var(--radius-sm); padding: 10px 12px; min-height: 42px; }
 textarea { resize: vertical; min-height: 84px; }
-.seg { display: inline-flex; background: var(--sunk); border-radius: 99px; padding: 3px; gap: 2px; flex-wrap: wrap; }
+.seg { display: inline-flex; background: var(--sunk); border-radius: 22px; padding: 3px; gap: 2px; flex-wrap: wrap; }
 .seg button { border: 0; background: transparent; border-radius: 99px; padding: 7px 14px; cursor: pointer; }
-.seg button[aria-pressed="true"] { background: var(--panel); box-shadow: var(--shadow); }
+.seg button:hover:not([aria-pressed="true"], [aria-selected="true"]) { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.seg button[aria-pressed="true"] { background: var(--panel); box-shadow: 0 0 0 1px var(--line), var(--shadow); }
 details > summary { cursor: pointer; color: var(--muted); list-style: none; }
 details > summary::-webkit-details-marker { display: none; }
 details > summary::before { content: "›"; display: inline-block; margin-right: 8px; transition: transform .15s; }
