@@ -39,7 +39,7 @@ Stuck? See [the install guide](docs/studio/install.md).
 
 | | |
 |---|---|
-| **Any file** | PDF, DXF drawings, images, Excel/CSV, Word, text. The agent works out what each file is and follows the right playbook. Engineering drawings are one use case; data in general is the point. |
+| **Any file** | PDF, DXF drawings, images, Excel/ODS/CSV, Word, text. The agent works out what each file is and follows the right playbook. Engineering drawings are one use case; data in general is the point. |
 | **Extraction first** | Title blocks, dimensions and tolerances, BOMs, revision tables, notes, tables. Every value keeps a pointer to where it came from. Exported to Excel, JSON and a cited report. |
 | **Review agent** | Flags missing information, inconsistencies (drawing vs BOM, title block vs revision table, a new file vs history) and standards issues. Every finding cites its evidence; uncited claims are rejected. |
 | **You stay in control** | When something looks wrong, the job pauses (LangGraph interrupt). Approve, correct or reject; nothing is published before you decide. Paused jobs survive restarts. |

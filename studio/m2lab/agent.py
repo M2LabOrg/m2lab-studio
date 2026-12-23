@@ -32,6 +32,7 @@ from langchain_core.messages import HumanMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
 
+from . import personal
 from . import policy as pol
 from .rules import DOC_TYPES, SEVERITIES, SKILL_FOR_TYPE
 from .settings import Settings
@@ -258,7 +259,11 @@ def build_tools(ctx: JobContext) -> list[StructuredTool]:
         if section in {"dimensions", "bom", "revisions", "notes"}:
             return _wrap(json.dumps(f[section][offset:offset + limit], indent=1, default=str))
         if section == "tables":
-            return _wrap(json.dumps([{**t, "rows": t["rows"][offset:offset + limit]} for t in f["tables"]], default=str)[:12000])
+            def shown(t: dict) -> dict:  # personal cells carry their label, so the policy gateway can hide them
+                who = {i: t["personal"][c] for i, c in enumerate(t["columns"]) if c in t.get("personal", {})}
+                return {**t, "rows": [personal.label(r, who) if who else r for r in t["rows"][offset:offset + limit]]}
+
+            return _wrap(json.dumps([shown(t) for t in f["tables"]], default=str)[:12000])
         return _wrap(json.dumps(f.get(section, {}), indent=1, default=str)[:8000])
 
     def search_evidence(query: str, file_id: Optional[str] = None) -> str:

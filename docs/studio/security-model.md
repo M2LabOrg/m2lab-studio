@@ -91,7 +91,8 @@ retention and no training, and writes an audit log without content.
 ## Limits (please read)
 
 - Redaction is pattern-based. It catches common personal data and secret formats, not
-  everything (names, addresses and free text are not reliably detected). Use
+  everything: names, addresses and birth dates are hidden in labelled table columns and
+  form lines, and are not recognised in the middle of a sentence. Use
   `local-only` mode or folder rules for truly sensitive files.
 - Images sent to a vision model (off by default) are not redacted.
 - Prompt-injection detection is heuristic. The design limits what a manipulated agent can

@@ -15,8 +15,6 @@ Works with two layouts:
 
 from __future__ import annotations
 
-import csv
-import io
 import math
 import re
 import warnings
@@ -25,6 +23,8 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
+
+from .. import sheets
 
 MAX_BYTES = 50 * 1024 * 1024
 MAX_ROWS = 250_000
@@ -72,53 +72,14 @@ def read_tables(path: Path) -> list[Table]:
     size = path.stat().st_size
     if size > MAX_BYTES:
         raise DataError(f"File is too large for forecasting ({size // 1_048_576} MB, limit {MAX_BYTES // 1_048_576} MB).")
-    ext = path.suffix.lower()
-    if ext in {".xlsx", ".xlsm"}:
-        return _read_xlsx(path)
-    if ext in {".csv", ".tsv", ".txt"}:
-        return [_read_csv(path)]
-    raise DataError(f"{ext or 'This file type'} is not a table. Use CSV or Excel (.xlsx).")
-
-
-def _read_csv(path: Path) -> Table:
-    raw = path.read_bytes()[:MAX_BYTES].decode("utf-8-sig", errors="replace")
     try:
-        dialect = csv.Sniffer().sniff(raw[:20000], delimiters=",;\t|")
-    except csv.Error:
-        dialect = csv.excel
-    rows, truncated = [], False
-    for i, r in enumerate(csv.reader(io.StringIO(raw), dialect)):
-        if i > MAX_ROWS:
-            truncated = True
-            break
-        rows.append([c.strip() for c in r[:MAX_COLS]])
-    rows = [r for r in rows if any(c for c in r)]
-    if not rows:
-        raise DataError("The file is empty.")
-    return Table(path.stem, _header(rows[0]), rows[1:], truncated)
-
-
-def _read_xlsx(path: Path) -> list[Table]:
-    from openpyxl import load_workbook
-
-    wb = load_workbook(path, read_only=True, data_only=True)  # cached values only: no formulas, no macros
-    out = []
-    try:
-        for ws in wb.worksheets[:20]:
-            rows, truncated = [], False
-            for i, r in enumerate(ws.iter_rows(values_only=True)):
-                if i > MAX_ROWS:
-                    truncated = True
-                    break
-                r = list(r[:MAX_COLS])
-                if any(v not in (None, "") for v in r):
-                    rows.append(r)
-            if len(rows) >= 3:
-                out.append(Table(ws.title, _header(rows[0]), rows[1:], truncated))
-    finally:
-        wb.close()
+        found = sheets.tables(path, keep=MAX_ROWS)
+    except sheets.SheetError as exc:
+        raise DataError(str(exc)) from exc
+    small = 2 if path.suffix.lower() not in sheets.TEXT else 0  # a sheet with a line or two is a note, not data
+    out = [Table(t.sheet, _header(t.header[:MAX_COLS]), [r[:MAX_COLS] for r in t.rows], t.truncated) for t in found if len(t.rows) >= small]
     if not out:
-        raise DataError("No sheet with a table was found.")
+        raise DataError("The file has no table.")
     return out
 
 

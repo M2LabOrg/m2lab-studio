@@ -1,6 +1,6 @@
 # Forecasting in M2Lab Studio
 
-Drop a CSV or Excel file with dates and numbers into the inbox (or into
+Drop a CSV, Excel or OpenDocument (.ods) file with dates and numbers into the inbox (or into
 `inbox/forecast/`) and the Studio proposes a forecasting plan. You approve or edit
 it, and the harness then builds, tests and explains the forecast.
 
@@ -64,7 +64,7 @@ weights. `m2lab doctor` lists which backends are installed and enabled.
 ## Security
 
 - Dropped files are untrusted: size, row and column limits, symlinks refused,
-  Excel read without formulas or macros.
+  spreadsheets read without formulas or macros.
 - No raw data goes to a language model. The plan refinement sees column names
   and summary statistics only; the explanation sees the computed facts. Both go
   through the policy gateway (decide, redact, budget, audit).

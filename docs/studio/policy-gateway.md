@@ -31,6 +31,14 @@ Redaction uses the patterns of the Guardrail MCP server (one source of truth), p
 your own. It works on text; images sent to a vision model (off by default) are not
 redacted.
 
+What it looks for: email addresses, phone numbers (international and UK), UK postcodes,
+National Insurance and NHS numbers, card numbers and secrets anywhere in the text. A
+person's name, address or birth date looks like any other words, so it is hidden only
+where something says what it is: a table column called "First name" or "Date of birth", a
+"Name" column beside email addresses, or a form line such as "Surname: Silva". A name in
+the middle of a sentence is not recognised. You still see every value on your own
+computer; only the text for the cloud model changes.
+
 The audit log is `outbox/.state/llm-audit.jsonl` (file mode 600) and is shown in
 **Settings → Audit log**: time, purpose, provider, model, characters sent, what was
 hidden, tokens, approximate cost, and whether the call was blocked.

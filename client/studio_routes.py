@@ -529,7 +529,7 @@ def _doc_card(job_id: str, outbox: Path) -> dict:
     if files:
         f = files[0]
         title = str((f.get("metadata") or {}).get("Title") or "").strip()
-        if len(files) == 1 and 4 <= len(title) <= 160 and not re.search(r"\.(pdf|docx?|tex|dvi|xlsx?)$|^untitled|^microsoft word", title, re.I):
+        if len(files) == 1 and 4 <= len(title) <= 160 and not re.search(r"\.(pdf|docx?|tex|dvi|xlsx?|ods)$|^untitled|^microsoft word", title, re.I):
             card["title"] = title
         card["kind"] = f.get("kind") or ""
         card["pages"] = f.get("page_count") or 0
