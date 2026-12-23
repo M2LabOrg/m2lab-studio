@@ -515,6 +515,15 @@ def swarm_available() -> bool:
     return True
 
 
+def _helper(tools: list, middleware: list) -> dict:
+    """Deep Agents adds a "general-purpose" subagent by itself, without our middleware, so its model calls would skip
+    the policy gateway (redaction, budget, audit). A subagent of the same name replaces it."""
+    from deepagents.middleware.subagents import GENERAL_PURPOSE_SUBAGENT
+
+    return {**GENERAL_PURPOSE_SUBAGENT, "skills": ["/skills/"], "middleware": middleware,
+            "tools": [t for t in tools if not t.name.startswith("transfer_to_")]}
+
+
 def build_agent(model, ctx: JobContext, middleware: list, workspace: Path, extra_tools: list | None = None,
                 mode: str | None = None):
     from deepagents import FilesystemPermission, create_deep_agent
@@ -553,6 +562,7 @@ def build_agent(model, ctx: JobContext, middleware: list, workspace: Path, extra
              "system_prompt": REVIEWER_PROMPT, "tools": review_tools, "middleware": sub_mw},
             {"name": "cross-checker", "description": "Compares files with each other and with the knowledge graph of earlier drops.",
              "system_prompt": CROSS_CHECKER_PROMPT, "tools": cross_tools, "middleware": sub_mw},
+            _helper(tools, sub_mw),
         ],
         skills=["/skills/"],
         backend=backend,
@@ -588,7 +598,7 @@ def build_swarm(model, tools: list, by_name: dict, middleware: list, backend):
 
     def member(name: str, prompt: str, member_tools: list, extra_mw: list):
         return create_deep_agent(model=model, tools=member_tools, system_prompt=prompt, middleware=[*extra_mw, *middleware],
-                                 subagents=[], skills=["/skills/"], backend=backend, permissions=deny_write, name=name)
+                                 subagents=[_helper(member_tools, middleware)], skills=["/skills/"], backend=backend, permissions=deny_write, name=name)
 
     agents = [member("intake", SWARM_INTAKE_PROMPT, intake_tools, [TodoListMiddleware()]),
               member("reviewer", SWARM_REVIEWER_PROMPT, review_tools, []),

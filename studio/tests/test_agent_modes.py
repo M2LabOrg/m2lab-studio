@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 import json
 import shutil
 
@@ -136,3 +138,38 @@ def test_swarm_without_the_package_says_so_and_uses_the_single_agent(tmp_path, m
     agent.invoke({"messages": [("user", "go")]})
     assert ctx.summary == "ok"
     assert any(e[0] == "warning" and "langgraph-swarm" in e[1] for e in events)
+
+
+@pytest.mark.parametrize("mode", ["single", "parallel", "swarm"])
+def test_the_built_in_helper_goes_through_the_gateway_too(env, tmp_path, mode):
+    """Deep Agents adds a "general-purpose" helper on its own. Its calls must be redacted, counted and logged like the rest."""
+    from pathlib import Path
+
+    from langchain_core.callbacks import BaseCallbackHandler
+
+    from m2lab import policy as pol
+    from m2lab.agent import JobContext, build_agent
+    from m2lab.llm import GatewayMiddleware
+
+    sent: list[str] = []
+    through: list[set] = []
+
+    class Seen(BaseCallbackHandler):
+        def on_chat_model_start(self, serialized, messages, **kwargs):
+            sent.append(" ".join(str(m.content) for m in messages[0]))
+
+    class Gateway(GatewayMiddleware):
+        def wrap_model_call(self, request, handler):
+            through.append({getattr(t, "name", None) for t in request.tools})
+            return super().wrap_model_call(request, handler)
+
+    s, policy = load_settings(), pol.load_policy()
+    s.provider, s.model = "openai-compatible", "stand-in"
+    script = [AIMessage("", tool_calls=[{"id": "1", "name": "task", "args": {"description": "Write to ada@example.com", "subagent_type": "general-purpose"}}]),
+              AIMessage("Helper done."), AIMessage("Done.")]
+    agent = build_agent(ScriptedModel.make(script), JobContext("j", [], []), [Gateway(s, policy, pol.Budget(policy), job_id="j")], Path(tmp_path / "ws"), mode=mode)
+    agent.invoke({"messages": [("user", "go")]}, config={"configurable": {"thread_id": "t"}, "callbacks": [Seen()]})
+    assert len(sent) == len(through) == 3
+    assert "Write to" in sent[1] and "ada@example.com" not in sent[1]
+    assert "read_section" in through[1] and "execute" not in through[1]
+    assert not any(str(n).startswith("transfer_to_") for n in through[1])  # a helper cannot hand the job on
