@@ -306,7 +306,7 @@ def draft_with_model(goal: str, settings, policy: dict) -> dict:
     from . import policy as pol
     from .llm import gated_invoke
 
-    decision = pol.decide(policy, settings.provider, settings.model)
+    decision = pol.decide(policy, settings.provider, settings.model, base_url=settings.base_url)
     if not settings.agent_enabled or not decision.allowed:
         return draft_offline(goal)
 

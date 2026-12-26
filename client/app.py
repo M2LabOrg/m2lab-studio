@@ -19,6 +19,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
+from access_guard import pairing_required
+
+# Flask's debugger can run code, so it is only for this computer.
+if os.environ.get("FLASK_DEBUG", "0") == "1" and pairing_required():
+    logging.getLogger("m2lab.studio").warning("FLASK_DEBUG is ignored: other devices can reach this app.")
+    os.environ["FLASK_DEBUG"] = "0"
+
 app = Flask(__name__)
 
 # The Studio brings the access checks (host names, other websites, pairing). If it cannot load,

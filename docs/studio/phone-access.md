@@ -37,7 +37,9 @@ window shows when the phone is paired. Every paired phone is listed with when it
 unpair one, or **Unpair all phones** in Settings.
 
 You can still pair by typing a code (Settings → Phone → *Pair by typing a code instead*). That
-code does not expire, so the QR code is the safer way.
+code does not expire, so the QR code is the safer way. Either way the phone gets its own
+secret and shows up in the list, so you can unpair it alone. A phone that was paired by typing
+a code in an older version has to pair once more.
 
 With Docker, the computer's own browser also counts as a remote device (requests arrive
 through Docker's network). Pair it with the **owner code** (Settings → Phone, the log, or
@@ -59,6 +61,9 @@ Install [Tailscale](https://tailscale.com) on the computer and the phone, signed
 account. Use the computer's Tailscale address (it starts with `100.`). It works anywhere, and
 nothing is opened to the internet. Studio refuses to make a QR code for an internet address.
 
+With Tailscale Serve, or any other proxy on the computer, Studio sees every visitor as another
+device: add the name you use to `M2LAB_ALLOWED_HOSTS`, then pair your own browser with the owner code.
+
 ## Firewall
 
 - **Windows**: the first time, Windows asks whether Docker Desktop (or Python) may use the
@@ -73,9 +78,8 @@ It can scan receipts, book pages and notes and send them in. It cannot read resu
 questions, approve, see your files, expenses or the pairing code, make QR codes, or change any
 setting. So a lost phone or a leaked link exposes none of your documents.
 
-Every request that does not come from the computer itself must carry a pairing cookie. This
-also holds whenever the app listens beyond this computer (`BIND_ADDRESS` or `HOST` other than
-127.0.0.1), even with phone access off. After 10 wrong tries from one device (or 50 in all),
+Every request that does not come from the computer itself must carry a pairing cookie, even with
+phone access off. After 10 wrong tries from one device (or 50 in all),
 pairing pauses for 15 minutes. Only hashes of QR links and phone secrets are stored, in
 `outbox/.state/phones.json`.
 

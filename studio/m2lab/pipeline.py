@@ -157,7 +157,7 @@ class Pipeline:
                     rel = Path(row["source"]).resolve().relative_to(self.s.inbox.resolve()).as_posix() if row else None
                 except (OSError, ValueError):
                     rel = None
-                may[job_id] = rel is not None and pol.decide(policy, s.provider, s.model, rel).allowed
+                may[job_id] = rel is not None and pol.decide(policy, s.provider, s.model, rel, s.base_url).allowed
             return may[job_id]
 
         return [x for x in items if all(allowed(str(src).split("/")[0]) for src in x.get("sources") or [])]
@@ -291,8 +291,8 @@ class Pipeline:
         if not s.agent_enabled and self.model is None:
             self.ledger.event(job_id, "mode", "Offline mode: rules only. Connect a model in Settings for the full agent.", {})
             return {"mode": "offline", "mode_label": "Offline (rules only)"}
-        decision = pol.decide(policy, s.provider, s.model, state.get("rel_root"))
-        if decision.allowed and self._params(state, "agent").get("local_only") and s.provider not in pol.LOCAL_PROVIDERS:
+        decision = pol.decide(policy, s.provider, s.model, state.get("rel_root"), s.base_url)
+        if decision.allowed and self._params(state, "agent").get("local_only") and not pol.runs_here(s.provider, s.model, s.base_url):
             decision = pol.Decision(allowed=False, reason="This recipe keeps files on this computer, and the model is a cloud model",
                                     rule="recipe:local_only")
         if not decision.allowed and self.model is None:
@@ -314,13 +314,7 @@ class Pipeline:
         params = self._params(state, "agent")
         ctx.instructions = params.get("instructions", "")
         if (s.use_document_mcp or "document" in params.get("tools", [])) and mcp_bridge.available("document"):
-            import asyncio
-
-            try:
-                extra_tools = asyncio.run(mcp_bridge.aload_tools(
-                    ["document"], self.s, allow={"extract_pdf_tables", "analyze_pdf_structure", "extract_word_tables"}))
-            except Exception:
-                extra_tools = []
+            extra_tools = mcp_bridge.document_tools(files, s)
         try:
             result = run_agent(ctx, s, policy, Path(state["job_dir"]) / "workspace", state.get("rel_root"),
                                model=self.model, extra_tools=extra_tools)
@@ -513,7 +507,7 @@ class Pipeline:
         self.ledger.set_status(job_id, "forecasting", "Backtesting and forecasting")
         s = self._model_settings(state)
         policy = connections.policy_for(s, pol.load_policy())
-        use_model = s.agent_enabled and pol.decide(policy, s.provider, s.model, state.get("rel_root")).allowed
+        use_model = s.agent_enabled and pol.decide(policy, s.provider, s.model, state.get("rel_root"), s.base_url).allowed
         findings = list(state.get("findings", []))
         by_id = {f["file_id"]: f for f in state["files"]}
         out = {}

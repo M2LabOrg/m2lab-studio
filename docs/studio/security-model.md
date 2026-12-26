@@ -55,7 +55,13 @@ retention and no training, and writes an audit log without content.
   them to `outbox/.state/settings.json` with file mode 600. They are never written to the
   repository, never sent back to the browser, and are scrubbed from logs and the audit
   file.
-- MCP servers are started with a minimal environment that does not include API keys.
+- MCP servers are started with a minimal environment that does not include API keys. The
+  document server checks every path it is asked to read or write, and the agent can point
+  it only at the files of its own job.
+- `local-only` means the model runs on this computer or its own network. An Ollama cloud
+  model, or an Ollama server on the internet, does not count.
+- Reports quote your files as plain text: HTML and picture links from a file are not kept
+  active, and text in Excel and CSV files cannot start a formula.
 
 **Web app**
 - Listens on `127.0.0.1` by default; Docker publishes the port on localhost only.
@@ -67,12 +73,18 @@ retention and no training, and writes an audit log without content.
   protection, downloads limited to known result files in the job's own folder.
 - Writes from another website are refused: a request whose `Origin` or `Sec-Fetch-Site`
   shows it came from another site gets a 403, so a web page cannot change anything here.
-- Whenever other devices can reach the app (phone access on, or `BIND_ADDRESS` / `HOST`
-  beyond 127.0.0.1), every non-local request needs pairing
-  ([phone-access.md](phone-access.md)). Wrong codes are rate limited. The app does not
-  start without these checks.
-- DNS rebinding is blocked: requests must name `localhost`, an IP address, a `*.local`
-  name, or a host you list in `M2LAB_ALLOWED_HOSTS`.
+- Another website cannot use the API to read either: only a link that you click is let
+  through, and the page it came from cannot see what it opens.
+- Every request that does not come from this computer needs pairing
+  ([phone-access.md](phone-access.md)). A request that a proxy passes on (Tailscale Serve,
+  nginx, a tunnel) counts as another device, so open `/pair?code=` with the owner code
+  once there. Wrong codes are rate limited. The app does not start without these checks.
+- DNS rebinding is blocked: requests must name `localhost`, an IP address, this computer's
+  own `.local` name, or a host you list in `M2LAB_ALLOWED_HOSTS`.
+- Every kind of request has a size limit, and Flask's debug mode is ignored while other
+  devices can reach the app.
+- A backup cannot bring in pairing codes, paired phones or hidden files when you restore it.
+- In Docker the container drops the system rights it does not use.
 - A saved API key is only used with the provider and server it was entered for. The
   OpenRouter key stays saved while a local model is in use, is only ever sent to
   OpenRouter, and is removed only with *Delete saved key* in Settings. The key of any

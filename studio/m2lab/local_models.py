@@ -54,6 +54,26 @@ def check_address(base_url: str) -> str:
     return base_url.rstrip("/")
 
 
+_NEAR: dict[str, tuple[float, bool]] = {}
+
+
+def is_near(base_url: str, keep: float = 60.0) -> bool:
+    """Whether the server is on this computer or its network. A name that cannot be looked up is not. Kept for a minute."""
+    now = time.monotonic()
+    was = _NEAR.get(base_url)
+    if was and now - was[0] < keep:
+        return was[1]
+    try:
+        check_address(base_url)
+        near = True
+    except (OSError, ValueError):
+        near = False
+    if len(_NEAR) > 50:
+        _NEAR.clear()
+    _NEAR[base_url] = (now, near)
+    return near
+
+
 def _fetch(url: str, body: dict | None = None, timeout: float = 3.0) -> dict:
     req = urllib.request.Request(url, data=json.dumps(body).encode() if body is not None else None,
                                  headers={"Accept": "application/json", "Content-Type": "application/json"})

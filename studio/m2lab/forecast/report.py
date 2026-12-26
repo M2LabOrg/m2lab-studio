@@ -247,7 +247,7 @@ def write_excel(r: dict, path: Path) -> None:
 
     def sheet(title, columns, rows):
         ws = wb.create_sheet(title[:31])
-        ws.append(columns)
+        ws.append([_cell(c) for c in columns])
         for c in ws[1]:
             c.font, c.fill = head_font, head_fill
         for row in rows:

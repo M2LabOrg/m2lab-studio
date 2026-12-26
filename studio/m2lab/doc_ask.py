@@ -121,10 +121,10 @@ def answer_document(question: str, s: Settings, files: list[dict], history: list
     sources = [_source(p) for p in chosen]
 
     policy = connections.policy_for(s, pol.load_policy())
-    decision = pol.decide(policy, s.provider, s.model, None) if s.agent_enabled else pol.Decision(False, "offline")
+    decision = pol.decide(policy, s.provider, s.model, None, s.base_url) if s.agent_enabled else pol.Decision(False, "offline")
     if decision.allowed:
         for f in files:  # folder rules: never send text from a folder kept away from this model
-            if any(not pol.decide(policy, s.provider, s.model, rel).allowed for rel in _rel_paths(f, getattr(s, "inbox", None))):
+            if any(not pol.decide(policy, s.provider, s.model, rel, s.base_url).allowed for rel in _rel_paths(f, getattr(s, "inbox", None))):
                 decision = pol.Decision(False, f"Folder rules keep {f.get('name')} away from {s.model}.")
                 break
     if not decision.allowed:

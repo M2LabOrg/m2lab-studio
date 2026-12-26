@@ -154,7 +154,7 @@ class GatewayMiddleware(AgentMiddleware):
 
     def _prepare(self, request):
         mid = self._model_id(request)
-        decision = pol.decide(self.policy, self.settings.provider, mid, self.rel_path)
+        decision = pol.decide(self.policy, self.settings.provider, mid, self.rel_path, self.settings.base_url)
         if not decision.allowed:
             pol.audit({"job": self.job_id, "provider": self.settings.provider, "model": mid,
                        "blocked": True, "reason": decision.reason}, self.policy)
@@ -234,7 +234,7 @@ def gated_invoke(settings: Settings, policy: dict, messages, *, purpose: str, jo
     (a pydantic model) the parsed object is returned, otherwise the model's message.
     """
     base = {"job": job_id, "purpose": purpose, "provider": settings.provider, "model": settings.model}
-    decision = pol.decide(policy, settings.provider, settings.model, rel_path)
+    decision = pol.decide(policy, settings.provider, settings.model, rel_path, settings.base_url)
     if not decision.allowed:
         pol.audit({**base, "blocked": True, "reason": decision.reason}, policy)
         raise pol.PolicyViolation(decision.reason)
@@ -275,7 +275,7 @@ def make_fallback_models(settings: Settings, policy: dict) -> list:
     """The user's fallback models (Settings), each built like the main model. Ones the policy blocks are left out."""
     out = []
     for mid in settings.fallback_models:
-        if pol.decide(policy, settings.provider, mid).allowed:
+        if pol.decide(policy, settings.provider, mid, base_url=settings.base_url).allowed:
             out.append(make_model(replace(settings, model=mid), policy))
     return out
 

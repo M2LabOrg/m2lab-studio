@@ -33,4 +33,10 @@ services:
       - ./inbox:/data/inbox
       - ./outbox:/data/outbox
       # Only the inbox and outbox are shared: the container cannot see the rest of your computer.
+    # Studio never needs more rights than it starts with. It runs as root inside the container, so it keeps only
+    # what writing to the folders above takes.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
     restart: unless-stopped

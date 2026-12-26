@@ -14,6 +14,7 @@ import hashlib
 import io
 import json
 import re
+import zipfile
 from collections import Counter
 from pathlib import Path
 
@@ -729,6 +730,10 @@ def _totals(t: sheets.Table, rows: list[list[str]], who: dict[int, str]) -> str:
 def _read_docx(path: Path, b: _Builder):
     import docx
 
+    with zipfile.ZipFile(path) as z:  # python-docx holds all of it in memory
+        if sum(i.file_size for i in z.infolist()) > sheets.MAX_IN_MEMORY:
+            raise ValueError("This Word file is too large when unpacked.")
+        sheets.no_entities(z)
     d = docx.Document(str(path))
     lines, tables = [], []
     for i, p in enumerate(d.paragraphs, start=1):

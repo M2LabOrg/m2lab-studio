@@ -51,7 +51,7 @@ def _rel(path: str, inbox: Path) -> str | None:
 
 def _file_allowed(policy: dict, s: Settings, path: str) -> bool:
     rel = _rel(path, s.inbox) if path else None
-    return rel is None or pol.decide(policy, s.provider, s.model, rel).allowed
+    return rel is None or pol.decide(policy, s.provider, s.model, rel, s.base_url).allowed
 
 
 def _blocked_names(policy: dict, s: Settings, limit: int = 20000) -> set[str]:
@@ -63,12 +63,12 @@ def _blocked_names(policy: dict, s: Settings, limit: int = 20000) -> set[str]:
     for i, f in enumerate(root.rglob("*")):
         if i >= limit:
             break
-        if f.is_file() and not pol.decide(policy, s.provider, s.model, f.relative_to(root).as_posix()).allowed:
+        if f.is_file() and not pol.decide(policy, s.provider, s.model, f.relative_to(root).as_posix(), s.base_url).allowed:
             out.add(f.name)
     if s.ledger_db.exists():  # a file that is gone from the inbox can still be in the graph
         for job in Ledger(s.ledger_db).list_jobs(limit=limit):
             rel = _rel(job.get("source") or "", root)
-            if rel and not pol.decide(policy, s.provider, s.model, rel).allowed:
+            if rel and not pol.decide(policy, s.provider, s.model, rel, s.base_url).allowed:
                 out.add(Path(job["source"]).name)
     return out
 
@@ -97,7 +97,7 @@ def answer(question: str, s: Settings, history: list[dict] | None = None, scope:
         passages = [c for c in passages if _in_scope(c.get("file_name", ""), c.get("file_path", ""), scope, folder)][:6]
 
     policy = connections.policy_for(s, pol.load_policy())
-    decision = pol.decide(policy, s.provider, s.model, rel_root) if s.agent_enabled else pol.Decision(False, "offline")
+    decision = pol.decide(policy, s.provider, s.model, rel_root, s.base_url) if s.agent_enabled else pol.Decision(False, "offline")
     withheld = 0
     if decision.allowed and policy.get("folders"):
         # never send text from a folder whose rules keep it away from this model

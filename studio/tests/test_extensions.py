@@ -72,7 +72,7 @@ def test_phones_never_see_extensions(ext_web, monkeypatch):
     extensions.load(app, studio_routes._owner_only, studio_routes.S)
     c = app.test_client()
     phone = {"REMOTE_ADDR": "192.168.1.20"}
-    c.set_cookie("m2lab_pair", studio_routes._pairing_code())
+    c.get(f"/pair?code={studio_routes._pairing_code()}", environ_base=phone)
     assert c.get("/api/studio/demo", environ_base=phone).status_code == 403
     assert c.get("/ext/demo_ext/demo.js", environ_base=phone).status_code == 403
     assert "demo.js" not in c.get("/studio", environ_base=phone).get_data(as_text=True)

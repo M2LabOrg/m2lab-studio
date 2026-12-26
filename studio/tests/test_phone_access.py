@@ -41,9 +41,10 @@ def app(routes):
 
 
 def _client(app, code: str | None):
+    """A browser that opened the pairing link with this code."""
     c = app.test_client()
     if code:
-        c.set_cookie("m2lab_pair", code)
+        assert c.get(f"/pair?code={code}", environ_base=PHONE).status_code == 302
     return c
 
 
@@ -130,7 +131,7 @@ def test_pair_link_accepts_either_code(app, routes):
     c = app.test_client()
     for code in (routes._pairing_code(), routes._owner_code()):
         r = c.get(f"/pair?code={code.lower()}", environ_base=PHONE)
-        assert r.status_code == 302 and f"m2lab_pair={code}" in r.headers["Set-Cookie"]
+        assert r.status_code == 302 and "HttpOnly" in r.headers["Set-Cookie"]
 
 
 def test_unpaired_device_is_still_refused(app):
@@ -140,8 +141,9 @@ def test_unpaired_device_is_still_refused(app):
 
 
 def test_localhost_only_app_has_no_phone_level(env, monkeypatch):
-    """Not reachable from the network: every client is this computer (Docker bridge included)."""
+    """Docker publishes on this computer only: the bridge address is this computer."""
     monkeypatch.setenv("M2LAB_EMBEDDED_WATCHER", "0")
+    monkeypatch.setenv("M2LAB_PUBLISHED_ON", "127.0.0.1")
     sys.path.insert(0, str(CLIENT))
     import studio_routes
 

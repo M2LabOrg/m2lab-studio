@@ -25,7 +25,7 @@ from pathlib import Path
 
 from .extract.receipts import CATEGORIES, parse_amount
 from .paths import inside
-from .outputs import _cell  # values come from photos of paper: never start a spreadsheet formula
+from .outputs import _cell, safe_markdown  # values come from photos of paper: never start a spreadsheet formula
 
 UNFILED = "unfiled"
 _LOCK = threading.Lock()
@@ -239,7 +239,7 @@ def _write_csv(t: dict, path: Path) -> None:
         for it in t["items"]:
             row = [_cell(it.get(k)) for k, _ in COLUMNS]
             if t["home_currency"]:
-                row.append(it.get("home_amount"))
+                row.append(_cell(it.get("home_amount")))
             row.append("yes" if it["reviewed"] else "no")
             w.writerow(row)
 
@@ -252,7 +252,7 @@ def _write_xlsx(t: dict, path: Path) -> None:
     ws = wb.active
     ws.title = "Expenses"
     bold, head_fill = Font(bold=True), PatternFill("solid", fgColor="F3EEE4")
-    ws.append([t["name"]])
+    ws.append([_cell(t["name"])])
     ws["A1"].font = Font(bold=True, size=14)
     period = f"{t['first']} to {t['last']}" if t["first"] else "no dates yet"
     ws.append([f"{t['count']} receipt(s), {period}. Made with M2Lab Studio from scanned receipts; check before you submit."])
@@ -270,17 +270,17 @@ def _write_xlsx(t: dict, path: Path) -> None:
     last = ws.max_row
     ws.append([])
     for cur, amount in sorted(t["totals"].items()):
-        ws.append(["", f"Total in {cur}", "", amount, cur])
+        ws.append(["", f"Total in {cur}", "", amount, _cell(cur)])
         ws.cell(ws.max_row, 2).font = bold
     if t["home_currency"] and t["items"] and t["missing_rates"]:
         # a SUM would silently leave out the receipts with no rate: say so instead, like the app does
         ws.append(["", f"Total in {t['home_currency']}", "",
-                   f"needs a rate for {', '.join(t['missing_rates'])}", t["home_currency"]])
+                   f"needs a rate for {', '.join(t['missing_rates'])}", _cell(t["home_currency"])])
         ws.cell(ws.max_row, 2).font = bold
     elif t["home_currency"] and t["items"]:
         col = len(COLUMNS) + 1
         letter = ws.cell(4, col).column_letter
-        ws.append(["", f"Total in {t['home_currency']}", "", f"=SUM({letter}5:{letter}{last})", t["home_currency"]])
+        ws.append(["", f"Total in {t['home_currency']}", "", f"=SUM({letter}5:{letter}{last})", _cell(t["home_currency"])])
         ws.cell(ws.max_row, 2).font = bold
     for col, width in zip("ABCDEFGHIJ", (12, 30, 14, 12, 10, 12, 16, 44, 16, 14)):
         ws.column_dimensions[col].width = width
@@ -295,7 +295,7 @@ def _write_xlsx(t: dict, path: Path) -> None:
         c.font, c.fill = bold, head_fill
     for cat, per in sorted(t["by_category"].items()):
         for cur, amount in sorted(per.items()):
-            s.append([cat, cur, amount])
+            s.append([_cell(cat), _cell(cur), amount])
     s.column_dimensions["A"].width = 18
     wb.save(path)
 
@@ -320,4 +320,4 @@ def _markdown(t: dict) -> str:
     for cat, per in sorted(t["by_category"].items()):
         lines.append(f"- {cat}: " + ", ".join(f"{_money(v)} {cur}" for cur, v in sorted(per.items())))
     lines += ["", "_Read from photos of receipts by M2Lab Studio. Keep the original receipts._", ""]
-    return "\n".join(lines)
+    return safe_markdown("\n".join(lines))

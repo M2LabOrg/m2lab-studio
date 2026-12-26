@@ -31,7 +31,7 @@ H = {"X-M2Lab": "1"}
 
 def test_page_and_state(web):
     page = web.get("/studio")
-    assert page.status_code == 200 and b"Content-Security-Policy" in page.data
+    assert page.status_code == 200 and "script-src 'self'" in page.headers["Content-Security-Policy"]
     st = web.get("/api/studio/state").get_json()
     assert st["setup_done"] is False and st["settings"]["agent_enabled"] is False
 
@@ -117,12 +117,12 @@ def test_phone_pairing(web, monkeypatch):
     code = web.get("/api/studio/pairing").get_json()["code"]  # from this machine
     r = web.get(f"/pair?code={code}", environ_base=remote)
     assert r.status_code == 302 and "HttpOnly" in r.headers["Set-Cookie"]
-    web.set_cookie("m2lab_pair", code)
     assert web.get("/api/studio/state", environ_base=remote).status_code == 200
 
 
-def test_pairing_status_without_phone_access_is_not_an_error(web):
+def test_pairing_status_without_phone_access_is_not_an_error(web, monkeypatch):
     """Under Docker the Mac's own browser comes from the bridge address; with phone access off it got a 403."""
+    monkeypatch.setenv("M2LAB_PUBLISHED_ON", "127.0.0.1")
     docker_bridge = {"REMOTE_ADDR": "172.19.0.1"}
     r = web.get("/api/studio/pairing", environ_base=docker_bridge)
     assert r.status_code == 200 and r.get_json()["enabled"] is False and r.get_json()["code"] is None
@@ -227,10 +227,12 @@ def test_recipes_and_policy(web):
     assert web.post("/api/studio/policy", headers=H, json={"policy": p}).status_code == 400
 
 
-def test_dns_rebinding_host_rejected(web):
+def test_dns_rebinding_host_rejected(web, monkeypatch):
+    monkeypatch.setattr("socket.gethostname", lambda: "My-Mac.local")
     assert web.get("/api/studio/state", headers={"Host": "evil.example.com"}).status_code == 403
     assert web.get("/api/studio/state", headers={"Host": "192.168.1.20:5001"}).status_code == 200
     assert web.get("/api/studio/state", headers={"Host": "my-mac.local:5001"}).status_code == 200
+    assert web.get("/api/studio/state", headers={"Host": "other.local:5001"}).status_code == 403
 
 
 def test_saved_key_not_sent_to_a_new_server(web, env):
@@ -397,7 +399,7 @@ def test_document_answer_with_a_model_retries_an_empty_reply(monkeypatch):
     monkeypatch.setattr(pol, "decide", lambda *a, **k: pol.Decision(True, "ok"))
 
     class S:
-        agent_enabled, provider, model = True, "openrouter", "some/model"
+        agent_enabled, provider, model, base_url = True, "openrouter", "some/model", ""
 
     files = [{"file_id": "F1", "name": "b.pdf", "rel_path": "b.pdf", "evidence": [
         {"id": "F1:TB3", "kind": "title_block", "loc": "page 1", "text": "material: S355JR", "box": {"page": 1, "x": .1, "y": .1, "w": .1, "h": .1}},

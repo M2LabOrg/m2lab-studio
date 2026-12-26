@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import personal
+from . import local_models, personal
 from .settings import REPO_ROOT, scrub
 
 DEFAULT_POLICY: dict[str, Any] = {
@@ -193,8 +193,21 @@ def folder_rule(policy: dict, rel_path: str | None) -> dict:
     return {}
 
 
-def decide(policy: dict, provider: str, model: str, rel_path: str | None = None) -> Decision:
-    """May a call to ``provider``/``model`` be made for a file at ``rel_path``?"""
+_OLLAMA_CLOUD = re.compile(r"(?:^|[:-])cloud$", re.I)  # Ollama passes gpt-oss:120b-cloud on to its own servers
+
+
+def runs_here(provider: str, model: str, base_url: str = "") -> bool:
+    """Does this model run on this computer or its own network, so that nothing reaches a cloud service?
+
+    Leave ``base_url`` empty when the server is not known: then only the provider and the model's name count.
+    """
+    if provider not in LOCAL_PROVIDERS or _OLLAMA_CLOUD.search((model or "").strip()):
+        return False
+    return not base_url or local_models.is_near(base_url)
+
+
+def decide(policy: dict, provider: str, model: str, rel_path: str | None = None, base_url: str = "") -> Decision:
+    """May a call to ``provider``/``model`` (on the server at ``base_url``) be made for a file at ``rel_path``?"""
     mode = policy.get("mode", "standard")
     if mode == "offline":
         return Decision(False, "Policy mode is 'offline': no LLM calls are made.", rule="mode")
@@ -202,9 +215,10 @@ def decide(policy: dict, provider: str, model: str, rel_path: str | None = None)
     if rule.get("block_llm"):
         return Decision(False, f"Folder rule '{rule['match']}' blocks all LLM calls for this file.", rule=rule["match"])
     local_only = mode == "local-only" or bool(rule.get("local_only"))
-    if local_only and provider not in LOCAL_PROVIDERS:
+    if local_only and not runs_here(provider, model, base_url):
+        what = f"{provider} is a cloud provider" if provider not in LOCAL_PROVIDERS else f"{model} does not run on this computer or its network"
         where = "Policy mode is 'local-only'" if mode == "local-only" else f"Folder rule '{rule['match']}' is local-only"
-        return Decision(False, f"{where}, and {provider} is a cloud provider.", local_only=True, rule=rule.get("match", "mode"))
+        return Decision(False, f"{where}, and {what}.", local_only=True, rule=rule.get("match", "mode"))
     provs = policy.get("providers", {})
     if provider in (provs.get("block") or []):
         return Decision(False, f"Provider '{provider}' is blocked by policy.", rule="providers.block")

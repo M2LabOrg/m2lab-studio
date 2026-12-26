@@ -182,13 +182,31 @@ def _unpacked(z: zipfile.ZipFile, held: Callable[[str], bool]) -> None:
         raise SheetError("This spreadsheet is too large when unpacked.")
 
 
-def _no_entities(z: zipfile.ZipFile) -> None:
-    """Excel and ODS files never declare entities. One that does is a trap ("billion laughs")."""
+def _declares(fh) -> bool:
+    """Does this XML have a DOCTYPE? It can only stand before the first element, however long the comments before it."""
+    seen: list[bool] = []
+    p = expat.ParserCreate()
+    p.StartDoctypeDeclHandler = lambda *a: seen.append(True)
+    p.StartElementHandler = lambda *a: seen.append(False)
+    head = b""
+    while not seen and (part := fh.read(4096)):
+        head = part
+        try:
+            p.Parse(part, False)
+        except expat.ExpatError:
+            break
+    return seen[0] if seen else b"<!" in head.replace(b"\0", b"").replace(b"<!--", b"")
+
+
+def no_entities(z: zipfile.ZipFile) -> None:
+    """Office files never declare entities. One that does is a trap ("billion laughs")."""
     for i in z.infolist():
-        if i.filename.endswith((".xml", ".rels")):
+        with z.open(i) as fh:  # a part may have any name, so go by what it holds
+            is_xml = fh.read(200).replace(b"\0", b"").lstrip(b"\xef\xbb\xbf\xff\xfe \t\r\n").startswith(b"<")
+        if is_xml:
             with z.open(i) as fh:
-                if b"<!DOCTYPE" in (head := fh.read(4096)) or b"<!ENTITY" in head:
-                    raise SheetError("This spreadsheet holds code that Studio does not run.")
+                if _declares(fh):
+                    raise SheetError("This file holds code that Studio does not run.")
 
 
 def _xlsx(path: Path) -> Iterator[Row]:
@@ -196,7 +214,7 @@ def _xlsx(path: Path) -> Iterator[Row]:
 
     with zipfile.ZipFile(path) as z:
         _unpacked(z, lambda n: "sharedStrings" in n or "styles" in n)
-        _no_entities(z)
+        no_entities(z)
     wb = load_workbook(path, read_only=True, data_only=True, keep_links=False)  # cached values only: no formulas, no macros
     try:
         for ws in wb.worksheets[:MAX_SHEETS]:
@@ -303,7 +321,7 @@ class _Ods:
 def _ods(path: Path) -> Iterator[Row]:
     with zipfile.ZipFile(path) as z:
         _unpacked(z, lambda n: False)
-        _no_entities(z)
+        no_entities(z)
         made = _Ods()
         p = expat.ParserCreate(namespace_separator=" ")
         p.buffer_text, p.buffer_size = True, 65536
