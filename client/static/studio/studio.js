@@ -2707,7 +2707,10 @@
   function citeText(js, inert) {
     const list = new RegExp(`[(\\[]\\s*(${EV_ID.source}(?:\\s*[,;]\\s*${EV_ID.source})*)\\s*[)\\]]`, "g");
     const bare = new RegExp(`\\b(${EV_ID.source})\\b`, "g");
+    // "F2:B1-B5" is from one place to another: write the second id in full, so both become chips
+    const range = new RegExp(`\\b(F\\d{1,4}:)([A-Z]{1,3}\\d{1,5})\\s?[-\u2013]\\s?(?:F\\d{1,4}:)?([A-Z]{1,3}\\d{1,5})\\b`, "g");
     return (escaped) => escaped
+      .replace(range, "$1$2 to $1$3")
       .replace(list, (_, ids) => citeChips(js, ids.split(/\s*[,;]\s*/), inert))
       .replace(bare, (m0, id, off, str) => (str.slice(Math.max(0, off - 9), off).includes("data-ev=") ? m0 : citeChip(js, id, inert)));
   }
@@ -4827,6 +4830,15 @@
   }
 
   // ── settings ──────────────────────────────────────────────────────────────
+  // which model answers now: the one saved here, or an extension's own for Ask and file reviews
+  function modelNow(s) {
+    const by = new Map();
+    Object.entries((app.state && app.state.answers) || {}).forEach(([w, l]) => by.set(l, [...(by.get(l) || []), w === "ask" ? "Ask" : "file reviews"]));
+    const own = [...by].map(([l, works]) => `<strong>${h(l)}</strong> for ${works.join(" and ")}`);
+    const here = `<strong>${h(s.model_label || "No AI")}</strong>`;
+    if (!own.length) return `In use: ${here}`;
+    return `In use: ${own.join(", ")}. ${s.agent_enabled ? `Everything else: ${here}` : "No other model is connected here."}`;
+  }
   async function viewSettings() {
     const s = app.state.settings;
     const [pdata, conns, pairing, ldata] = await Promise.all([api("/policy"), api("/connections").catch(() => []), api("/pairing").catch(() => null),
@@ -4839,7 +4851,7 @@
 
       <h2>Model</h2>
       <div class="card stack">
-        <p class="small muted model-now">In use: <strong>${h(s.model_label || "No AI")}</strong></p>
+        <p class="small muted model-now">${modelNow(s)}</p>
         <div class="seg" role="group" aria-label="Provider">${[["openrouter", "OpenRouter"], ["ollama", "Local"], ["none", "No AI"]].map(([v, l]) => `<button type="button" data-prov="${v}" aria-pressed="${(provider === "openai-compatible" ? "ollama" : provider) === v}">${l}</button>`).join("")}</div>
         <div id="provf" class="stack">${providerFields(provider === "openai-compatible" ? "ollama" : provider, s)}</div>
         <div class="row"><button class="btn primary" id="msave" type="button">Save and test</button><span class="small mres" id="mres" role="status" aria-live="polite"></span></div>
