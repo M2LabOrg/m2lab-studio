@@ -297,7 +297,7 @@ class Projects:
         ch = self.chat(cid)
         if not ch:
             return []
-        return [{"role": "user" if m["role"] == "user" else "assistant", "content": m["text"]} for m in ch["messages"][-n:]]
+        return [{"role": "user" if m["role"] == "user" else "assistant", "content": m["text"], **({"via": m["via"]} if m.get("via") else {})} for m in ch["messages"][-n:]]
 
     def delete_chat(self, cid: str) -> bool:
         with self._conn() as c:

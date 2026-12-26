@@ -37,6 +37,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
+from . import connections
 from . import expenses as exp
 from . import lessons, mcp_bridge, outputs, recipes, rules
 from . import policy as pol
@@ -136,6 +137,30 @@ class Pipeline:
             if st["id"] == step_id:
                 return st.get("params", {})
         return {}
+
+    def _model_settings(self, state: JobState) -> Settings:
+        """The model that does the thinking for this job: the one in Settings, or a connection chosen for reviews."""
+        return self.s if self.model is not None else connections.pick(self.s, "review", state.get("rel_root"))
+
+    def _lessons(self, s: Settings, policy: dict) -> list[dict]:
+        """What was learned from past edits. A lesson can quote the file it came from, so with folder rules, one
+        that came from a folder this model may not read is left out."""
+        items = lessons.load(self.s.state_dir)
+        if not policy.get("folders"):
+            return items
+        may: dict[str, bool] = {}
+
+        def allowed(job_id: str) -> bool:
+            if job_id not in may:
+                row = self.ledger.get_job(job_id)
+                try:
+                    rel = Path(row["source"]).resolve().relative_to(self.s.inbox.resolve()).as_posix() if row else None
+                except (OSError, ValueError):
+                    rel = None
+                may[job_id] = rel is not None and pol.decide(policy, s.provider, s.model, rel, s.base_url).allowed
+            return may[job_id]
+
+        return [x for x in items if all(allowed(str(src).split("/")[0]) for src in x.get("sources") or [])]
 
     # ── nodes ───────────────────────────────────────────────────────────────
     def extract(self, state: JobState) -> dict:
@@ -261,45 +286,47 @@ class Pipeline:
 
     def agent(self, state: JobState) -> dict:
         job_id = state["job_id"]
-        policy = pol.load_policy()
-        if not self.s.agent_enabled and self.model is None:
+        s = self._model_settings(state)
+        policy = connections.policy_for(s, pol.load_policy())
+        if not s.agent_enabled and self.model is None:
             self.ledger.event(job_id, "mode", "Offline mode: rules only. Connect a model in Settings for the full agent.", {})
             return {"mode": "offline", "mode_label": "Offline (rules only)"}
-        decision = pol.decide(policy, self.s.provider, self.s.model, state.get("rel_root"), self.s.base_url)
-        if decision.allowed and self._params(state, "agent").get("local_only") and not pol.runs_here(self.s.provider, self.s.model, self.s.base_url):
+        decision = pol.decide(policy, s.provider, s.model, state.get("rel_root"), s.base_url)
+        if decision.allowed and self._params(state, "agent").get("local_only") and not pol.runs_here(s.provider, s.model, s.base_url):
             decision = pol.Decision(allowed=False, reason="This recipe keeps files on this computer, and the model is a cloud model",
                                     rule="recipe:local_only")
         if not decision.allowed and self.model is None:
             self.ledger.event(job_id, "gateway", f"Policy gateway: {decision.reason}", {"rule": decision.rule})
-            pol.audit({"job": job_id, "provider": self.s.provider, "model": self.s.model, "blocked": True,
+            pol.audit({"job": job_id, "provider": s.provider, "model": s.model, "blocked": True,
                        "reason": decision.reason}, policy)
             return {"mode": "blocked", "mode_label": f"Agent blocked by policy ({decision.rule})"}
-        self.ledger.set_status(job_id, "thinking", self.s.describe_model())
+        self.ledger.set_status(job_id, "thinking", s.describe_model())
         from .agent import JobContext, run_agent
 
         files, findings = state["files"], list(state["findings"])
         ctx = JobContext(job_id, files, findings, self.graph, self.ev(job_id))
         if self.s.learn:  # lessons from the user's own dismissals and edits, kept on this computer
             try:
-                ctx.lessons = lessons.for_prompt(lessons.load(self.s.state_dir), files, policy)
+                ctx.lessons = lessons.for_prompt(self._lessons(s, policy), files, policy)
             except Exception as exc:  # never let a broken lessons file stop a job
                 log.warning("Could not read lessons: %s", exc)
         extra_tools = []
         params = self._params(state, "agent")
         ctx.instructions = params.get("instructions", "")
-        if (self.s.use_document_mcp or "document" in params.get("tools", [])) and mcp_bridge.available("document"):
-            extra_tools = mcp_bridge.document_tools(files, self.s)
+        if (s.use_document_mcp or "document" in params.get("tools", [])) and mcp_bridge.available("document"):
+            extra_tools = mcp_bridge.document_tools(files, s)
         try:
-            result = run_agent(ctx, self.s, policy, Path(state["job_dir"]) / "workspace", state.get("rel_root"),
+            result = run_agent(ctx, s, policy, Path(state["job_dir"]) / "workspace", state.get("rel_root"),
                                model=self.model, extra_tools=extra_tools)
         except pol.PolicyViolation as exc:
             self.ledger.event(job_id, "gateway", f"Policy gateway stopped the agent: {exc}", {})
             return {"mode": "blocked", "mode_label": "Agent stopped by policy", "findings": findings, "files": files}
         except Exception as exc:  # model/network failure: keep the rule-based results
             quiet = "Timeout" in type(exc).__name__ or "timed out" in str(exc).lower()
-            why = "The model did not answer in time" if quiet else f"The model call failed ({type(exc).__name__})"
-            self.ledger.event(job_id, "warning", f"{why}, so this file was checked by the rules only. "
-                              "Run it again, or add a backup model in Settings.", {"error": str(exc)[:500]})
+            said = connections.plain_words(exc)
+            why = said.rstrip(".") if said else "The model did not answer in time" if quiet else f"The model call failed ({type(exc).__name__})"
+            self.ledger.event(job_id, "warning", f"{why}. This file was checked by the rules only. Run it again later, or choose another model in Settings." if said
+                              else f"{why}, so this file was checked by the rules only. Run it again, or add a backup model in Settings.", {"error": str(exc)[:500]})
             return {"mode": "degraded", "mode_label": "Rules only: the model did not answer" if quiet
                     else "Rules only: the model call failed", "findings": findings, "files": files}
         for fid, c in result["classifications"].items():
@@ -310,7 +337,7 @@ class Pipeline:
                     _receipt_fields(fx)
         return {"files": files, "findings": ctx.findings, "corrections": result["corrections"],
                 "agent_facts": result["facts"], "summary": result["summary"], "mode": "agent",
-                "mode_label": self.s.describe_model(),
+                "mode_label": s.describe_model(),
                 "agent_stats": {k: result[k] for k in ("calls", "tokens_in", "tokens_out")}}
 
     def review_gate(self, state: JobState) -> dict:
@@ -442,7 +469,8 @@ class Pipeline:
         self.ledger.set_status(job_id, "planning", "Planning the forecast")
         params = self._params(state, "forecast_plan")
         hints = {"target": params.get("target") or None, "horizon": params.get("horizon") or None}
-        policy = pol.load_policy()
+        s = self._model_settings(state)
+        policy = connections.policy_for(s, pol.load_policy())
         plans = {}
         candidates = self._forecastable(state)
         if not candidates:
@@ -458,8 +486,8 @@ class Pipeline:
             plan = fplan.normalize(plan, table.columns, schema.numeric)
             emit("forecast_plan", f"Drafted a forecast plan for {fx['name']}: {plan['target']}, {plan['horizon']} periods ahead",
                  {"file_id": fx["file_id"], "steps": fplan.describe(plan), "rationale": plan["rationale"]})
-            if self.s.agent_enabled or self.model is not None:
-                plan, note = fplan.refine_with_model(plan, schema, self.s, policy, job_id, emit,
+            if s.agent_enabled or self.model is not None:
+                plan, note = fplan.refine_with_model(plan, schema, s, policy, job_id, emit,
                                                      rel_path=state.get("rel_root"))
                 if note != "ok":
                     emit("gateway" if note.startswith("blocked") else "mode",
@@ -477,8 +505,9 @@ class Pipeline:
             emit("forecast", "Forecast skipped: the plan was rejected", {})
             return {"forecasts": {}}
         self.ledger.set_status(job_id, "forecasting", "Backtesting and forecasting")
-        policy = pol.load_policy()
-        use_model = self.s.agent_enabled and pol.decide(policy, self.s.provider, self.s.model, state.get("rel_root"), self.s.base_url).allowed
+        s = self._model_settings(state)
+        policy = connections.policy_for(s, pol.load_policy())
+        use_model = s.agent_enabled and pol.decide(policy, s.provider, s.model, state.get("rel_root"), s.base_url).allowed
         findings = list(state.get("findings", []))
         by_id = {f["file_id"]: f for f in state["files"]}
         out = {}
@@ -488,7 +517,7 @@ class Pipeline:
             rel_dir = f"forecast/{fid}"
             try:
                 r = fh.run(Path(entry["path"]), entry["plan"], Path(state["job_dir"]) / rel_dir, on_event=emit,
-                           settings=self.s, policy=policy, use_model=use_model, job_id=job_id)
+                           settings=s, policy=policy, use_model=use_model, job_id=job_id)
             except Exception as exc:
                 emit("warning", f"Could not forecast {entry['file']}: {exc}", {"error": str(exc)[:300]})
                 findings.append({"id": f"{fid}:FC0", "severity": "minor", "category": "data_quality",

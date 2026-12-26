@@ -40,7 +40,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "studio"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # access_guard, next to this file
 
-from m2lab import policy as pol  # noqa: E402  (stdlib-only modules)
+from m2lab import connections as cx, policy as pol  # noqa: E402  (stdlib-only modules)
 from m2lab import recipes as rec  # noqa: E402
 from m2lab.graph_store import GraphStore  # noqa: E402
 from m2lab.ledger import BUSY, Ledger  # noqa: E402
@@ -1037,6 +1037,16 @@ def evidence_text(job_id, ev_id):
     return jsonify({"ok": True, "user_text": e.get("user_text")})
 
 
+def _job_rel(job_id: str, f: dict) -> str:
+    """Where a job's file is in the inbox now, for folder rules. ``rel_path`` alone can be just the file's name."""
+    row, rel = ledger().get_job(job_id), str(f.get("rel_path") or "")
+    try:
+        src = _inbox_rel(Path(row["source"]), S().inbox) if row and row.get("source") else ""
+    except ValueError:
+        return rel
+    return rel if not src or rel.startswith(f"{src}/") else src
+
+
 def _look_plan(job_id: str, finding_id: str) -> dict:
     """What "Look at the page again" would do for one issue: which page, which model, about what cost."""
     from m2lab import eyes as ey
@@ -1067,7 +1077,8 @@ def _look_plan(job_id: str, finding_id: str) -> dict:
         src = Path(row["source"]) if row else Path()
         if src.is_dir():
             src = src / (f.get("rel_path") or "")
-    s = S()
+    rel = plan["rel"] = _job_rel(job_id, f)
+    s = cx.pick(S(), "review", rel)
     if not (src.is_file() and src.suffix.lower() == ".pdf" and src.resolve().is_relative_to(s.inbox.resolve())):
         plan["reason"] = "Looking again works for PDF files that are still in the inbox."
         return plan
@@ -1099,8 +1110,8 @@ def finding_look(job_id, finding_id):
     ledger().event(job_id, "eyes", f"Eyes ({plan['model']}) is looking at page {plan['page']} again", {"finding": finding_id})
     try:
         jpeg = ey.render_page(plan["src"], plan["page"])
-        look = ey.look_again(plan["eyes"], pol.load_policy(), jpeg, plan["finding"], plan["passages"],
-                             job_id=job_id, rel_path=str(plan["file"].get("rel_path") or ""))
+        look = ey.look_again(plan["eyes"], cx.policy_for(plan["eyes"], pol.load_policy()), jpeg, plan["finding"],
+                             plan["passages"], job_id=job_id, rel_path=plan["rel"])
     except pol.PolicyViolation as exc:
         return jsonify({"error": f"Blocked by your policy: {exc}"}), 403
     except Exception as exc:
@@ -1142,7 +1153,8 @@ def finding_recheck(job_id, finding_id):
     if finding is None:
         abort(404)
     passages = rc.passages_now(finding, [f for f in result.get("files") or [] if isinstance(f, dict)])
-    s = S()
+    rel = _job_rel(job_id, next((f for f in result.get("files") or [] if isinstance(f, dict)), {}))
+    s = cx.pick(S(), "review", rel)
     info = {"can": s.agent_enabled and bool(passages), "model": s.model if s.agent_enabled else "",
             "est_usd": rc.estimate_usd(s) if s.agent_enabled else None, "passages": len(passages),
             "corrected": sum(v["corrected"] for v in passages.values()),
@@ -1151,10 +1163,9 @@ def finding_recheck(job_id, finding_id):
         info["reason"] = "Connect a model in Settings first."
     if request.method == "GET" or not info["can"]:
         return jsonify(info), (200 if request.method == "GET" else 409)
-    rel = next((str(f.get("rel_path") or "") for f in result.get("files") or [] if isinstance(f, dict)), None)
     ledger().event(job_id, "review", f"Reviewer is re-checking one issue: {str(finding.get('title', ''))[:80]}", {"finding": finding_id})
     try:
-        out = rc.recheck(s, pol.load_policy(), finding, passages, job_id=job_id, rel_path=rel)
+        out = rc.recheck(s, cx.policy_for(s, pol.load_policy()), finding, passages, job_id=job_id, rel_path=rel)
     except pol.PolicyViolation as exc:
         return jsonify({"error": f"Blocked by your policy: {exc}"}), 403
     except Exception as exc:
@@ -1296,18 +1307,18 @@ def job_ask(job_id):
     fid = str(data.get("file_id") or "")
     if re.fullmatch(r"F\d{1,4}", fid):
         files = [f for f in files if f.get("file_id") == fid] or files
-    history = [{"role": "user" if h.get("role") == "user" else "assistant", "content": str(h.get("content", ""))[:4000]}
+    history = [{"role": "user" if h.get("role") == "user" else "assistant", "content": str(h.get("content", ""))[:4000], "via": str(h.get("via") or "")}
                for h in (data.get("history") or []) if isinstance(h, dict)][-6:]
     try:
         from m2lab.doc_ask import answer_document
     except ImportError as exc:
         return jsonify({"error": f"The agent runtime is not installed: {exc}"}), 500
-    r = answer_document(q, S(), files, history, findings=(full or {}).get("findings"))
+    r = answer_document(q, cx.pick(S(), "ask", _job_rel(job_id, files[0]) if files else None), files, history, findings=(full or {}).get("findings"))
     pr = projects()
     ch = pr.chat(str(data.get("chat_id") or ""))
     if ch and ch["saved"]:  # keep it with the chat it was asked in, marked with the file it was about
         pr.add(ch["id"], "user", q, {"job_id": job_id})
-        pr.add(ch["id"], "bot", r.get("answer", ""), {"sources": r.get("sources"), "mode": r.get("mode"), "note": r.get("note"),
+        pr.add(ch["id"], "bot", r.get("answer", ""), {"sources": r.get("sources"), "mode": r.get("mode"), "note": r.get("note"), "via": r.get("via"),
                                                        "job_id": job_id})
     return jsonify(r)
 
@@ -1676,9 +1687,10 @@ def ask():
     if ch and ch["saved"]:
         history = pr.history(ch["id"])
     else:  # a temporary chat: the page keeps the last few turns, nothing is stored
-        history = [{"role": "user" if h.get("role") == "user" else "assistant", "content": str(h.get("content", ""))[:4000]}
+        history = [{"role": "user" if h.get("role") == "user" else "assistant", "content": str(h.get("content", ""))[:4000], "via": str(h.get("via") or "")}
                    for h in (data.get("history") or []) if isinstance(h, dict)][-6:]
     s = S()
+    s = cx.pick(s, "ask", None if p["builtin"] else f"{p['folder']}/chat")
     if p["builtin"]:
         r = answer(q, s, history)
     else:
@@ -1686,7 +1698,7 @@ def ask():
                    rel_root=f"{p['folder']}/chat")
     if ch and ch["saved"]:
         pr.add(ch["id"], "user", q)
-        pr.add(ch["id"], "bot", r.get("answer", ""), {k: r.get(k) for k in ("sources", "suggestions", "note", "mode")})
+        pr.add(ch["id"], "bot", r.get("answer", ""), {k: r.get(k) for k in ("sources", "suggestions", "note", "mode", "via")})
     return jsonify(r)
 
 

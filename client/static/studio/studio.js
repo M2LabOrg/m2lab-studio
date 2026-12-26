@@ -173,7 +173,7 @@
   }
 
   // ── extensions: owner-only pages added by packages named in M2LAB_EXTENSIONS ──
-  const extViews = {};
+  const extViews = {}, extSettings = [];
   function drawExtNav() {
     const box = $("#ext-nav");
     if (!box) return;
@@ -192,7 +192,9 @@
   }
   function bootExtensions() {
     const studio = { api, h, md, enc, toast, announce, ago, $, $$, main,
-      registerView(name, fn) { if (/^[a-z][a-z0-9-]{0,30}$/.test(name) && typeof fn === "function") extViews[name] = fn; } };
+      registerView(name, fn) { if (/^[a-z][a-z0-9-]{0,30}$/.test(name) && typeof fn === "function") extViews[name] = fn; },
+      // a section of its own in Settings, below Model; #/settings?open=<name> goes to it
+      registerSettings(name, title, fn) { if (/^[a-z][a-z0-9-]{0,30}$/.test(name) && typeof fn === "function") extSettings.push({ name, title, fn }); } };
     for (const init of window.M2LabExt || []) {
       try { init(studio); } catch (e) { console.error("Studio extension failed", e); }
     }
@@ -2011,7 +2013,7 @@
     const chat = docChats.get(js.id) || { turns: [] };
     if (!text || chat.busy) return;
     docChats.set(js.id, chat);
-    const history = chat.turns.filter((t) => !t.pending).slice(-6).map((t) => ({ role: t.role, content: t.text }));
+    const history = chat.turns.filter((t) => !t.pending).slice(-6).map((t) => ({ role: t.role, content: t.text, via: t.via }));
     chat.turns.push({ role: "user", text }, { role: "bot", text: "", pending: true });
     chat.busy = true;
     if ($("#rd-q")) $("#rd-q").value = "";
@@ -2019,7 +2021,7 @@
     const bot = chat.turns[chat.turns.length - 1];
     try {
       const r = await api(`/jobs/${enc(js.id)}/ask`, { method: "POST", body: { question: text, history, file_id: viewerFile(js)?.file_id || "" } });
-      Object.assign(bot, { text: r.answer || "", sources: r.sources || [], note: r.mode === "offline" ? "No model is connected, so these are the matching passages, not a written answer." : r.note || "", pending: false });
+      Object.assign(bot, { text: r.answer || "", via: r.via, sources: r.sources || [], note: r.mode === "offline" ? "No model is connected, so these are the matching passages, not a written answer." : r.note || "", pending: false });
     } catch (e) {
       Object.assign(bot, { text: e.message, pending: false });
     }
@@ -3710,7 +3712,7 @@
       try {
         const r = await api(`/jobs/${enc(focus.id)}/ask`, { method: "POST", body: { question: text, history: chat.history.slice(-6), chat_id: chat.id } });
         Object.assign(bot, { pending: false, text: r.answer, sources: r.sources, note: r.mode === "offline" ? "No model is connected, so these are the matching passages, not a written answer." : r.note || "" });
-        chat.history.push({ role: "user", content: text }, { role: "assistant", content: r.answer });
+        chat.history.push({ role: "user", content: text }, { role: "assistant", content: r.answer, via: r.via });
       } catch (e) { Object.assign(bot, { pending: false, text: e.message }); }
       drawThread(); drawChats(); announce("Answer ready");
       return;
@@ -3718,7 +3720,7 @@
     try {
       const r = await api("/ask", { method: "POST", body: { question: text, project: proj.id, chat_id: chat.id, history: chat.saved ? [] : chat.history } });
       Object.assign(bot, { pending: false, text: r.answer || "No answer came back from the model. Try again, or pick another model in Settings.", sources: r.sources, suggestions: r.suggestions, graph: r.graph, q: text, note: r.mode === "offline" ? "No model connected: these are the matching facts, not a summary." : r.note || "" });
-      chat.history.push({ role: "user", content: text }, { role: "assistant", content: r.answer });
+      chat.history.push({ role: "user", content: text }, { role: "assistant", content: r.answer, via: r.via });
     } catch (e) {
       Object.assign(bot, { pending: false, text: e.message });
     }
@@ -4844,6 +4846,7 @@
         <p class="small muted">Saving checks the model with a tiny message, so you know right away that it works.</p>
       </div>
 
+      ${extSettings.map((x) => `<h2 id="set-${x.name}">${h(x.title)}</h2><div id="set-${x.name}-box"></div>`).join("")}
       <h2 id="spending">Spending</h2>
       <div class="card stack" id="spend-card"><p class="small muted">Checking this month's spend…</p></div>
 
@@ -4941,6 +4944,10 @@
     bindLessons(ldata);
     drawBackup();
     drawSpendCard();
+    Promise.all(extSettings.map(async (x) => { try { await x.fn($(`#set-${x.name}-box`)); } catch (e) { console.error("Studio extension failed", e); } })).then(() => {
+      const open = extSettings.find((x) => x.name === route().q.get("open"));
+      if (open && route().name === "settings") $(`#set-${open.name}`)?.scrollIntoView({ block: "start" });
+    });
     if (route().q.get("spend")) setTimeout(() => $("#spending")?.scrollIntoView({ block: "start" }), 50);
     let mode = p.mode;
     $$("[data-mode]").forEach((b) => b.addEventListener("click", () => { mode = b.dataset.mode; $$("[data-mode]").forEach((x) => x.setAttribute("aria-pressed", x === b)); }));
