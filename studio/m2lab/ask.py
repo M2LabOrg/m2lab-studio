@@ -14,9 +14,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import mcp_bridge
+from . import connections, mcp_bridge
 from . import policy as pol
 from .graph_store import GraphStore
+from .ledger import Ledger
 from .settings import Settings
 
 ANSWER_PROMPT = """Answer the question using ONLY the context below. Cite every claim with the bracketed \
@@ -64,6 +65,11 @@ def _blocked_names(policy: dict, s: Settings, limit: int = 20000) -> set[str]:
             break
         if f.is_file() and not pol.decide(policy, s.provider, s.model, f.relative_to(root).as_posix()).allowed:
             out.add(f.name)
+    if s.ledger_db.exists():  # a file that is gone from the inbox can still be in the graph
+        for job in Ledger(s.ledger_db).list_jobs(limit=limit):
+            rel = _rel(job.get("source") or "", root)
+            if rel and not pol.decide(policy, s.provider, s.model, rel).allowed:
+                out.add(Path(job["source"]).name)
     return out
 
 
@@ -90,7 +96,7 @@ def answer(question: str, s: Settings, history: list[dict] | None = None, scope:
         g["facts"] = [f for f in g["facts"] if f.get("file", "") in scope]
         passages = [c for c in passages if _in_scope(c.get("file_name", ""), c.get("file_path", ""), scope, folder)][:6]
 
-    policy = pol.load_policy()
+    policy = connections.policy_for(s, pol.load_policy())
     decision = pol.decide(policy, s.provider, s.model, rel_root) if s.agent_enabled else pol.Decision(False, "offline")
     withheld = 0
     if decision.allowed and policy.get("folders"):
@@ -131,7 +137,7 @@ def answer(question: str, s: Settings, history: list[dict] | None = None, scope:
 
     context = pol.fence("\n\n".join(ctx_lines), "context")
     msgs = [HumanMessage(str(h.get("content", ""))[:2000]) if h.get("role") == "user" else AIMessage(str(h.get("content", ""))[:2000])
-            for h in (history or [])[-6:]]
+            for h in connections.told(s, policy, history)[-6:]]
     msgs.append(HumanMessage(ANSWER_PROMPT.format(question=question, context=context)))
     budget = pol.Budget(policy)
     found = _found_lines(ctx_lines)
@@ -147,7 +153,7 @@ def answer(question: str, s: Settings, history: list[dict] | None = None, scope:
             problem = str(exc)
             break
         except Exception as exc:
-            problem = f"The model could not answer: {pol.scrub(str(exc))[:200] or type(exc).__name__}"
+            problem = connections.plain_words(exc) or f"The model could not answer: {pol.scrub(str(exc))[:200] or type(exc).__name__}"
             break
         text = message_text(resp).strip()
         if text:
@@ -159,7 +165,7 @@ def answer(question: str, s: Settings, history: list[dict] | None = None, scope:
         return {"answer": found, "sources": sources, "graph": graph_view, "mode": "error",
                 "note": f"{problem} Here are the passages that matched instead. Try again, or pick another model in Settings.",
                 "suggestions": _suggest(graph, g)}
-    out = {"answer": text, "sources": sources, "graph": graph_view, "mode": "model", "suggestions": _suggest(graph, g)}
+    out = {"answer": text, "sources": sources, "graph": graph_view, "mode": "model", "via": s.provider, "suggestions": _suggest(graph, g)}
     if withheld:
         out["note"] = f"{withheld} matching source(s) were left out because folder rules keep them away from {s.model}."
     return out

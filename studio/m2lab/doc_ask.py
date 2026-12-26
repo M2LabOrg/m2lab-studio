@@ -17,6 +17,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
+from . import connections
 from . import policy as pol
 from .settings import Settings
 
@@ -119,7 +120,7 @@ def answer_document(question: str, s: Settings, files: list[dict], history: list
     chosen = pick(question, passages)
     sources = [_source(p) for p in chosen]
 
-    policy = pol.load_policy()
+    policy = connections.policy_for(s, pol.load_policy())
     decision = pol.decide(policy, s.provider, s.model, None) if s.agent_enabled else pol.Decision(False, "offline")
     if decision.allowed:
         for f in files:  # folder rules: never send text from a folder kept away from this model
@@ -145,7 +146,7 @@ def answer_document(question: str, s: Settings, files: list[dict], history: list
         found = "Issues already found in this file (for context, not passages to cite):\n" + "\n".join(
             f"- {x.get('severity', '')}: {x.get('title', '')}" for x in findings[:12]) + "\n\n"
     msgs = [HumanMessage(str(h.get("content", ""))[:2000]) if h.get("role") == "user" else AIMessage(str(h.get("content", ""))[:2000])
-            for h in (history or [])[-6:]]
+            for h in connections.told(s, policy, history)[-6:]]
     msgs.append(HumanMessage(DOC_PROMPT.format(names=names, findings=found, question=question,
                                                context=pol.fence(ctx, "passages"))))
     budget = pol.Budget(policy)
@@ -160,7 +161,8 @@ def answer_document(question: str, s: Settings, files: list[dict], history: list
         if not message_text(resp).strip():
             resp = call(12000)
     except Exception as exc:
-        return {"answer": f"The model could not answer ({type(exc).__name__}). Check Settings.", "sources": sources,
+        why = connections.plain_words(exc) or (str(exc) if isinstance(exc, pol.PolicyViolation) else "")
+        return {"answer": why or f"The model could not answer ({type(exc).__name__}). Check Settings.", "sources": sources,
                 "mode": "error"}
     text = message_text(resp).strip()
     if not text:
@@ -168,4 +170,4 @@ def answer_document(question: str, s: Settings, files: list[dict], history: list
         text = "The model returned an empty answer. These passages match best:\n\n" + "\n".join(
             f"- {t[:300]}{'…' if len(t) > 300 else ''} [{i}]" for t, i in flat)
     cited = set(re.findall(r"\[(F\d{1,4}:[A-Z]+\d+)\]", text))
-    return {"answer": text, "sources": [x for x in sources if x["id"] in cited] or sources[:6], "mode": "model"}
+    return {"answer": text, "sources": [x for x in sources if x["id"] in cited] or sources[:6], "mode": "model", "via": s.provider}

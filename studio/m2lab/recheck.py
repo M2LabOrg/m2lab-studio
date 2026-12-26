@@ -72,6 +72,7 @@ def recheck(settings: Settings, policy: dict, finding: dict, passages: dict[str,
             rel_path: str | None = None) -> dict:
     from langchain_core.messages import HumanMessage
 
+    from .ask import message_text
     from .llm import gated_invoke
 
     shown = {**finding, **(finding.get("user_edit") or {})}
@@ -82,4 +83,4 @@ def recheck(settings: Settings, policy: dict, finding: dict, passages: dict[str,
                            passages=text)
     msg = gated_invoke(settings, policy, [HumanMessage(prompt)], purpose="reviewer-recheck", job_id=job_id,
                        rel_path=rel_path, max_tokens=1200, reasoning={"effort": "low"})
-    return parse(str(msg.content))
+    return parse(message_text(msg))

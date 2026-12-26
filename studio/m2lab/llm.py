@@ -23,7 +23,7 @@ from langgraph.errors import GraphBubbleUp
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
-from . import local_models, policy as pol
+from . import connections, local_models, policy as pol
 from .settings import PRODUCT_NAME, Settings
 
 
@@ -40,6 +40,9 @@ def model_timeout_s() -> float:
 def make_model(settings: Settings, policy: dict, max_tokens: int | None = None, reasoning: dict | None = None):
     """``reasoning`` (OpenRouter and Ollama), e.g. {"effort": "low"}: thinking models spend output tokens
     on reasoning first, so a short budget can leave no room for the answer itself."""
+    own = connections.get(settings.provider)
+    if own:
+        return own.model(settings, policy, max_tokens, reasoning)
     max_tokens = max_tokens or int(policy.get("limits", {}).get("max_output_tokens_per_call", 4096))
     if settings.provider == "openrouter":
         from langchain_openrouter import ChatOpenRouter
