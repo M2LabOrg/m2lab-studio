@@ -193,3 +193,21 @@ def test_a_question_about_one_file_uses_it(web, env, other):
     other.model_ = ScriptedModel.make([AIMessage("It is unreadable [F1:T78].")])
     r = web.post("/api/studio/jobs/job-q/ask", headers=H, json={"question": "What does it say?"}).get_json()
     assert r["via"] == "other" and "unreadable" in r["answer"]
+
+
+def test_a_connection_is_enough_to_start(env, other):
+    """Without a saved model, the first-run page must not hide files that a connection reviews."""
+    import sys
+    from pathlib import Path
+
+    flask = pytest.importorskip("flask")
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "client"))
+    import studio_routes
+
+    app = flask.Flask("x")
+    app.register_blueprint(studio_routes.bp)
+    st = app.test_client().get("/api/studio/state").get_json()
+    assert st["setup_done"] and st["answers"] == {"ask": "Other · other-1", "review": "Other · other-1"}
+    connections.remove("other")
+    st = app.test_client().get("/api/studio/state").get_json()
+    assert not st["setup_done"] and st["answers"] == {}

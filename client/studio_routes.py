@@ -319,11 +319,13 @@ def state():
                         "phone_access": phone_access_enabled(), "scan": _scan_state(s)})
     lg = Ledger(s.ledger_db)
     p = pol.load_policy()
-    setup_done = s.settings_file.exists() or bool(os.environ.get("OPENROUTER_API_KEY"))
+    answers = {w: mine.describe_model() for w in ("ask", "review") if (mine := cx.pick(s, w)) is not s}  # a connection of an extension
+    setup_done = s.settings_file.exists() or bool(os.environ.get("OPENROUTER_API_KEY")) or bool(answers)
     return jsonify({
         "product": PRODUCT_NAME,
         "settings": s.public_dict(),
         "setup_done": setup_done,
+        "answers": answers,
         "stats": lg.stats(),
         "graph": GraphStore(s.graph_db).stats(),
         "policy": {"mode": p["mode"], "zdr": p["openrouter"].get("zdr"), "data_collection": p["openrouter"].get("data_collection")},
