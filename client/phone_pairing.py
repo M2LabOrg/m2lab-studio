@@ -86,12 +86,20 @@ class Phones:
             if not match or match[0]["expires"] <= now:
                 self._save(data)
                 return None
-            secret = secrets.token_urlsafe(32)
-            data["devices"] = (data["devices"] + [{
-                "id": secrets.token_hex(6), "hash": _hash(secret), "name": device_name(user_agent),
-                "paired": now, "seen": now,
-            }])[-MAX_PHONES:]
-            self._save(data)
+            return self._add(data, user_agent, now)
+
+    def add(self, user_agent: str = "", now: float | None = None) -> str:
+        """Pair a phone whose owner typed the right code: returns its own secret."""
+        with _lock:
+            return self._add(self._load(), user_agent, time.time() if now is None else now)
+
+    def _add(self, data: dict, user_agent: str, now: float) -> str:
+        secret = secrets.token_urlsafe(32)
+        data["devices"] = (data["devices"] + [{
+            "id": secrets.token_hex(6), "hash": _hash(secret), "name": device_name(user_agent),
+            "paired": now, "seen": now,
+        }])[-MAX_PHONES:]
+        self._save(data)
         return secret
 
     # ── phones ───────────────────────────────────────────────────────────────

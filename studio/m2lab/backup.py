@@ -139,9 +139,16 @@ def create(s: Settings, dest: Path | None = None, include_outputs: bool = True, 
 
 
 def _safe_name(name: str) -> bool:
+    """A place :func:`_sources` could have named. Codes, phone pairings and hidden files never come from a backup."""
     p = PurePosixPath(name)
-    return (bool(name) and not p.is_absolute() and ".." not in p.parts and "\\" not in name
-            and p.parts[0] in {"state", "kb", "policy", "outbox"} and len(p.parts) >= 2)
+    if not name or p.is_absolute() or ".." in p.parts or "\\" in name or len(p.parts) < 2:
+        return False
+    top, second = p.parts[0], p.parts[1].lower()  # a Mac or Windows disk ignores upper and lower case
+    if top == "state":
+        return second not in SKIP_STATE and not p.name.startswith(".")
+    if top == "outbox":
+        return second != BACKUP_DIR and not any(part.startswith(".") for part in p.parts)
+    return top in {"kb", "policy"}
 
 
 def inspect(zip_path: Path) -> dict:

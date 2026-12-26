@@ -214,7 +214,7 @@ def test_explain_with_model_goes_through_gateway(retail_result, monkeypatch, tmp
     monkeypatch.setattr(pol, "audit", lambda entry, policy, path=None: audits.append(entry))
 
     class S:
-        agent_enabled, provider, model = True, "openrouter", "some/model"
+        agent_enabled, provider, model, base_url = True, "openrouter", "some/model", ""
 
     p = pol.load_policy()
     text, why = explain.explain_with_model(r["facts"], S(), p)

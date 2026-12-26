@@ -196,11 +196,11 @@ class DevanAdapter:
         if anthropic_api_key:
             self._extra_env["ANTHROPIC_API_KEY"] = anthropic_api_key
 
-    def _doc_params(self) -> StdioServerParameters:
+    def _doc_params(self, folder: Path) -> StdioServerParameters:
         return _uv_server_params(
             PROJECT_ROOT / "servers" / "document" / "mcp_project",
             "document_server.py",
-            self._extra_env,
+            {**self._extra_env, "DOCUMENT_ROOTS": str(folder)},
         )
 
     def _idx_params(self) -> StdioServerParameters:
@@ -247,7 +247,7 @@ class DevanAdapter:
         t0 = time.perf_counter()
 
         async with AsyncExitStack() as stack:
-            dr, dw = await stack.enter_async_context(stdio_client(self._doc_params()))
+            dr, dw = await stack.enter_async_context(stdio_client(self._doc_params(folder)))
             doc = await stack.enter_async_context(ClientSession(dr, dw))
             await doc.initialize()
 

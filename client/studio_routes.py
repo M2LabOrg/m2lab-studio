@@ -9,7 +9,7 @@ Security
   app (phone access, or bound beyond loopback) every request that does not come
   from this machine needs pairing, and wrong codes are rate limited. A paired phone
   can only scan (PHONE_GET, PHONE_POST); the owner code gives full access.
-* Writes from another website are refused (Origin / Sec-Fetch-Site, see
+* Requests from another website are refused (Origin / Sec-Fetch-Site, see
   access_guard), and Studio writes also need the ``X-M2Lab: 1`` header
   (browsers cannot send custom headers cross-site without CORS, which is off).
 * Uploads: safe file names, type allow-list, size limit, never executed.
@@ -73,8 +73,8 @@ def ledger() -> Ledger:
 
 # ── access control ──────────────────────────────────────────────────────────
 # The checks themselves live in access_guard (stdlib only, tested on their own).
-from access_guard import FailureLimiter, cross_site, host_allowed as _host_allowed  # noqa: E402
-from access_guard import is_local as _is_local, pairing_required, phone_access_enabled  # noqa: E402,F401
+from access_guard import FailureLimiter, cross_site, cross_site_read, host_allowed as _host_allowed  # noqa: E402
+from access_guard import needs_pairing, pairing_required, phone_access_enabled  # noqa: E402,F401
 import phone_pairing as pp  # noqa: E402
 import extensions  # noqa: E402
 
@@ -85,8 +85,11 @@ def _secret_file(name: str, nbytes: int) -> str:
     path = S().state_dir / name
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(secrets.token_hex(nbytes).upper())
-        os.chmod(path, 0o600)
+        try:  # never readable by anyone else, not even for a moment
+            with open(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as fh:
+                fh.write(secrets.token_hex(nbytes).upper())
+        except FileExistsError:
+            pass  # another request made it first
     return path.read_text().strip()
 
 
@@ -110,23 +113,29 @@ def _phones() -> pp.Phones:
     return pp.Phones(S().state_dir)
 
 
-def _level_for(cookie: str | None, remote_addr: str | None, phone_cookie: str | None = None) -> str:
-    """'owner' (this computer), 'phone' (a paired device: the Studio only) or '' (not paired)."""
-    if not pairing_required() or _is_local(remote_addr):
-        return "owner"
-    if _same_secret(cookie, _owner_code()):
-        return "owner"
-    if _same_secret(cookie, _pairing_code()) or (phone_cookie and _phones().check(phone_cookie)):
-        return "phone"
-    return ""
-
-
-def _paired(cookie: str | None) -> bool:
-    return _same_secret(cookie, _pairing_code()) or _same_secret(cookie, _owner_code())
-
-
 def access_level() -> str:
-    return _level_for(request.cookies.get("m2lab_pair"), request.remote_addr, request.cookies.get(pp.COOKIE))
+    """'owner' (this computer), 'phone' (a paired device: scanning only) or '' (not paired)."""
+    if not needs_pairing(request.remote_addr, request.headers):
+        return "owner"
+    if _same_secret(request.cookies.get("m2lab_pair"), _owner_code()):
+        return "owner"
+    phone = request.cookies.get(pp.COOKIE)
+    return "phone" if phone and _phones().check(phone) else ""
+
+
+# The largest request each part of Studio may be sent. Restoring a backup has its own limits (see m2lab.backup).
+MAX_JSON = 10 * 1024 * 1024
+MAX_EXTENSION = 300 * 1024 * 1024
+
+
+def _body_limit(level: str) -> int | None:
+    if request.blueprint != bp.name:
+        return MAX_EXTENSION
+    if request.endpoint == f"{bp.name}.restore_stage":
+        return None
+    if request.mimetype == "multipart/form-data":
+        return S().max_file_mb * 1024 * 1024 * (2 if level == "phone" else 5)
+    return MAX_JSON
 
 
 # A paired phone is a scanner: it can send in pages and receipts, and nothing else. It cannot read
@@ -147,26 +156,31 @@ def _phone_may(path: str, method: str) -> bool:
 
 @bp.before_app_request
 def _guard():
-    if not _host_allowed(request.host):
+    remote = needs_pairing(request.remote_addr, request.headers)
+    if not _host_allowed(request.host, unpaired=not remote):
         return make_response("Unknown host name. Add it to M2LAB_ALLOWED_HOSTS if you use one.", 403)
-    # Reachable from the network (phone access, or bound beyond loopback): every request that is
-    # not from this machine must be paired.
-    if pairing_required() and not _is_local(request.remote_addr):
+    level = "owner"
+    if remote:  # every request that is not from this computer itself must be paired
+        request.max_content_length = MAX_JSON  # until we know who it is
         if request.path.startswith("/pair") or request.path in {"/studio/manifest.webmanifest", "/studio/sw.js", "/favicon.ico"} \
                 or request.path.startswith("/static/studio/"):
             return None
         level = access_level()
         if not level:
+            _owner_code(), _pairing_code()  # the answer names these files, so they must be there
             return make_response(
                 "This M2Lab Studio needs pairing. Open /pair?code=CODE. The code is in Settings → Phone on the "
-                "computer, in the app log, and in outbox/.state/pairing-code.", 401)
+                "computer, in the app log, and in outbox/.state/ (pairing-code for a phone, owner-code for your own "
+                "computer).", 401)
         if level == "phone" and not _phone_may(request.path, request.method):
             if request.path.startswith("/api/"):
                 return make_response(jsonify({"error": PHONE_NOTE, "ok": False}), 403)
             return make_response(PHONE_NOTE + " Open /studio#/scan.", 403)
-    # Cross-site guard for every write: another website must not be able to change anything here.
-    if cross_site(request.method, request.headers, request.host):
+    # Another website must not be able to change anything here, or to use the API from its own pages.
+    if cross_site(request.method, request.headers, request.host) \
+            or (request.path.startswith(("/api/", "/ext/")) and cross_site_read(request.headers)):
         return make_response("Requests from other websites are not allowed.", 403)
+    request.max_content_length = _body_limit(level)
     # CSRF guard for the Studio API
     if request.path.startswith("/api/studio/") and request.method not in {"GET", "HEAD", "OPTIONS"}:
         if request.headers.get("X-M2Lab") != "1":
@@ -176,13 +190,18 @@ def _guard():
 
 @bp.after_app_request
 def _headers(resp):
-    if request.path.startswith(("/studio", "/api/studio/", "/pair")):
-        resp.headers.setdefault("X-Frame-Options", "DENY")
-        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
-        resp.headers.setdefault("Referrer-Policy", "no-referrer")
-        if request.path.startswith("/api/studio/"):
-            resp.headers.setdefault("Cache-Control", "no-store")
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("Referrer-Policy", "no-referrer")
+    resp.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
+    if request.path.startswith("/api/studio/"):
+        resp.headers.setdefault("Cache-Control", "no-store")
     return resp
+
+
+@bp.app_errorhandler(413)
+def _too_large(_exc):
+    return make_response(jsonify({"error": "This is too large to send to Studio.", "ok": False}), 413)
 
 
 def _pair_page(title: str, text: str, status: int):
@@ -196,7 +215,14 @@ def _pair_page(title: str, text: str, status: int):
             f'<p>{escape(text)}</p></body></html>')
     resp = make_response(html, status)
     resp.headers["Content-Type"] = "text/html; charset=utf-8"
+    resp.headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+def _pair_phone(secret: str):
+    resp = redirect("/studio#/scan")
+    resp.set_cookie(pp.COOKIE, secret, max_age=pp.COOKIE_AGE, httponly=True, samesite="Lax")
     return resp
 
 
@@ -213,11 +239,13 @@ def pair():
             return _pair_page("This QR code has expired",
                               "Each QR code works once and only for ten minutes. On the computer, open Settings → Phone "
                               "and press Show a new QR code, then scan it again.", 401)
-        resp = redirect("/studio#/scan")
-        resp.set_cookie(pp.COOKIE, secret, max_age=pp.COOKIE_AGE, httponly=True, samesite="Lax")
-        return resp
+        return _pair_phone(secret)
     code = (request.args.get("code") or "").strip().upper()
-    if not _paired(code):  # the phone code, or the owner code for this computer's own browser
+    if _same_secret(code, _pairing_code()):  # the typed code pairs the phone; it is not itself a way in
+        if access_level() == "phone":
+            return redirect("/studio#/scan")  # paired already
+        return _pair_phone(_phones().add(request.headers.get("User-Agent", "")))
+    if not _same_secret(code, _owner_code()):  # the owner code is for this computer's own browser
         _pair_failures.fail(who)
         return make_response("Wrong pairing code.", 401)
     resp = redirect("/studio")
@@ -226,11 +254,17 @@ def pair():
 
 
 # ── page + PWA ──────────────────────────────────────────────────────────────
+PAGE_CSP = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'; "
+            "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+
+
 @bp.route("/studio")
 @bp.route("/studio/")
 def studio_page():
     ext = extensions.pages() if access_level() == "owner" else []  # extension pages are for the owner only
-    return render_template("studio.html", product=PRODUCT_NAME, asset_v=_asset_version(), ext=ext)
+    resp = make_response(render_template("studio.html", product=PRODUCT_NAME, asset_v=_asset_version(), ext=ext))
+    resp.headers["Content-Security-Policy"] = PAGE_CSP
+    return resp
 
 
 def _asset_version() -> str:
@@ -462,7 +496,7 @@ def test_model():
     if not s.agent_enabled:
         return jsonify({"ok": False, "message": "No model connected yet."})
     p = pol.load_policy()
-    d = pol.decide(p, s.provider, s.model)
+    d = pol.decide(p, s.provider, s.model, base_url=s.base_url)
     if not d.allowed:
         return jsonify({"ok": False, "message": f"Blocked by your policy: {d.reason}"})
     try:
@@ -2025,8 +2059,19 @@ def apply_pending_restore() -> None:
                  done["restored"], done["created"], done["safety_backup"])
 
 
+def _close_state_folder() -> None:
+    """The state folder holds the key, codes and history: only the account that runs Studio may look inside."""
+    folder = S().state_dir
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        os.chmod(folder, 0o700)
+    except OSError as exc:  # some shared disks have no permissions
+        log.warning("Could not make %s private: %s", folder, exc)
+
+
 def register(app) -> None:
     app.register_blueprint(bp)
+    _close_state_folder()
     extensions.load(app, _owner_only, S)  # only those named in M2LAB_EXTENSIONS; see extensions.py
     if os.environ.get("FLASK_DEBUG", "0") != "1" or os.environ.get("WERKZEUG_RUN_MAIN") == "true":
         apply_pending_restore()

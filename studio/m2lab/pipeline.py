@@ -265,8 +265,8 @@ class Pipeline:
         if not self.s.agent_enabled and self.model is None:
             self.ledger.event(job_id, "mode", "Offline mode: rules only. Connect a model in Settings for the full agent.", {})
             return {"mode": "offline", "mode_label": "Offline (rules only)"}
-        decision = pol.decide(policy, self.s.provider, self.s.model, state.get("rel_root"))
-        if decision.allowed and self._params(state, "agent").get("local_only") and self.s.provider in pol.CLOUD_PROVIDERS:
+        decision = pol.decide(policy, self.s.provider, self.s.model, state.get("rel_root"), self.s.base_url)
+        if decision.allowed and self._params(state, "agent").get("local_only") and not pol.runs_here(self.s.provider, self.s.model, self.s.base_url):
             decision = pol.Decision(allowed=False, reason="This recipe keeps files on this computer, and the model is a cloud model",
                                     rule="recipe:local_only")
         if not decision.allowed and self.model is None:
@@ -288,13 +288,7 @@ class Pipeline:
         params = self._params(state, "agent")
         ctx.instructions = params.get("instructions", "")
         if (self.s.use_document_mcp or "document" in params.get("tools", [])) and mcp_bridge.available("document"):
-            import asyncio
-
-            try:
-                extra_tools = asyncio.run(mcp_bridge.aload_tools(
-                    ["document"], self.s, allow={"extract_pdf_tables", "analyze_pdf_structure", "extract_word_tables"}))
-            except Exception:
-                extra_tools = []
+            extra_tools = mcp_bridge.document_tools(files, self.s)
         try:
             result = run_agent(ctx, self.s, policy, Path(state["job_dir"]) / "workspace", state.get("rel_root"),
                                model=self.model, extra_tools=extra_tools)
@@ -484,7 +478,7 @@ class Pipeline:
             return {"forecasts": {}}
         self.ledger.set_status(job_id, "forecasting", "Backtesting and forecasting")
         policy = pol.load_policy()
-        use_model = self.s.agent_enabled and pol.decide(policy, self.s.provider, self.s.model, state.get("rel_root")).allowed
+        use_model = self.s.agent_enabled and pol.decide(policy, self.s.provider, self.s.model, state.get("rel_root"), self.s.base_url).allowed
         findings = list(state.get("findings", []))
         by_id = {f["file_id"]: f for f in state["files"]}
         out = {}

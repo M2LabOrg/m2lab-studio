@@ -55,8 +55,8 @@ def test_own_pages_and_scripts_can_still_write(web):
     assert web.post("/api/other", headers=same).status_code == 200
     assert web.post("/api/other").status_code == 200  # curl or a script on this computer
     assert web.post("/api/studio/setup", json={"provider": "none"}, headers={**H, **same}).status_code == 200
-    # reads are never blocked (a cross-site page cannot read the answer anyway)
-    assert web.get("/api/studio/state", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 200
+    assert web.get("/api/studio/state", headers={"Sec-Fetch-Site": "same-origin"}).status_code == 200
+    assert web.get("/api/studio/state").status_code == 200
 
 
 def test_studio_write_from_other_site_refused_even_with_header(web):
@@ -93,13 +93,14 @@ def test_bound_to_all_interfaces_needs_pairing(web, monkeypatch):
     assert web.get("/api/studio/state").status_code == 200  # this computer
     code = web.get("/api/studio/pairing").get_json()["code"]
     assert code
-    web.set_cookie("m2lab_pair", code)
+    assert web.get(f"/pair?code={code}", environ_base=LAN).status_code == 302
     assert web.get("/api/studio/state", environ_base=LAN).status_code == 200
 
 
 def test_localhost_only_needs_no_pairing(web, monkeypatch):
-    assert web.get("/api/studio/state", environ_base=LAN).status_code == 200  # HOST unset: 127.0.0.1
-    monkeypatch.setenv("HOST", "127.0.0.1")
+    assert web.get("/api/studio/state").status_code == 200
+    assert web.get("/api/studio/state", environ_base=LAN).status_code == 401  # whatever the settings say it listens on
+    monkeypatch.setenv("M2LAB_PUBLISHED_ON", "127.0.0.1")
     assert web.get("/api/studio/state", environ_base=BRIDGE).status_code == 200
 
 

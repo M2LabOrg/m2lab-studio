@@ -3,18 +3,20 @@
 Stdlib only, so the checks can be tested without the agent runtime.
 
 * Host header: only localhost, IP literals, ``*.local`` or names in
-  ``M2LAB_ALLOWED_HOSTS`` (defeats DNS rebinding).
-* Cross-site writes: a browser request that changes something must come from
-  this app's own pages. Browsers say where a request comes from (``Origin``,
-  ``Sec-Fetch-Site``); a request another website starts is refused.
-* Pairing: needed for every client that is not this computer whenever the app
-  can be reached from the network (phone access on, or bound beyond loopback).
+  ``M2LAB_ALLOWED_HOSTS`` (defeats DNS rebinding). For a client that needs no
+  pairing, the only ``*.local`` name is this computer's own.
+* Cross-site requests: a browser request that changes something, or reads the
+  API, must come from this app's own pages. Browsers say where a request comes
+  from (``Origin``, ``Sec-Fetch-Site``); one another website starts is refused.
+* Pairing: needed for every client that is not this computer. A request that a
+  proxy passed on is never this computer, whatever address it arrives from.
 """
 
 from __future__ import annotations
 
 import ipaddress
 import os
+import socket
 import threading
 import time
 from urllib.parse import urlsplit
@@ -23,11 +25,24 @@ _LOCAL_NAMES = {"localhost", "127.0.0.1", "::1", "[::1]"}
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 
-def host_allowed(host: str) -> bool:
-    """Defeat DNS rebinding: only localhost, IP literals, *.local or names you allow."""
+# A proxy (Tailscale Serve, nginx, a tunnel) connects from this computer and adds one of these to say who really asks.
+_PASSED_ON = ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-Ip", "Via",
+              "Cf-Connecting-Ip", "Tailscale-User-Login")
+
+
+def _own_name(name: str) -> bool:
+    return name.removesuffix(".local") == socket.gethostname().lower().removesuffix(".local")
+
+
+def host_allowed(host: str, unpaired: bool = False) -> bool:
+    """Defeat DNS rebinding: only localhost, IP literals, *.local or names you allow.
+
+    Any device on a network can answer to a ``.local`` name. That is harmless for a client that has to be
+    paired (its cookie belongs to the real name), so ``unpaired`` clients get this computer's own name only.
+    """
     name = (host or "").rsplit(":", 1)[0] if not (host or "").startswith("[") else host.split("]")[0] + "]"
     name = name.lower()
-    if name in _LOCAL_NAMES or name.endswith(".local"):
+    if name in _LOCAL_NAMES or (name.endswith(".local") and (not unpaired or _own_name(name))):
         return True
     try:
         ipaddress.ip_address(name.strip("[]"))
@@ -77,6 +92,24 @@ def pairing_required() -> bool:
     return phone_access_enabled() or exposed_beyond_loopback()
 
 
+def passed_on(headers) -> bool:
+    """Did a proxy pass this request on for somebody else?"""
+    return any(headers.get(h) for h in _PASSED_ON)
+
+
+def needs_pairing(remote_addr: str | None, headers) -> bool:
+    """Is this client anyone but the person at this computer?
+
+    Docker is the one case where this computer's own browser has another address: when the port is published on
+    this computer alone (``M2LAB_PUBLISHED_ON``), nobody else can be behind that address.
+    """
+    if passed_on(headers):
+        return True
+    if is_local(remote_addr):
+        return False
+    return pairing_required() or not os.environ.get("M2LAB_PUBLISHED_ON", "").strip()
+
+
 def _allowed_origins() -> set[str]:
     return {o.strip().rstrip("/").lower() for o in os.environ.get("CORS_ALLOWED_ORIGINS", "").split(",") if o.strip()}
 
@@ -105,6 +138,16 @@ def cross_site(method: str, headers, host: str) -> bool:
     except ValueError:
         return True
     return netloc.lower() != (host or "").lower()
+
+
+def cross_site_read(headers) -> bool:
+    """True when a page of another website, or another app on this computer, reads the API behind the person's back.
+
+    A link the person clicks is let through: the other page cannot see what it opens.
+    """
+    if (headers.get("Sec-Fetch-Site") or "").lower() not in {"cross-site", "same-site"}:
+        return False
+    return not (headers.get("Sec-Fetch-Mode") == "navigate" and headers.get("Sec-Fetch-Dest") == "document")
 
 
 class FailureLimiter:

@@ -17,6 +17,8 @@ Extraction engines:
 import json
 import os
 import csv
+import functools
+import inspect
 import io
 import re
 import hashlib
@@ -113,10 +115,8 @@ mcp = FastMCP("document-mcp")
 # Prevents path traversal attacks and enforces MCP Roots-style access boundaries.
 
 _ALLOWED_DIRS: list[str] = [EXCEL_DIR, PDF_DIR, WORD_DIR, OUTPUT_DIR, CSV_DIR, TEXT_DIR]
-
-# Docker volume mount roots — any path under these is safe because the host
-# filesystem is already mounted read-only by docker-compose.
-_DOCKER_MOUNT_ROOTS: list[str] = ["/host/home", "/host/volumes"]
+# The app that starts this server can name the files or folders of the work in hand (separated like PATH).
+_ALLOWED_DIRS += [p for p in os.environ.get("DOCUMENT_ROOTS", "").split(os.pathsep) if p]
 
 
 def _validate_path(path: str) -> str:
@@ -127,11 +127,6 @@ def _validate_path(path: str) -> str:
     """
     resolved = os.path.realpath(os.path.abspath(path))
 
-    # Allow any path under the Docker read-only volume mounts.
-    for mount in _DOCKER_MOUNT_ROOTS:
-        if resolved.startswith(mount + os.sep) or resolved == mount:
-            return resolved
-
     for allowed in _ALLOWED_DIRS:
         allowed_resolved = os.path.realpath(os.path.abspath(allowed))
         if resolved.startswith(allowed_resolved + os.sep) or resolved == allowed_resolved:
@@ -140,7 +135,7 @@ def _validate_path(path: str) -> str:
         f"Access denied: path is outside allowed directories.\n"
         f"  Requested: {resolved}\n"
         f"  Allowed:   {_ALLOWED_DIRS}\n"
-        f"Tip: set EXCEL_DIR / PDF_DIR / WORD_DIR / DOC_OUTPUT_DIR / CSV_DIR / TEXT_DIR env vars to include your files."
+        f"Tip: set EXCEL_DIR / PDF_DIR / WORD_DIR / DOC_OUTPUT_DIR / CSV_DIR / TEXT_DIR, or DOCUMENT_ROOTS, env vars to include your files."
     )
 
 
@@ -148,6 +143,27 @@ def _validate_path(path: str) -> str:
 
 _docling_converter: Optional["DocumentConverter"] = None
 _opensearch_client: Optional["OpenSearch"] = None
+
+
+_PATH_ARGUMENTS = ("file_path", "directory", "output_dir")
+
+
+def document_tool(fn):
+    """An MCP tool whose path arguments, for reading and for writing, are checked before it runs."""
+    signature = inspect.signature(fn)
+
+    @functools.wraps(fn)
+    def checked(*args, **kwargs):
+        call = signature.bind(*args, **kwargs)
+        try:
+            for name in _PATH_ARGUMENTS:
+                if call.arguments.get(name):
+                    call.arguments[name] = _validate_path(call.arguments[name])
+        except ValueError as e:
+            return json.dumps({"error": str(e)}, indent=2)
+        return fn(*call.args, **call.kwargs)
+
+    return mcp.tool()(checked)
 
 
 def _get_docling_converter() -> "DocumentConverter":
@@ -412,7 +428,7 @@ def _heading_level(paragraph) -> Optional[int]:
 
 # ─── Excel MCP Tools ─────────────────────────────────────────────────────────
 
-@mcp.tool()
+@document_tool
 def list_excel_files(directory: Optional[str] = None) -> str:
     """
     List all Excel files (.xlsx, .xls, .xlsm) in the specified directory.
@@ -439,7 +455,7 @@ def list_excel_files(directory: Optional[str] = None) -> str:
     return json.dumps({"directory": search_dir, "file_count": len(files), "files": files}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def extract_excel_content(file_path: str, sheet_name: Optional[str] = None) -> str:
     """
     Extract content from an Excel file using docling.
@@ -481,7 +497,7 @@ def extract_excel_content(file_path: str, sheet_name: Optional[str] = None) -> s
         return json.dumps({"error": f"Failed to extract content: {str(e)}", "file_path": file_path}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def query_excel_data(file_path: str, query: str) -> str:
     """
     Query specific information from an Excel file.
@@ -520,7 +536,7 @@ def query_excel_data(file_path: str, query: str) -> str:
         return json.dumps({"error": f"Failed to query data: {str(e)}", "file_path": file_path, "query": query}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def get_excel_summary(file_path: str) -> str:
     """
     Get a summary of an Excel file's structure and content.
@@ -554,7 +570,7 @@ def get_excel_summary(file_path: str) -> str:
         return json.dumps({"error": f"Failed to generate summary: {str(e)}", "file_path": file_path}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def convert_excel_to_csv(file_path: str, output_dir: Optional[str] = None) -> str:
     """
     Convert Excel file sheets to CSV format.
@@ -589,7 +605,7 @@ def convert_excel_to_csv(file_path: str, output_dir: Optional[str] = None) -> st
         return json.dumps({"error": f"Failed to convert to CSV: {str(e)}", "file_path": file_path}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def convert_excel_to_json(file_path: str, output_dir: Optional[str] = None, include_metadata: bool = True) -> str:
     """
     Convert Excel file sheets to JSON format.
@@ -647,7 +663,7 @@ def convert_excel_to_json(file_path: str, output_dir: Optional[str] = None, incl
         return json.dumps({"error": f"Failed to convert to JSON: {str(e)}", "file_path": file_path}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def extract_excel_rows(
     file_path: str,
     sheet_name: Optional[str] = None,
@@ -699,7 +715,7 @@ def extract_excel_rows(
         return json.dumps({"error": f"Failed to extract rows: {str(e)}", "file_path": file_path}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def chunk_excel_content(file_path: str, chunk_size: int = 1000) -> str:
     """
     Chunk Excel content using docling's HierarchicalChunker for LLM context windows or embeddings.
@@ -739,7 +755,7 @@ def chunk_excel_content(file_path: str, chunk_size: int = 1000) -> str:
         return json.dumps({"error": f"Failed to chunk content: {str(e)}", "file_path": file_path}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def index_excel_in_opensearch(file_path: str, index_name: Optional[str] = None, chunk_size: int = 1000) -> str:
     """
     Index an Excel file into OpenSearch for fast searching of large datasets.
@@ -797,7 +813,7 @@ def index_excel_in_opensearch(file_path: str, index_name: Optional[str] = None, 
         return json.dumps({"error": f"Failed to index in OpenSearch: {str(e)}", "file_path": file_path}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def search_excel_opensearch(query: str, index_name: Optional[str] = None, size: int = 10, file_path: Optional[str] = None) -> str:
     """
     Search indexed Excel data in OpenSearch using full-text search.
@@ -839,7 +855,7 @@ def search_excel_opensearch(query: str, index_name: Optional[str] = None, size: 
         return json.dumps({"error": f"Search failed: {str(e)}", "query": query, "index_name": index_name}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def list_opensearch_indices() -> str:
     """
     List all OpenSearch indices created for Excel files.
@@ -860,7 +876,7 @@ def list_opensearch_indices() -> str:
         return json.dumps({"error": f"Failed to list indices: {str(e)}"}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def smart_analyze_excel(file_path: str) -> str:
     """
     Intelligently analyze an Excel file, detecting all tables, text blocks,
@@ -887,7 +903,7 @@ def smart_analyze_excel(file_path: str) -> str:
         return json.dumps({"error": f"Failed to analyze file: {str(e)}", "file_path": file_path}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def smart_extract_tables(file_path: str, sheet_name: Optional[str] = None, table_index: Optional[int] = None, output_format: str = "json") -> str:
     """
     Extract tables from an Excel file using intelligent table detection.
@@ -935,7 +951,7 @@ def smart_extract_tables(file_path: str, sheet_name: Optional[str] = None, table
         return json.dumps({"error": f"Failed to extract tables: {str(e)}", "file_path": file_path}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def smart_extract_text(file_path: str, sheet_name: Optional[str] = None) -> str:
     """
     Extract standalone text blocks from an Excel file (instructions, notes, titles, labels)
@@ -965,7 +981,7 @@ def smart_extract_text(file_path: str, sheet_name: Optional[str] = None) -> str:
         return json.dumps({"error": f"Failed to extract text: {str(e)}", "file_path": file_path}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def smart_export_all(file_path: str, output_dir: Optional[str] = None, formats: Optional[str] = None) -> str:
     """
     Export all detected tables from an Excel file to multiple formats.
@@ -1054,7 +1070,7 @@ def smart_export_all(file_path: str, output_dir: Optional[str] = None, formats: 
         return json.dumps({"error": f"Failed to export: {str(e)}", "file_path": file_path}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def smart_get_sheet_overview(file_path: str, sheet_name: str) -> str:
     """
     Get a detailed spatial overview of a specific Excel sheet.
@@ -1097,7 +1113,7 @@ def smart_get_sheet_overview(file_path: str, sheet_name: str) -> str:
         return json.dumps({"error": f"Failed to get sheet overview: {str(e)}", "file_path": file_path}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def smart_table_to_format(file_path: str, sheet_name: str, table_index: int, output_format: str = "csv") -> str:
     """
     Convert a specific detected Excel table to a chosen format inline (no file written).
@@ -1145,7 +1161,7 @@ def smart_table_to_format(file_path: str, sheet_name: str, table_index: int, out
 
 # ─── PDF MCP Tools ────────────────────────────────────────────────────────────
 
-@mcp.tool()
+@document_tool
 def list_pdf_files(directory: Optional[str] = None) -> str:
     """
     List all PDF files in the specified directory with metadata.
@@ -1182,7 +1198,7 @@ def list_pdf_files(directory: Optional[str] = None) -> str:
     return json.dumps({"directory": os.path.abspath(search_dir), "file_count": len(files), "total_size_mb": round(sum(f.get("size_mb", 0) for f in files), 2), "total_pages": sum(f.get("pages", 0) or 0 for f in files), "engine": "docling", "files": files}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def extract_pdf(file_path: str, engine: str = "auto", page_range: Optional[str] = None, use_ai_ocr: bool = False) -> str:
     """
     Extract content from a PDF file as clean Markdown with per-page metadata.
@@ -1233,7 +1249,7 @@ def extract_pdf(file_path: str, engine: str = "auto", page_range: Optional[str] 
         return json.dumps({"error": f"Extraction failed: {str(e)}", "file_path": file_path}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def extract_pdf_tables(file_path: str, page_range: Optional[str] = None) -> str:
     """
     Extract only tables from a PDF file as Markdown tables.
@@ -1281,7 +1297,7 @@ def extract_pdf_tables(file_path: str, page_range: Optional[str] = None) -> str:
         return json.dumps({"error": f"Table extraction failed: {str(e)}"}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def extract_pdf_figures(file_path: str, page_range: Optional[str] = None) -> str:
     """
     Extract figure/image metadata from a PDF file.
@@ -1326,7 +1342,7 @@ def extract_pdf_figures(file_path: str, page_range: Optional[str] = None) -> str
         return json.dumps({"error": f"Figure extraction failed: {str(e)}"}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def chunk_pdf_for_rag(
     file_path: str,
     strategy: str = "tokens",
@@ -1374,7 +1390,7 @@ def chunk_pdf_for_rag(
     return json.dumps({"file_path": file_path, "file_name": os.path.basename(file_path), "doc_id": doc_id, "engine": extraction.get("engine"), "strategy": strategy, "total_pages": extraction.get("total_pages"), "total_words": extraction.get("total_words"), "total_tables": extraction.get("total_tables"), "total_figures": extraction.get("total_figures"), "chunk_count": len(chunks), "chunks": chunks}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def batch_extract_pdfs(directory: Optional[str] = None, engine: str = "auto", output_format: str = "markdown") -> str:
     """
     Batch extract all PDFs in a directory.
@@ -1427,7 +1443,7 @@ def batch_extract_pdfs(directory: Optional[str] = None, engine: str = "auto", ou
     return json.dumps({"directory": os.path.abspath(search_dir), "output_directory": os.path.abspath(out_dir), "total_files": len(pdf_files), "succeeded": len(succeeded), "failed": len(failed), "total_pages": sum(r.get("pages", 0) or 0 for r in succeeded), "total_words": sum(r.get("words", 0) or 0 for r in succeeded), "total_time_seconds": total_elapsed, "results": results}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def analyze_pdf_structure(file_path: str) -> str:
     """
     Analyze a PDF's structure without full extraction.
@@ -1458,7 +1474,7 @@ def analyze_pdf_structure(file_path: str) -> str:
         return json.dumps({"error": f"Analysis failed: {str(e)}"}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def describe_pdf_figures(file_path: str, page_range: Optional[str] = None, max_figures: int = 10) -> str:
     """
     Extract figures/charts from a PDF and describe their content using Claude vision AI.
@@ -1539,7 +1555,7 @@ def describe_pdf_figures(file_path: str, page_range: Optional[str] = None, max_f
 
 # ─── Word MCP Tools ───────────────────────────────────────────────────────────
 
-@mcp.tool()
+@document_tool
 def list_word_files(directory: Optional[str] = None) -> str:
     """
     List all Word files (.docx, .doc) in the specified directory.
@@ -1566,7 +1582,7 @@ def list_word_files(directory: Optional[str] = None) -> str:
     return json.dumps({"directory": search_dir, "file_count": len(files), "note": ".doc files require conversion to .docx for full extraction", "files": files}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def extract_word_content(file_path: str) -> str:
     """
     Extract full content from a Word (.docx) file including paragraphs, tables,
@@ -1652,7 +1668,7 @@ def extract_word_content(file_path: str) -> str:
         return json.dumps({"error": f"Failed to extract Word content: {str(e)}", "file_path": file_path}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def get_word_summary(file_path: str) -> str:
     """
     Get a structural summary of a Word (.docx) file without returning full content.
@@ -1710,7 +1726,7 @@ def get_word_summary(file_path: str) -> str:
         return json.dumps({"error": f"Failed to summarize Word document: {str(e)}", "file_path": file_path}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def word_to_markdown(file_path: str) -> str:
     """
     Convert a Word (.docx) file to Markdown format.
@@ -1791,7 +1807,7 @@ def word_to_markdown(file_path: str) -> str:
         return json.dumps({"error": f"Failed to convert Word to Markdown: {str(e)}", "file_path": file_path}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def extract_word_tables(file_path: str) -> str:
     """
     Extract all tables from a Word (.docx) file.
@@ -1835,7 +1851,7 @@ def extract_word_tables(file_path: str) -> str:
         return json.dumps({"error": f"Failed to extract Word tables: {str(e)}", "file_path": file_path}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def word_to_text(file_path: str) -> str:
     """
     Extract plain text from a Word (.docx) file, preserving paragraph structure.
@@ -1873,7 +1889,7 @@ def word_to_text(file_path: str) -> str:
 # ─── Arrow / Parquet Compute Tools ────────────────────────────────────────────
 
 
-@mcp.tool()
+@document_tool
 def read_parquet(file_path: str, columns: Optional[str] = None, row_limit: Optional[int] = None) -> str:
     """
     Read a Parquet file and return its contents as JSON.
@@ -1915,7 +1931,7 @@ def read_parquet(file_path: str, columns: Optional[str] = None, row_limit: Optio
         return json.dumps({"error": f"Failed to read Parquet: {str(e)}", "file_path": file_path}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def parquet_schema(file_path: str) -> str:
     """
     Get the schema (column names and types) of a Parquet file without reading data.
@@ -1947,7 +1963,7 @@ def parquet_schema(file_path: str) -> str:
         return json.dumps({"error": f"Failed to read schema: {str(e)}", "file_path": file_path}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def query_parquet(file_path: str, columns: Optional[str] = None, filter_expr: Optional[str] = None,
                   sort_by: Optional[str] = None, sort_descending: bool = False, row_limit: Optional[int] = None) -> str:
     """
@@ -2014,7 +2030,7 @@ def query_parquet(file_path: str, columns: Optional[str] = None, filter_expr: Op
         return json.dumps({"error": f"Query failed: {str(e)}", "file_path": file_path}, indent=2)
 
 
-@mcp.tool()
+@document_tool
 def aggregate_parquet(file_path: str, group_by: Optional[str] = None,
                       aggregations: str = "count") -> str:
     """
@@ -2144,7 +2160,7 @@ def _compute_agg(column: "pa.ChunkedArray", func: str):
 # ─── CSV Tools ────────────────────────────────────────────────────────────────
 
 
-@mcp.tool()
+@document_tool
 def list_csv_files(directory: Optional[str] = None) -> str:
     """List all CSV files in the configured CSV directory (or a custom path).
 
@@ -2173,7 +2189,7 @@ def list_csv_files(directory: Optional[str] = None) -> str:
         return json.dumps({"error": str(exc)})
 
 
-@mcp.tool()
+@document_tool
 def read_csv(
     file_path: str,
     row_limit: Optional[int] = None,
@@ -2218,7 +2234,7 @@ def read_csv(
         return json.dumps({"error": str(exc), "file_path": file_path})
 
 
-@mcp.tool()
+@document_tool
 def chunk_csv_for_rag(
     file_path: str,
     rows_per_chunk: int = 50,
@@ -2296,7 +2312,7 @@ def chunk_csv_for_rag(
 # ─── Plain-text / Markdown Tools ──────────────────────────────────────────────
 
 
-@mcp.tool()
+@document_tool
 def list_text_files(directory: Optional[str] = None) -> str:
     """List .txt and .md files in the configured text directory (or a custom path).
 
@@ -2328,7 +2344,7 @@ def list_text_files(directory: Optional[str] = None) -> str:
         return json.dumps({"error": str(exc)})
 
 
-@mcp.tool()
+@document_tool
 def read_text_file(file_path: str) -> str:
     """Read a plain-text or Markdown file and return its content.
 
@@ -2358,7 +2374,7 @@ def read_text_file(file_path: str) -> str:
         return json.dumps({"error": str(exc), "file_path": file_path})
 
 
-@mcp.tool()
+@document_tool
 def chunk_text_for_rag(
     file_path: str,
     chunk_size: int = 512,
@@ -2457,7 +2473,7 @@ def chunk_text_for_rag(
     }, indent=2, ensure_ascii=False)
 
 
-@mcp.tool()
+@document_tool
 def get_document_status() -> str:
     """
     Get the status of all available document processing engines and capabilities.
