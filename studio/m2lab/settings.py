@@ -21,6 +21,8 @@ import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from . import connections
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # One place for the product name, so a rename is a one-line change.
@@ -128,11 +130,14 @@ class Settings:
             return bool(self.api_key)
         if self.provider in {"ollama", "openai-compatible"}:
             return bool(self.base_url and self.model)
-        return False
+        return connections.get(self.provider) is not None and bool(self.api_key and self.model)
 
     def describe_model(self) -> str:
         if not self.agent_enabled:
             return "Offline mode (no model connected)"
+        own = connections.get(self.provider)
+        if own:
+            return own.label(self)
         label = {"openrouter": "OpenRouter", "ollama": "Ollama", "openai-compatible": "OpenAI-compatible"}
         eyes = f" · eyes: {self.vision_model}" if self.vision_model and self.vision_model != self.model else ""
         how = {"parallel": " · parallel subagents", "swarm": " · swarm"}.get(self.agent_mode, "")

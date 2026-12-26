@@ -13,6 +13,7 @@ import re
 from dataclasses import replace
 from pathlib import Path
 
+from . import connections
 from .settings import Settings
 
 # Rough size of one call, for the estimate shown before a look. A ~1280 px page picture is about
@@ -51,6 +52,9 @@ def separate_eyes(settings: Settings) -> bool:
 
 def model_price(settings: Settings, model_id: str) -> tuple[float | None, float | None]:
     """$ per million tokens in and out, from the cached OpenRouter list."""
+    own = connections.get(settings.provider)
+    if own:
+        return own.price(model_id) or (None, None)
     if settings.provider != "openrouter":
         return 0.0, 0.0
     from .models import list_models
@@ -103,6 +107,7 @@ def describe_pages(eyes: Settings, policy: dict, images: list[tuple[str, str, by
     """Ask the eyes model about each (label, mime, bytes) picture. Failures are skipped, never raised."""
     from langchain_core.messages import HumanMessage
 
+    from .ask import message_text
     from .llm import gated_invoke
 
     out = []
@@ -112,7 +117,7 @@ def describe_pages(eyes: Settings, policy: dict, images: list[tuple[str, str, by
         try:
             msg = gated_invoke(eyes, policy, [HumanMessage([{"type": "text", "text": DESCRIBE}, image_block(raw, mime)])],
                                purpose="eyes-describe", job_id=job_id, rel_path=rel_path, budget=budget, max_tokens=900)
-            text = str(msg.content).strip()
+            text = message_text(msg).strip()
         except Exception as exc:  # the text reading goes on without this picture
             if on_event:
                 on_event("eyes", f"Eyes could not look at {label}: {type(exc).__name__}", {})
@@ -158,10 +163,11 @@ def look_again(eyes: Settings, policy: dict, page_jpeg: bytes, finding: dict, pa
                job_id: str = "", rel_path: str | None = None) -> dict:
     from langchain_core.messages import HumanMessage
 
+    from .ask import message_text
     from .llm import gated_invoke
 
     prompt = LOOK.format(title=finding.get("title", "")[:300], detail=(finding.get("detail") or "")[:1500],
                          passages="\n".join(f"[{k}] {v[:1500]}" for k, v in passages.items()) or "(none)")
     msg = gated_invoke(eyes, policy, [HumanMessage([{"type": "text", "text": prompt}, image_block(page_jpeg, "image/jpeg")])],
                        purpose="eyes-look-again", job_id=job_id, rel_path=rel_path, max_tokens=2000)
-    return parse_look(str(msg.content), set(passages))
+    return parse_look(message_text(msg), set(passages))

@@ -196,6 +196,7 @@ def explain_with_model(facts: list[dict], settings, policy: dict, job_id: str = 
 
     if not settings.agent_enabled:
         return None, "no model connected"
+    from ..ask import message_text
     from ..llm import gated_invoke
 
     body = "\n".join(f"[{f['id']}] {f['text']}" for f in facts)
@@ -206,7 +207,7 @@ def explain_with_model(facts: list[dict], settings, policy: dict, job_id: str = 
         return None, f"blocked by policy: {exc}"
     except Exception as exc:
         return None, f"model error: {type(exc).__name__}"
-    text = str(getattr(msg, "content", "") or "").strip()[:2000]
+    text = message_text(msg).strip()[:2000]
     ok, why = validate_rewrite(text, facts)
     if on_event:
         on_event("explain", "Model explanation " + ("accepted" if ok else f"rejected ({why})"), {})

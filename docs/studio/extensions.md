@@ -23,10 +23,19 @@ In the browser, the script registers its view before Studio draws the page:
 ```js
 (window.M2LabExt = window.M2LabExt || []).push((studio) => {
   studio.registerView("my-page", (route) => { studio.main.innerHTML = "<h1>Hello</h1>"; });
+  // optional: a section of its own in Settings, below Model. #/settings?open=my-page goes to it
+  studio.registerSettings("my-page", "My page", (box) => { box.innerHTML = "<div class='card'>Hello</div>"; });
 });
 ```
 
 The handle also gives `api`, `h` (escape), `md`, `toast`, `ago`, `$`, `$$` and `main`.
 The page keeps Studio's strict content policy: no inline scripts, styles or handlers.
+
+## Another way to reach a model
+
+An extension can also add a connection to a model that Studio does not know. `m2lab.connections.add(...)` takes an object
+that says which work it does ("ask" for questions about files, "review" for files in the inbox) and builds the model.
+See `studio/m2lab/connections.py` for its parts. Its calls pass the same gateway as every other call: folder rules,
+redaction, the budget and the audit log. Nothing uses a connection unless the extension offers it and the person chose it.
 
 An extension that fails to load is logged and skipped; Studio still starts.

@@ -16,7 +16,10 @@ In the browser the extension's script adds its view with::
 
     (window.M2LabExt = window.M2LabExt || []).push((studio) => {
       studio.registerView("twin", (route) => { studio.main.innerHTML = "..."; });
+      studio.registerSettings("twin", "Twin", (box) => { box.textContent = "..."; });  // a section in Settings
     });
+
+An extension can also add another way to reach a model: see ``m2lab/connections.py``.
 
 Stdlib + Flask only.
 """
