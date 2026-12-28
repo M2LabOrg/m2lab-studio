@@ -1,6 +1,7 @@
-# MCP Design & Deploy
+# M2Lab Studio
 
-A framework for designing, developing, and deploying MCP (Model Context Protocol) servers with a web-based client UI.
+A local web app where an AI agent reads, checks and links the files you drop in, built on LangGraph, Deep Agents and
+MCP (Model Context Protocol) servers.
 
 ## Project Structure
 
@@ -36,7 +37,7 @@ m2lab studio
 ## Conventions
 
 - MCP servers use FastMCP (mcp >= 1.27, < 2: mcp 2.x drops mcp.server.fastmcp)
-- Python 3.10+ required
+- Python 3.11+ required
 - Package manager: `uv`
 - Each server has its own `pyproject.toml` and `uv.lock` in `mcp_project/`
-- Design system: "Zen Design System" (Japanese minimalist)
+- Interface: plain JavaScript and CSS, no build step; colours and fonts come from the tokens in `client/static/studio/studio.css`

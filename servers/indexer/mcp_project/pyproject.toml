@@ -1,7 +1,7 @@
 [project]
 name = "indexer"
 version = "0.1.0"
-description = "SQLite-backed chunk indexer with citation-aware Q&A — DEVAN MCP server"
+description = "SQLite-backed chunk indexer with citation-aware Q&A — M2Lab Studio MCP server"
 requires-python = ">=3.10"
 dependencies = [
     "mcp>=1.27.0,<2",

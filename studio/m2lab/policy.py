@@ -274,7 +274,7 @@ def _guardrail_module():
     if not path.exists():
         return None
     try:
-        spec = importlib.util.spec_from_file_location("devan_guardrail_patterns", path)
+        spec = importlib.util.spec_from_file_location("m2lab_guardrail_patterns", path)
         mod = importlib.util.module_from_spec(spec)
         assert spec and spec.loader
         spec.loader.exec_module(mod)
