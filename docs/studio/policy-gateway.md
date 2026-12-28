@@ -49,7 +49,9 @@ hidden, tokens, approximate cost, and whether the call was blocked.
 ## Monthly spend and cap
 
 The small ring at the bottom of the sidebar fills as this month's AI spend nears
-your cap, and Studio shows a short notice at 50%, 75% and 100%. Click it, or open
+your cap, and Studio shows a short notice at 50%, 75% and 100%. It is there while the
+model in Settings can cost money, and gone with a local model, no AI, or a policy that
+keeps calls on this computer. Click it, or open
 **Settings → Spending**, to see the numbers and set a cap. All figures are
 approximate.
 

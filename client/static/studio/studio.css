@@ -85,8 +85,21 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .ring circle { fill: none; stroke-width: 3.2; }
 .ring .track { stroke: var(--line); }
 .ring .fill { stroke: var(--accent-mark); stroke-linecap: round; transition: stroke-dasharray .6s ease; }
-.ring.l75 .fill { stroke: var(--warm); }
-.ring.l100 .fill { stroke: var(--crit); }
+.ring .fill.s1 { stroke: var(--sage); }
+.ring .fill.s2 { stroke: var(--muted); }
+.ring .fill.l75 { stroke: var(--warm); }
+.ring .fill.l100 { stroke: var(--crit); }
+/* more than one spend: a circle for each, and its name beside the same colour */
+.spend-link:has(.spend-rows) { gap: 9px; margin-right: 0; padding-right: 2px; }
+.spend-link:has(.spend-rows) .ring { width: 30px; height: 30px; }
+.spend-rows { flex: 1; min-width: 0; display: grid; gap: 1px; font-size: 12px; line-height: 1.45; }
+.spend-rows > span { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.spend-rows b { margin-left: auto; font-weight: 550; color: var(--ink); font-variant-numeric: tabular-nums; }
+.spend-rows i { flex: none; width: 6px; height: 6px; border-radius: 99px; background: var(--accent-mark); }
+.spend-rows .s1 { background: var(--sage); }
+.spend-rows .s2 { background: var(--muted); }
+.spend-rows .l75 { background: var(--warm); }
+.spend-rows .l100 { background: var(--crit); }
 .ring.big { width: 64px; height: 64px; }
 .ring.big circle { stroke-width: 3; }
 .spend-head { display: flex; align-items: center; gap: 16px; }
@@ -1234,8 +1247,8 @@ details.more > .stack { margin-top: 14px; }
 .theme-flip { position: relative; width: 28px; height: 28px; margin-left: 10px; border: 1px solid var(--line); background: var(--panel); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04); }
 .theme-flip::before { content: ""; position: absolute; left: -10px; top: 4px; bottom: 4px; width: 1px; background: var(--line); }
 .theme-flip svg { width: 15px; height: 15px; }
-[data-menu="folded"] .theme-flip { margin-left: 0; }
-[data-menu="folded"] .theme-flip::before { display: none; }
+[data-menu="folded"] .theme-flip, .spend-link[hidden] + .theme-flip { margin-left: 0; }
+[data-menu="folded"] .theme-flip::before, .spend-link[hidden] + .theme-flip::before { display: none; }
 .theme-flip:hover, .theme-flip:focus-visible { border-color: var(--ink-2); }
 /* Graph header: title, then the look and the project on the right; one calm search bar below */
 .g-head { flex-wrap: wrap; gap: 10px; }

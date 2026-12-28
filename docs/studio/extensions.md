@@ -35,7 +35,8 @@ The page keeps Studio's strict content policy: no inline scripts, styles or hand
 
 An extension can also add a connection to a model that Studio does not know. `m2lab.connections.add(...)` takes an object
 that says which work it does ("ask" for questions about files, "review" for files in the inbox) and builds the model.
-See `studio/m2lab/connections.py` for its parts. Its calls pass the same gateway as every other call: folder rules,
+See `studio/m2lab/connections.py` for its parts. If it keeps count of its own spending, the ring in the menu shows that too, beside
+Studio's own; after a change, its page can call `studio.refreshSpend()`. Its calls pass the same gateway as every other call: folder rules,
 redaction, the budget and the audit log. Nothing uses a connection unless the extension offers it and the person chose it.
 
 An extension that fails to load is logged and skipped; Studio still starts.

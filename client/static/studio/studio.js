@@ -122,42 +122,60 @@
 
   // ── spend ring: this month's approximate AI spend against the cap ─────────
   const cash = (v) => v == null ? "–" : `$${v < 10 ? v.toFixed(2) : v.toFixed(0)}`;
-  function ring(pct, big = false) {
-    const r = 15.9, c = 2 * Math.PI * r;
-    const p = Math.max(0, Math.min(pct || 0, 100));
-    const lv = pct >= 100 ? " l100" : pct >= 75 ? " l75" : "";
-    return `<svg class="ring${big ? " big" : ""}${lv}" viewBox="0 0 36 36" aria-hidden="true"><circle class="track" cx="18" cy="18" r="${r}"/>`
-      + `<circle class="fill" cx="18" cy="18" r="${r}" stroke-dasharray="${(p / 100 * c).toFixed(2)} ${c.toFixed(2)}"${p ? "" : ' opacity="0"'}/></svg>`;
+  const near = (pct) => pct >= 100 ? " l100" : pct >= 75 ? " l75" : "";
+  // one circle for each figure, the first outermost
+  function ring(pcts, big = false) {
+    const one = (pct, i) => {
+      const r = 15.9 - i * 5.3, c = 2 * Math.PI * r, p = Math.max(0, Math.min(pct || 0, 100));
+      return `<circle class="track" cx="18" cy="18" r="${r}"/><circle class="fill s${i}${near(pct)}" cx="18" cy="18" r="${r}" stroke-dasharray="${(p / 100 * c).toFixed(2)} ${c.toFixed(2)}"${p ? "" : ' opacity="0"'}/>`;
+    };
+    return `<svg class="ring${big ? " big" : ""}" viewBox="0 0 36 36" aria-hidden="true">${pcts.slice(0, 3).map(one).join("")}</svg>`;
   }
   function spendWords(sp) {
     if (!sp.cap) return `About ${cash(sp.spent)} spent this month. No monthly cap is set.`;
     return `About ${cash(sp.spent)} of your ${cash(sp.cap)} monthly cap (${Math.round(sp.pct)}%).`;
+  }
+  const otherWords = (o) => `About ${cash(o.spent)}${o.cap ? ` of your ${cash(o.cap)} limit (${Math.round(o.pct)}%)` : " spent"}${o.renews ? `, renews ${o.renews}` : ""}.`;
+  // what can cost money now: the model in Settings, and any connection an extension added. Each has its own limit
+  function spendRows(sp) {
+    const own = { id: "", name: sp.provider === "openrouter" ? "OpenRouter" : "Studio", spent: sp.spent, cap: sp.cap, pct: sp.pct, level: sp.level, period: sp.month,
+      words: spendWords(sp), under: "this month, approx.", href: "#/settings?spend=1" };
+    return [...(sp.active ? [own] : []), ...(sp.others || []).map((o) => ({ ...o, period: o.renews, words: otherWords(o),
+      under: `${o.name}, approx.`, href: o.open ? `#/settings?open=${enc(o.open)}` : own.href }))];
   }
   const SPEND_NOTES = {
     50: "Heads up: you've used about half of this month's AI budget.",
     75: "You've used about 75% of this month's AI budget.",
     100: "You've reached this month's AI budget. You can raise the cap in Settings.",
   };
+  const spendNote = (x) => !x.id ? SPEND_NOTES[x.level]
+    : x.level === 100 ? `You've reached your ${x.name} limit. You can change it in Settings.` : `You've used about ${x.level === 50 ? "half" : "75%"} of your ${x.name} limit.`;
+  // a gentle notice once per level per month (kept in this browser)
+  function noteSpend(x) {
+    const key = `m2lab.spend.noticed${x.id ? `.${x.id}` : ""}`;
+    let seen = "";
+    try { seen = localStorage.getItem(key) || ""; } catch (e) { /* private mode */ }
+    const [m, lvl] = seen.split(":");
+    if (!x.level || x.level <= (m === x.period ? +lvl || 0 : 0)) return "";
+    try { localStorage.setItem(key, `${x.period}:${x.level}`); } catch (e) { /* private mode */ }
+    return spendNote(x);
+  }
   function drawSpend(sp) {
     app.spend = sp;
     const link = $("#spend-link");
     if (!link) return;
-    const show = sp && (sp.cap || sp.spent > 0) && sp.provider !== "none";
-    link.hidden = !show;
-    if (!show) return;
-    link.innerHTML = `${ring(sp.pct)}<span>${sp.cap ? `${cash(sp.spent)} of ${cash(sp.cap)}` : `${cash(sp.spent)} spent`}<small>this month, approx.</small></span>`;
-    link.setAttribute("aria-label", `${spendWords(sp)} Open spending settings.`);
-    link.title = spendWords(sp);
-    // a gentle notice once per level per month (kept in this browser)
-    const key = "m2lab.spend.noticed";
-    let seen = "";
-    try { seen = localStorage.getItem(key) || ""; } catch (e) { /* private mode */ }
-    const [m, lvl] = seen.split(":");
-    const prev = m === sp.month ? +lvl || 0 : 0;
-    if (sp.level && sp.level > prev) {
-      setTimeout(() => toast(SPEND_NOTES[sp.level], 6000), 600);
-      try { localStorage.setItem(key, `${sp.month}:${sp.level}`); } catch (e) { /* private mode */ }
-    }
+    const rows = spendRows(sp), [x] = rows;
+    link.hidden = !rows.length;
+    if (!x) return;
+    const words = rows.length === 1 ? x.words : rows.map((r) => `${r.name}: ${r.words}`).join("\n");
+    link.innerHTML = ring(rows.map((r) => r.pct)) + (rows.length === 1
+      ? `<span>${x.cap ? `${cash(x.spent)} of ${cash(x.cap)}` : `${cash(x.spent)} spent`}<small>${h(x.under)}</small></span>`
+      : `<span class="spend-rows">${rows.map((r, i) => `<span><i class="s${i}${near(r.pct)}"></i>${h(r.name)}<b>${cash(r.spent)}</b></span>`).join("")}</span>`);
+    link.href = rows.length === 1 ? x.href : "#/settings?spend=1";
+    link.setAttribute("aria-label", `${words} Open spending settings.`);
+    link.title = words;
+    const notes = rows.map(noteSpend).filter(Boolean);
+    if (notes.length) setTimeout(() => toast(notes.join(" "), 6000), 600);
   }
   async function refreshSpend(opts = "") {
     if (isPhone()) return null;
@@ -267,6 +285,7 @@
   });
   function bootExtensions() {
     const studio = { api, h, md, enc, toast, announce, ago, $, $$, main,
+      refreshSpend: () => refreshSpend(),  // after a change to what a connection may spend
       registerView(name, fn) { if (/^[a-z][a-z0-9-]{0,30}$/.test(name) && typeof fn === "function") extViews[name] = fn; },
       // a section of its own in Settings, below Model; #/settings?open=<name> goes to it
       registerSettings(name, title, fn) { if (/^[a-z][a-z0-9-]{0,30}$/.test(name) && typeof fn === "function") extSettings.push({ name, title, fn }); } };
@@ -5037,6 +5056,7 @@
       try {
         const r = await api("/setup", { method: "POST", body: collectProvider(provider) });
         await loadState();
+        drawSpendCard();
         $(".model-now strong").textContent = app.state.settings.model_label || "No AI";
         if (r.settings && $("#model") && r.settings.model && provider === "openrouter") $("#model").dataset.id = r.settings.model;
         if (!r.settings || !r.settings.agent_enabled) { mres(provider === "none" ? "✓ Saved. No AI is used." : "Saved, but the model is not complete yet.", provider === "none" ? "ok" : "err"); return; }
@@ -5076,7 +5096,7 @@
       np.folders = [...other, ...list("#p-local").map((m) => ({ match: m, local_only: true })), ...list("#p-nollm").map((m) => ({ match: m, block_llm: true }))];
       np.limits.max_calls_per_job = +$("#p-calls").value; np.limits.max_input_tokens_per_job = +$("#p-tok").value;
       if (app.spend) { np.limits.monthly_budget_usd = app.spend.cap_source === "studio" ? app.spend.cap : 0; np.limits.stop_at_monthly_cap = app.spend.stop_at_cap; }
-      try { await api("/policy", { method: "POST", body: { policy: np } }); toast("Policy saved."); } catch (e) { toast(e.message); }
+      try { await api("/policy", { method: "POST", body: { policy: np } }); toast("Policy saved."); refreshSpend(); } catch (e) { toast(e.message); }
     });
     const audit = await api("/audit?limit=50").catch(() => []);
     $("#audit").innerHTML = audit.length
@@ -5094,16 +5114,17 @@
     const source = sp.spent_source === "openrouter"
       ? "From OpenRouter for this key, so it includes any other app that uses the same key."
       : `Counted by Studio from its own AI calls${sp.openrouter_note ? `. ${sp.openrouter_note.replace(/\.$/, "")}` : ""}.`;
+    const more = (sp.others || []).map((o) => `<p class="small muted"><strong>${h(o.name)}</strong>: ${h(otherWords(o))} This is apart from the cap here.${o.open ? ` <a href="#/settings?open=${enc(o.open)}">Change the limit</a>` : ""}</p>`).join("");
     const own = sp.cap_source === "studio" ? sp.cap : "";
     box.innerHTML = `
-      <div class="spend-head">${ring(sp.pct, true)}<div><p class="spend-amt">${sp.cap ? `${cash(sp.spent)} of ${cash(sp.cap)}` : `${cash(sp.spent)} spent`}</p>
+      <div class="spend-head">${ring([sp.pct], true)}<div><p class="spend-amt">${sp.cap ? `${cash(sp.spent)} of ${cash(sp.cap)}` : `${cash(sp.spent)} spent`}</p>
         <p class="small muted">${h(spendWords(sp))} Figures are approximate.</p></div></div>
       <p class="small muted">${h(source)}${sp.spent_source === "openrouter" && sp.studio_spent ? ` Studio's own calls: about ${cash(sp.studio_spent)}.` : ""}</p>
       ${or && or.limit ? `<p class="small muted">OpenRouter limit on this key: ${cash(or.limit)}${or.limit_reset ? ` (resets ${h(or.limit_reset)})` : ""}${or.limit_remaining != null ? `, about ${cash(or.limit_remaining)} left` : ""}.</p>` : ""}
       <label class="field small">Monthly cap in dollars (0 for none)<input type="number" id="cap" min="0" max="100000" step="0.5" inputmode="decimal" value="${h(own)}" placeholder="${or && or.limit ? `${or.limit} (your OpenRouter limit)` : "e.g. 4"}"></label>
       <label class="small"><input type="checkbox" id="cap-stop"${sp.stop_at_cap ? " checked" : ""}> Pause AI calls when the cap is reached</label>
       <p class="small muted">You get a short notice at 50%, 75% and 100% of the cap. With no cap here, your OpenRouter key's monthly limit is used if it has one.</p>
-      <div class="row"><button class="btn primary" id="cap-save" type="button">Save cap</button><button class="btn ghost" id="cap-refresh" type="button">Check again</button></div>`;
+      <div class="row"><button class="btn primary" id="cap-save" type="button">Save cap</button><button class="btn ghost" id="cap-refresh" type="button">Check again</button></div>${more}`;
     $("#cap-save").addEventListener("click", async () => {
       const v = $("#cap").value.trim();
       try {

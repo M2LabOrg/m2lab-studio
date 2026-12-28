@@ -166,3 +166,51 @@ def test_spend_api_save_cap_and_key_stays_hidden(web):
     d = web.post("/api/studio/spend", headers=H, json={"cap": 4, "stop_at_cap": False}).get_json()
     assert d["cap"] == 4 and d["cap_source"] == "studio" and d["stop_at_cap"] is False
     assert pol.load_policy()["limits"]["monthly_budget_usd"] == 4
+
+
+# ── what the ring shows ──
+class Other:
+    provider = "other"
+
+    def __init__(self, said):
+        self.said = said
+
+    def spending(self, settings, policy):
+        if isinstance(self.said, Exception):
+            raise self.said
+        return self.said
+
+
+@pytest.fixture()
+def other():
+    from m2lab import connections
+
+    yield lambda said: connections.add(Other(said))
+    connections.remove("other")
+
+
+def test_the_ring_is_there_only_while_the_model_can_cost_money(tmp_path, env):
+    def active(policy=None, **kw):
+        return spend.summary(_settings(**kw), policy or pol.load_policy(), tmp_path / "a.jsonl", fetch=lambda k: _key_answer())["active"]
+
+    assert active() and not active(key="") and not active(provider="none", key="") and not active(provider="ollama", model="qwen3:8b")
+    for mode in ("local-only", "offline"):
+        assert not active(pol.load_policy() | {"mode": mode})
+
+
+def test_a_connection_shows_its_own_spend_apart_from_the_cap(tmp_path, env, other):
+    p = pol.load_policy()
+    p["limits"]["monthly_budget_usd"] = 4
+    audit = tmp_path / "a.jsonl"
+    before = spend.summary(_settings(), p, audit, fetch=lambda k: _key_answer())
+    assert before["others"] == []
+    other({"name": "Other", "spent": 60, "cap": 80, "renews": "5 January", "open": "other"})
+    after = spend.summary(_settings(), p, audit, fetch=lambda k: _key_answer())
+    assert after["others"] == [{"id": "other", "name": "Other", "spent": 60.0, "cap": 80.0, "pct": 75.0, "level": 75, "renews": "5 January", "open": "other"}]
+    assert {**after, "others": []} == before and spend.cap_reached(_settings(), p, audit) is None
+
+
+@pytest.mark.parametrize("said", [None, RuntimeError("broken"), "nonsense"])
+def test_a_connection_not_in_use_or_broken_is_left_out(tmp_path, env, other, said):
+    other(said)
+    assert spend.summary(_settings(), pol.load_policy(), tmp_path / "a.jsonl", fetch=lambda k: _key_answer())["others"] == []

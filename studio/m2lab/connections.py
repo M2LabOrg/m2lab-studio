@@ -12,6 +12,8 @@ A connection is an object with these parts::
     model(settings, policy, max_tokens, reasoning)     # a LangChain chat model
     price(model) -> (in, out) | None                   # dollars per million tokens, for the estimates shown first
     label(settings) -> str                             # what people read, such as "Name · model"
+    spending(settings, policy) -> dict | None          # optional: what it spent, for the ring in the menu. None: not in use
+        # {"name", "spent", "cap", "renews": "5 January", "open": the name of its section in Settings}, in dollars
 
 Its calls still pass the gateway: folder rules, redaction, the budget and the audit log. ``rel_path`` is the file's
 place in the inbox, or None for a question about every file.
@@ -62,6 +64,20 @@ def policy_for(settings: Settings, policy: dict) -> dict:
     """Studio's policy, as it applies to the connection these settings belong to."""
     c = get(settings.provider)
     return c.policy(settings, policy) if c else policy
+
+
+def spending(settings: Settings, policy: dict) -> list[tuple[str, dict]]:
+    """(provider, what it spent) for each connection that is in use and keeps count."""
+    out = []
+    for c in list(_added.values()):
+        try:
+            d = c.spending(settings, policy) if hasattr(c, "spending") else None
+        except Exception as exc:  # a broken extension must not hide Studio's own spend
+            log.error("Connection %s did not say what it spent: %s", c.provider, type(exc).__name__)
+            continue
+        if isinstance(d, dict):
+            out.append((c.provider, d))
+    return out
 
 
 def told(settings: Settings, policy: dict, history: list[dict] | None) -> list[dict]:
