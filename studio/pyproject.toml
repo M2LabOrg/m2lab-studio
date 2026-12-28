@@ -1,6 +1,6 @@
 [project]
 name = "m2lab-studio"
-version = "0.1.0"
+version = "0.2.0"
 description = "M2Lab Studio inbox: drop any file into a watched folder and a LangGraph + Deep Agents pipeline extracts, reviews, links and indexes it."
 readme = "README.md"
 requires-python = ">=3.11"
