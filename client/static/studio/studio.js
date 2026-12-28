@@ -190,6 +190,25 @@
       box.append(a);
     }
   }
+  /* narrow windows: the bar at the bottom holds the everyday pages, More holds the rest (extension pages too) */
+  function toggleMore(open) {
+    const btn = $("#nav-more"), menu = $("#more-menu");
+    if (!btn || !menu) return;
+    if (open) {
+      menu.replaceChildren(...$$(".rail > .nav.desk, #ext-nav .nav").map((a) => { const c = a.cloneNode(true); c.classList.remove("desk"); return c; }));
+    }
+    menu.hidden = !open;
+    btn.setAttribute("aria-expanded", String(open));
+    if (open) $("a", menu)?.focus();
+  }
+  const moreOpen = () => $("#nav-more")?.getAttribute("aria-expanded") === "true";
+  document.addEventListener("click", (e) => {
+    if (e.target.closest("#nav-more")) toggleMore(!moreOpen());
+    else if (moreOpen()) toggleMore(false);  // a page was picked, or the person tapped elsewhere
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && moreOpen()) { toggleMore(false); $("#nav-more").focus(); }
+  });
   function bootExtensions() {
     const studio = { api, h, md, enc, toast, announce, ago, $, $$, main,
       registerView(name, fn) { if (/^[a-z][a-z0-9-]{0,30}$/.test(name) && typeof fn === "function") extViews[name] = fn; },
