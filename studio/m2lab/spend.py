@@ -26,6 +26,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
+from . import connections
+
 KEY_URL = "https://openrouter.ai/api/v1/key"
 LOOKUP_TTL = 120          # seconds a good OpenRouter answer is reused
 FAIL_TTL = 60             # seconds before a failed lookup is tried again
@@ -164,6 +166,28 @@ def level_for(pct: float | None) -> int:
     return next((lv for lv in LEVELS if pct >= lv), 0)
 
 
+def _active(settings, policy: dict) -> bool:
+    """Is the model in Settings one that can cost money now? Not without a key, not on this computer, and not when the policy forbids it."""
+    from . import policy as pol
+
+    base = getattr(settings, "base_url", "") or ""
+    if not getattr(settings, "agent_enabled", bool(settings.api_key)) or pol.runs_here(settings.provider, settings.model, base):
+        return False
+    return pol.decide(policy, settings.provider, settings.model, None, base).allowed
+
+
+def others(settings, policy: dict) -> list[dict]:
+    """What the connections an extension added have spent, each against its own limit. It is only shown: none of it counts
+    toward Studio's cap, and none of the cap applies to it."""
+    out = []
+    for provider, d in connections.spending(settings, policy):
+        spent, cap = _num(d.get("spent")) or 0.0, _num(d.get("cap")) or None
+        pct = round(min(spent / cap * 100, 999), 1) if cap else None
+        out.append({"id": provider, "name": str(d.get("name") or provider)[:20], "spent": spent, "cap": cap, "pct": pct, "level": level_for(pct),
+                    "renews": str(d.get("renews") or "")[:30], "open": str(d.get("open") or "")[:31]})
+    return out
+
+
 def summary(settings, policy: dict, audit_path: Path, fetch: Callable[[str], dict] | None = None,
             refresh: bool = False) -> dict:
     lim = policy.get("limits", {})
@@ -173,6 +197,7 @@ def summary(settings, policy: dict, audit_path: Path, fetch: Callable[[str], dic
         "month": month_key(), "studio_spent": studio, "cap": own_cap, "cap_source": "studio" if own_cap else None,
         "stop_at_cap": bool(lim.get("stop_at_monthly_cap", True)), "openrouter": None, "openrouter_note": "",
         "spent": studio, "spent_source": "studio", "provider": settings.provider,
+        "active": _active(settings, policy), "others": others(settings, policy),
     }
     if settings.provider != "openrouter":
         out["openrouter_note"] = "Your model runs on this computer, so there is nothing to pay." if settings.provider == "ollama" else ""
