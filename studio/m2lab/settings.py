@@ -43,7 +43,7 @@ ALLOWED_EXTENSIONS = {
     # images (scans, photos of drawings, screenshots)
     ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp", ".bmp",
     # office
-    ".xlsx", ".xlsm", ".ods", ".csv", ".tsv", ".docx",
+    ".xlsx", ".xlsm", ".ods", ".csv", ".tsv", ".docx", ".odt",
     # text-like
     ".txt", ".md", ".json", ".xml", ".yaml", ".yml", ".ini", ".cfg", ".log",
     ".step", ".stp", ".iges", ".igs",

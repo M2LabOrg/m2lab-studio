@@ -96,7 +96,7 @@ def _until(ready, seconds: int, proc, log: Path):
     raise AssertionError(f"Studio was not ready ({why}):\n{log.read_text()[-3000:]}")
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="package")  # not session: an open Playwright breaks later tests that use asyncio.run
 def browser():
     try:
         from playwright.sync_api import Error, sync_playwright

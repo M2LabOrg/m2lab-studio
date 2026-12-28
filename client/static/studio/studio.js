@@ -884,7 +884,7 @@
           <div class="drop" id="drop">
             <svg class="drop-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 14v5h14v-5"/></svg>
             <div class="big">Drop files or a folder</div>
-            <div class="muted small">PDF, DXF, images, Excel, ODS, CSV, Word, text · up to ${h(app.state.settings.max_file_mb)} MB each</div>
+            <div class="muted small">PDF, DXF, images, Excel, ODS, CSV, Word, ODT, text · up to ${h(app.state.settings.max_file_mb)} MB each</div>
             <div class="actions">
               <label class="btn primary">Choose files<input type="file" id="pick" multiple accept="${h(exts)}" class="sr-only"></label>
               <a class="btn" href="#/scan">Scan receipts or pages</a>
@@ -996,7 +996,7 @@
   const docTitle = (name, title) => docParts(name, title).title;
   const fileMetaTitle = (f) => {
     const t = String((f && f.metadata && f.metadata.Title) || "").trim();
-    return t.length >= 4 && t.length <= 160 && !/\.(pdf|docx?|tex|dvi|xlsx?|ods)$|^untitled|^microsoft word/i.test(t) ? t : "";
+    return t.length >= 4 && t.length <= 160 && !/\.(pdf|docx?|odt|tex|dvi|xlsx?|ods)$|^untitled|^microsoft word/i.test(t) ? t : "";
   };
   const jobDoc = (job, result) => {
     const files = (result && result.files) || [];
@@ -1017,7 +1017,7 @@
   }
 
   const askable = (j) => j.status === "done";
-  const EXT_TINT = { pdf: "pdf", dxf: "cad", dwg: "cad", xlsx: "sheet", xls: "sheet", ods: "sheet", csv: "sheet", docx: "doc", doc: "doc", txt: "doc", md: "doc", jpg: "img", jpeg: "img", png: "img", webp: "img", heic: "img" };
+  const EXT_TINT = { pdf: "pdf", dxf: "cad", dwg: "cad", xlsx: "sheet", xls: "sheet", ods: "sheet", csv: "sheet", docx: "doc", odt: "doc", doc: "doc", txt: "doc", md: "doc", jpg: "img", jpeg: "img", png: "img", webp: "img", heic: "img" };
   /* first page as a little sheet of paper, or a tile with the file type when there is no picture */
   function docThumb(j) {
     const ext = (/\.([a-z0-9]{1,5})$/i.exec(j.name || "") || [, ""])[1].toLowerCase();
@@ -3655,7 +3655,7 @@
     try { r = await api(`/projects/${enc(pr.id)}/dashboard`); } catch (e) { toast(e.message); return; }
     const usd = (v) => (v == null ? "unknown" : v < 0.01 ? "under 1 cent" : `~$${v.toFixed(2)}`);
     const cost = r.price || {}, sp = r.spend || {}, rel = r.related || {};
-    const KIND = { drawing: "drawing", pdf: "PDF", word: "Word file", spreadsheet: "spreadsheet", csv: "CSV", text: "text file" };
+    const KIND = { drawing: "drawing", pdf: "PDF", word: "text document", spreadsheet: "spreadsheet", csv: "CSV", text: "text file" };
     const kindLine = (f) => [KIND[f.kind] || f.kind, f.pages ? `${f.pages} page${f.pages > 1 ? "s" : ""}` : "", f.rows ? `${f.rows.toLocaleString()} rows` : "", f.series.length ? "time series" : ""].filter(Boolean).join(" · ");
     const groups = rel.groups || [];
     const showGroups = ["separate", "mostly"].includes(rel.verdict) && groups.length > 1;

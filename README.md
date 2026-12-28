@@ -39,7 +39,7 @@ Stuck? See [the install guide](docs/studio/install.md).
 
 | | |
 |---|---|
-| **Any file** | PDF, DXF drawings, images, Excel/ODS/CSV, Word, text. The agent works out what each file is and follows the right playbook. Engineering drawings are one use case; data in general is the point. |
+| **Any file** | PDF, DXF drawings, images, Excel/ODS/CSV, Word/ODT, text. The agent works out what each file is and follows the right playbook. Engineering drawings are one use case; data in general is the point. |
 | **Extraction first** | Title blocks, dimensions and tolerances, BOMs, revision tables, notes, tables. Every value keeps a pointer to where it came from. Exported to Excel, JSON and a cited report. |
 | **Review agent** | Flags missing information, inconsistencies (drawing vs BOM, title block vs revision table, a new file vs history) and standards issues. Every finding cites its evidence; uncited claims are rejected. |
 | **You stay in control** | When something looks wrong, the job pauses (LangGraph interrupt). Approve, correct or reject; nothing is published before you decide. Paused jobs survive restarts. |
@@ -163,8 +163,17 @@ Studio calls these MCP servers, which live in this repository. Each is an indepe
 | [`graph`](servers/graph/) | Read-only knowledge graph: search, where-used, revisions | — |
 | [`document`](servers/document/) | Extract and reason over documents | PDF, Word, Excel, PowerPoint, HTML |
 
+For example, the document server, with [uv](https://docs.astral.sh/uv/) installed and the full path to your own copy:
+
 ```json
-{ "mcpServers": { "m2lab-document": { "command": "python", "args": ["-m", "mcp_project.server"] } } }
+{
+  "mcpServers": {
+    "m2lab-document": {
+      "command": "uv",
+      "args": ["run", "--directory", "/full/path/to/m2lab-studio/servers/document/mcp_project", "document_server.py"]
+    }
+  }
+}
 ```
 
 To ask about your own projects and see what waits for review from Claude Desktop, use Studio's read-only
