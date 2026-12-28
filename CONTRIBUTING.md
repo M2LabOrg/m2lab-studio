@@ -27,6 +27,14 @@ uv sync
 uv run <server_name>.py
 ```
 
+## Your first contribution
+
+Look for issues labelled **good first issue**. Each one says what to change, where the code is and how to check it.
+Comment on the issue before you start, so two people don't do the same work. No issue fits? A clearer sentence in the
+docs, or a small file that Studio reads wrongly (with nothing private in it), is just as useful.
+
+Everyone taking part agrees to the [Code of Conduct](CODE_OF_CONDUCT.md).
+
 ## Running the Studio
 
 ```bash
@@ -75,7 +83,7 @@ has reviewed and approved it. Nothing is merged automatically, Dependabot update
 ## Code Style
 
 - Python: follow PEP 8; use `uv` for dependency management.
-- MCP servers: use [FastMCP](https://github.com/jlowin/fastmcp) (`mcp >= 1.26.0`).
+- MCP servers: use [FastMCP](https://github.com/jlowin/fastmcp) (`mcp >= 1.27, < 2`).
 - Commit messages: short imperative summary (`add`, `fix`, `update`), not past tense.
 
 ## Licence
@@ -84,4 +92,4 @@ By submitting a pull request you agree that your contribution will be licensed u
 
 ## Questions
 
-Open a GitHub Discussion or file an issue — we are happy to help.
+Open an issue and choose **Question**. We are happy to help.

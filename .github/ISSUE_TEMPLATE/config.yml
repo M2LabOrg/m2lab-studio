@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/M2LabOrg/m2lab-studio/security/policy
+    about: Please report vulnerabilities privately, never in a public issue.
+  - name: Installing Studio
+    url: https://github.com/M2LabOrg/m2lab-studio/blob/main/docs/studio/install.md
+    about: The install guide covers the most common problems on a Mac and with Docker.

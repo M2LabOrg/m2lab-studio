@@ -1,0 +1,53 @@
+name: Something doesn't work
+description: Studio crashed, read a file wrongly, or did something you didn't expect.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for telling us. **This page is public**: please leave out private documents, names, keys and pairing codes.
+        For a security problem, use the [private report](https://github.com/M2LabOrg/m2lab-studio/security/policy) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it too?
+      placeholder: |
+        1. Open Inbox
+        2. Drop in a PDF drawing
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How do you run Studio?
+      options:
+        - Without Docker (make demo-local or make run-local)
+        - With Docker (make demo or make studio)
+        - Another way
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Computer and browser
+      placeholder: macOS 15 on Apple silicon, Safari
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: AI model, if one was involved
+      placeholder: DeepSeek V4.1 Flash through OpenRouter, a local model, or No AI
+  - type: textarea
+    id: log
+    attributes:
+      label: Error message or log
+      description: Check it for private text before you paste it.
+      render: text

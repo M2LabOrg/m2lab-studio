@@ -1,6 +1,6 @@
 # Indexer MCP Server
 
-SQLite-backed unified session index for DEVAN. Stores extracted chunks from any file type and answers grounded Q&A questions with citations to the source file and page/sheet.
+SQLite-backed unified session index for M2Lab Studio. Stores extracted chunks from any file type and answers grounded Q&A questions with citations to the source file and page/sheet.
 
 ## What it does
 

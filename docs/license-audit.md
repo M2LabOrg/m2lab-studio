@@ -2,7 +2,7 @@
 
 > Last updated: 2026-04-19. Re-run before each public release.
 >
-> Purpose: verify every dependency is compatible with the project's Apache 2.0 licence before publishing to `m2laborg/devan`.
+> Purpose: verify every dependency is compatible with the project's Apache 2.0 licence before publishing to `M2LabOrg/m2lab-studio`.
 
 ---
 
