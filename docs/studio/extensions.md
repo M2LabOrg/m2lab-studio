@@ -25,10 +25,13 @@ In the browser, the script registers its view before Studio draws the page:
   studio.registerView("my-page", (route) => { studio.main.innerHTML = "<h1>Hello</h1>"; });
   // optional: a section of its own in Settings, below Model. #/settings?open=my-page goes to it
   studio.registerSettings("my-page", "My page", (box) => { box.innerHTML = "<div class='card'>Hello</div>"; });
+  // optional: a line about a project, on its page and beside its chats. Leave the box empty to show nothing
+  // (and registerProjectOption(label, hint, async (project) => {}) adds a tick box to the New project window)
+  studio.registerProject((box, project) => { box.textContent = `A note about ${project.name}`; });
 });
 ```
 
-The handle also gives `api`, `h` (escape), `md`, `toast`, `ago`, `$`, `$$` and `main`.
+The handle also gives `api`, `h` (escape), `md`, `toast`, `ago`, `$`, `$$`, `main` and `modelName`.
 The page keeps Studio's strict content policy: no inline scripts, styles or handlers.
 
 ## Another way to reach a model
