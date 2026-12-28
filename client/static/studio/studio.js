@@ -247,7 +247,7 @@
   }
 
   // ── extensions: owner-only pages added by packages named in M2LAB_EXTENSIONS ──
-  const extViews = {}, extSettings = [];
+  const extViews = {}, extSettings = [], extProjects = [], extAsks = [];
   function drawExtNav() {
     const box = $("#ext-nav");
     if (!box) return;
@@ -288,10 +288,24 @@
       refreshSpend: () => refreshSpend(),  // after a change to what a connection may spend
       registerView(name, fn) { if (/^[a-z][a-z0-9-]{0,30}$/.test(name) && typeof fn === "function") extViews[name] = fn; },
       // a section of its own in Settings, below Model; #/settings?open=<name> goes to it
-      registerSettings(name, title, fn) { if (/^[a-z][a-z0-9-]{0,30}$/.test(name) && typeof fn === "function") extSettings.push({ name, title, fn }); } };
+      registerSettings(name, title, fn) { if (/^[a-z][a-z0-9-]{0,30}$/.test(name) && typeof fn === "function") extSettings.push({ name, title, fn }); },
+      // a line of its own about one project, on the project's page and beside its chats
+      registerProject(fn) { if (typeof fn === "function") extProjects.push(fn); },
+      // a tick box in the New project window; fn(project) runs when it is ticked, before anything can be put in the project
+      registerProjectOption(label, hint, fn) { if (typeof fn === "function") extAsks.push({ label, hint, fn }); }, modelName: (id) => modelName(id) };
     for (const init of window.M2LabExt || []) {
       try { init(studio); } catch (e) { console.error("Studio extension failed", e); }
     }
+  }
+
+  // what extensions say about a project: one element each, and nothing at all when they have nothing to say
+  function drawProjectNotes(box, p) {
+    if (!box || p.builtin) return;
+    extProjects.forEach(async (fn) => {
+      const el = document.createElement("div");
+      box.append(el);
+      try { await fn(el, p); } catch (e) { console.error("Studio extension failed", e); }
+    });
   }
 
   async function render() {
@@ -3136,10 +3150,14 @@
   }
   /* Start a project: ask for a name, make its folder, switch to it. Resolves to the project, or null. */
   async function newProject() {
-    const name = await askText("New project", "Name it after the work, for example “Pump redesign” or “Lisbon trip”. Its files go in a folder of the same name in your inbox, and its chats only look at those files.", "Create project");
-    if (!name) return null;
+    const said = await askText("New project", "Name it after the work, for example “Pump redesign” or “Lisbon trip”. Its files go in a folder of the same name in your inbox, and its chats only look at those files.", "Create project", "", extAsks);
+    if (!said || !said.text) return null;
     try {
-      const p = await api("/projects", { method: "POST", body: { name } });
+      const p = await api("/projects", { method: "POST", body: { name: said.text } });
+      try { for (const x of said.ticked) await x.fn(p); } catch (e) {  // not half made: what was ticked could not be kept
+        await api(`/projects/${enc(p.id)}`, { method: "DELETE" });
+        throw new Error(`The project was not created. ${e.message}`);
+      }
       await loadProjects(); setProject(p.id); proj.justMade = p.id;
       toast(`Project “${p.name}” created. Add files to it, or drop new ones on the chat.`);
       return p;
@@ -3188,12 +3206,18 @@
     } catch (e) { toast(e.message); return false; }
   }
   /* A small in-page prompt (no browser dialogs). Resolves to the text, or "" when cancelled. */
-  function askText(title, help, okLabel, value = "") {
+  /* Resolves to the text, or with `ticks` ({label, hint}) to { text, ticked }. */
+  function askText(title, help, okLabel, value = "", ticks = null) {
     return openSheet(`<h2 id="sheet-h">${h(title)}</h2>${help ? `<p class="small muted">${h(help)}</p>` : ""}
           <input type="text" maxlength="80" value="${h(value)}" aria-labelledby="sheet-h">
+          ${(ticks || []).map((x) => `<label class="sheet-tick"><input type="checkbox"><span>${h(x.label)}<small>${h(x.hint)}</small></span></label>`).join("")}
           <div class="row"><button class="btn primary" type="submit">${h(okLabel)}</button><button class="btn ghost" type="button" data-x>Cancel</button></div>`, "", (d, done) => {
       const inp = $("input", d);
-      $("form", d).addEventListener("submit", (e) => { e.preventDefault(); done(inp.value.trim()); });
+      $("form", d).addEventListener("submit", (e) => {
+        e.preventDefault();
+        const text = inp.value.trim();
+        done(ticks ? { text, ticked: ticks.filter((x, i) => $$(".sheet-tick input", d)[i].checked) } : text);
+      });
       inp.focus(); inp.select();
     });
   }
@@ -3347,6 +3371,7 @@
       <div class="ws">
         <aside class="ws-left" aria-label="Project and chats">
           ${projectSelect("ws-proj")}
+          <div class="pj-notes" id="ws-notes"></div>
           <button class="btn primary ws-newchat" id="ws-new" type="button">New chat</button>
           <details class="ws-hist" id="ws-hist" open>
             <summary class="ws-h">Chats</summary>
@@ -3386,6 +3411,7 @@
       drawChats();
     });
     if (proj.justMade === proj.id) { $("#ws-psetd").open = true; $("#ws-hist").open = true; proj.justMade = null; }
+    drawProjectNotes($("#ws-notes"), curProject());
     drawProjectSettings();
     drawThread();
     drawChats();
@@ -3624,6 +3650,7 @@
       <div class="row pj-head"><h1>${h(name)}</h1>
         <div class="row"><button class="btn primary" type="button" id="pj-chat">Chat about it</button>${pr.builtin ? "" : `<button class="btn" type="button" id="pj-dash" title="Free check first: what the files are, whether they belong together and what a dashboard would cost.">${DASH_ICON}Build dashboard</button>`}<button class="btn" type="button" id="pj-inbox">Show in Inbox</button></div></div>
       <p class="lede">${pr.builtin ? "Files in your inbox that are not in any project." : `Folder: <span class="mono">${h((app.state.settings.inbox_label || app.state.settings.inbox) + "/" + pr.folder)}</span>`}</p>
+      <div class="pj-notes" id="pj-notes"></div>
       <h2>Files <span class="st-count">${files.length || ""}</span></h2>
       <div class="card">${files.length ? `<ul class="pj-files">${files.map(row).join("")}</ul>` : `<p class="muted">No files yet.</p>`}
         ${pr.builtin ? "" : `<button class="pj-add" type="button" id="pj-add"><span class="pj-plus"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span>
@@ -3635,6 +3662,7 @@
         <div class="row"><button class="btn sm ghost" type="button" id="pj-rename">Rename</button><button class="btn sm danger" type="button" id="pj-del">Remove project</button></div>
         <p class="small muted">Removing a project deletes its chats. Its folder and files stay in your inbox.</p>
       </div>`}`;
+    drawProjectNotes($("#pj-notes"), pr);
     const again = () => viewProject(pid);
     $("#pj-chat").addEventListener("click", () => { setProject(pid); location.hash = "#/ask"; });
     $("#pj-inbox").addEventListener("click", () => { setProject(pid); location.hash = "#/inbox"; });

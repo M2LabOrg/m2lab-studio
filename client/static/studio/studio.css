@@ -682,6 +682,7 @@ main.is-ws { max-width: none; padding: 0; }
 .ws-jacts { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 10px 10px 26px; }
 .rj-mv svg { stroke-linecap: round; }
 /* files in a project */
+.pj-notes:not(:has(> :not(:empty))) { display: none; }  /* nothing to say */
 .pf-h { margin: 6px 0 0; font-weight: 600; color: var(--ink); display: flex; gap: 6px; align-items: center; }
 .pf-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .pf-list li { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; border-bottom: 1px solid var(--line); }
@@ -760,6 +761,9 @@ main.is-ws { max-width: none; padding: 0; }
 .sheet { position: fixed; inset: 0; background: rgba(0, 0, 0, .35); display: grid; place-items: center; z-index: 50; padding: 16px; }
 .sheet-card { width: min(440px, 100%); }
 .sheet-card h2 { margin: 0; }
+.sheet-tick { display: flex; gap: 10px; align-items: baseline; font-size: 14px; cursor: pointer; }
+.sheet-tick input { accent-color: var(--accent); }
+.sheet-tick small { display: block; color: var(--muted); font-size: 13px; }
 .ws-bar i.w0 { width: 0%; }
 .ws-bar i.w5 { width: 5%; }
 .ws-bar i.w10 { width: 10%; }
