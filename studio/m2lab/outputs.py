@@ -6,6 +6,7 @@ import json
 import re
 from pathlib import Path
 
+from .repeats import is_aside
 from .rules import DOC_TYPES
 
 SEV_ORDER = {"critical": 0, "major": 1, "minor": 2, "info": 3}
@@ -143,7 +144,11 @@ def write_report(job: dict, path: Path) -> str:
                f"{sev_counts['minor']} minor, {sev_counts['info']} info)", ""]
     if not findings:
         L.append("No issues found.")
-    for x in sorted(findings, key=lambda x: SEV_ORDER.get(x["severity"], 9)):
+    ordered = sorted(findings, key=lambda x: (is_aside(x), SEV_ORDER.get(x["severity"], 9)))
+    first_aside = next((x for x in ordered if is_aside(x)), None) if any(not is_aside(x) for x in ordered) else None
+    for x in ordered:
+        if x is first_aside:
+            L += ["## Also noticed", "", "*Smaller points that are unlikely to stop the work.*", ""]
         L.append(f"### {SEV_ICON.get(x['severity'], '')} {x['title']}")
         L.append("")
         L.append(f"**{x['severity'].title()}** · {x['category'].replace('_', ' ')} · found by {x['origin']}")

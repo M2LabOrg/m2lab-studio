@@ -470,6 +470,9 @@ main.is-studio { max-width: none; padding: 0; }
 .st-issue.on { border-color: var(--accent-mark); box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 22%, transparent); }
 .st-idetail { color: var(--ink-2); font-size: 13px; }
 .st-ifix { color: var(--muted); font-size: 12.5px; }
+.st-also summary { cursor: pointer; padding: 8px 4px; font-size: 13.5px; font-weight: 600; color: var(--ink-2); }
+.st-also summary .muted { font-weight: 400; margin-left: 4px; }
+.st-also details[open] > summary { margin-bottom: 4px; }
 .st-none { font-size: 13.5px; color: var(--muted); }
 .st-fields { border: 0; padding: 0; margin: 0; display: grid; gap: 4px; min-width: 0; }
 .st-type { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); margin-bottom: 8px; }

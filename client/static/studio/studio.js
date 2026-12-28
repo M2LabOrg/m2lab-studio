@@ -1480,7 +1480,24 @@
     const all = (js.data.result && js.data.result.findings) || [];
     const many = ((js.data.job.review || {}).files || []).length > 1;
     return all.filter((x) => !many || (x.evidence || []).some((e) => e.startsWith(fid + ":")) || !(x.evidence || []).length)
-      .sort((a, b) => (SEV_ORDER[shownIssue(a).severity] ?? 9) - (SEV_ORDER[shownIssue(b).severity] ?? 9));
+      .sort((a, b) => isAside(a) - isAside(b) || (SEV_ORDER[shownIssue(a).severity] ?? 9) - (SEV_ORDER[shownIssue(b).severity] ?? 9));
+  }
+  /* smaller points go under "Also noticed" (the same rule as is_aside in repeats.py, which the report uses) */
+  function isAside(x0) {
+    const x = shownIssue(x0);
+    return x.severity === "info" || (x.severity === "minor" && x.origin === "agent");
+  }
+  // the main issues, then the smaller ones folded away; when there are only smaller ones, they are simply the list
+  function issueCards(js, items, cards) {
+    const n = items.filter((x) => !isAside(x)).length;
+    if (!n || n === items.length) return cards.join("");
+    return `${cards.slice(0, n).join("")}<li class="st-also"><details${js.asideOpen ? " open" : ""}>
+      <summary>Also noticed <span class="muted">${items.length - n} smaller point${items.length - n > 1 ? "s" : ""}</span></summary>
+      <ol class="st-issues">${cards.slice(n).join("")}</ol></details></li>`;
+  }
+  const mainCount = (items) => items.filter((x) => !isAside(x)).length || items.length;
+  function bindAside(js, root) {
+    $(".st-also > details", root)?.addEventListener("toggle", (e) => { js.asideOpen = e.target.open; });
   }
   // an issue as you see it: your edit, where you made one, over the agent's wording
   function shownIssue(x) {
@@ -1598,7 +1615,7 @@
     const dp = jobDoc(js.data.job, js.data.result);
     const { job, result } = js.data;
     const files = result.files || [];
-    const nFind = (result.findings || []).length;
+    const nFind = mainCount(result.findings || []);
     const picker = files.length > 1
       ? `<div class="seg st-files" role="group" aria-label="File">${files.map((x, i) => `<button type="button" data-rfi="${i}" aria-pressed="${i === (js.vfi || 0)}">${h(niceName(x.name))}</button>`).join("")}</div>` : "";
     js.rtab = js.rtab || localStorage.getItem("m2lab.readerTab") || "overview";
@@ -1665,9 +1682,9 @@
     box.innerHTML = `
       ${summary ? `<section class="st-sec"><h2 class="st-h">Summary</h2><div class="rd-summary">${md(summary, citeText(js))}</div></section>` : ""}
       <section class="st-sec">
-        <h2 class="st-h">Issues <span class="st-count">${items.length || ""}</span></h2>
+        <h2 class="st-h">Issues <span class="st-count">${mainCount(items) || ""}</span></h2>
         ${items.length ? `<p class="rd-help rd-legend"><strong>Agree</strong> if it's a real problem, <strong>Dismiss</strong> if it isn't. Your choice goes into the report and Excel file. Nothing is sent back to the agent.</p>` : ""}
-        ${items.length ? `<ol class="st-issues">${items.map((x0, i) => { const x = shownIssue(x0); return js.editing === x.id ? issueEditor(x0, i) : `
+        ${items.length ? `<ol class="st-issues">${issueCards(js, items, items.map((x0, i) => { const x = shownIssue(x0); return js.editing === x.id ? issueEditor(x0, i) : `
           <li class="st-icard rd-icard${js.issueIdx === i ? " on" : ""}${x.review && x.review.verdict ? ` is-${h(x.review.verdict)}` : ""}" data-icard="${i}">
             <button type="button" class="rd-ihead" data-issue="${i}"><span class="sev ${h(x.severity)}">${h(x.severity)}</span><strong>${h(x.title)}</strong></button>
             ${x.detail ? `<p class="st-idetail">${richText(js, x.detail)}</p>` : ""}
@@ -1681,12 +1698,13 @@
             ${js.fixing === x.id ? textEditor(js, x) : js.rechecking && js.rechecking.fid === x.id ? recheckPanel(js.rechecking) : recheckBlock(js, x0)}
             ${js.saved && js.saved.fid === x.id ? `<p class="rd-saved" role="status">${h(js.saved.msg)}</p>` : ""}
             ${x.id && js.fixing !== x.id ? verdictButtons(x, textLines(js, x).length > 0) : ""}
-          </li>`; }).join("")}</ol>` : `<p class="st-none">No issues found.</p>`}
+          </li>`; }))}</ol>` : `<p class="st-none">No issues found.</p>`}
       </section>
       <section class="st-sec rd-askcta">
         <p class="st-hint">Have a question about this file?</p>
         <button class="btn sm" type="button" data-goask>Ask about it</button>
       </section>`;
+    bindAside(js, box);
     $$("[data-issue]", box).forEach((b) => b.addEventListener("click", () => selectIssue(js, +b.dataset.issue)));
     $("[data-goask]", box)?.addEventListener("click", () => setReaderTab(js, "ask", true));
     // a finished file's issues can still be agreed with or dismissed: saved with its results
@@ -2552,9 +2570,9 @@
     const rv = js.data.job.review || {};
     const items = f ? fileFindings(js, f.file_id) : [];
     js.issues = items;
-    $("#st-icount").textContent = items.length ? String(items.length) : "";
+    $("#st-icount").textContent = items.length ? String(mainCount(items)) : "";
     js.verdicts = js.verdicts || {};
-    list.innerHTML = items.length ? items.map((x, i) => {
+    list.innerHTML = items.length ? issueCards(js, items, items.map((x, i) => {
       const v = js.verdicts[x.id] || {};
       const nMarks = (js.marks || []).filter((m) => m.finding_id === x.id).length;
       return `
@@ -2571,8 +2589,9 @@
           <button type="button" data-verdict="dismiss" data-fid="${h(x.id)}" aria-pressed="${v.verdict === "dismiss"}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>Dismiss</button>
         </div>
         ${v.verdict === "dismiss" ? `<input class="st-reason" type="text" data-reason="${h(x.id)}" maxlength="300" placeholder="Why is it not an issue? (optional)" value="${h(v.reason || "")}" aria-label="Why you dismissed it">` : ""}` : ""}
-      </li>`; }).join("")
+      </li>`; }))
       : `<li class="st-none">${(rv.reasons || []).length ? h(rv.reasons.join(" · ")) : "No issues found. Check the values and approve."}</li>`;
+    bindAside(js, list);
     $$("[data-issue]", list).forEach((b) => b.addEventListener("click", () => selectIssue(js, +b.dataset.issue)));
     $$("[data-verdict]", list).forEach((b) => b.addEventListener("click", () => {
       const cur = js.verdicts[b.dataset.fid] || {};
@@ -2593,6 +2612,8 @@
     js.seenIssues = js.seenIssues || new Set();
     js.seenIssues.add(`${viewerFile(js)?.file_id}:${js.issueIdx}`);
     $$(".st-icard").forEach((b) => b.classList.toggle("on", +b.dataset.icard === js.issueIdx));
+    const fold = $(`.st-icard[data-icard="${js.issueIdx}"]`)?.closest("details");
+    if (fold) { fold.open = true; js.asideOpen = true; }
     $(`.st-icard[data-icard="${js.issueIdx}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     const f = viewerFile(js);
     const ev = (x.evidence || []).find((e) => (f.boxes || {})[e]) || (x.evidence || [])[0];
@@ -2606,8 +2627,10 @@
     const oks = fs ? $$("[data-ok]", fs) : [];
     const done = oks.filter((b) => b.getAttribute("aria-pressed") === "true").length;
     const fid = viewerFile(js)?.file_id;
-    const nIss = (js.issues || []).length;
-    const seen = (js.issues || []).filter((x) => (js.verdicts || {})[x.id]?.verdict).length;
+    // smaller points are there to read, not to work through: they don't hold the progress bar back
+    const toDecide = mainCount(js.issues || []) === (js.issues || []).length ? js.issues || [] : js.issues.filter((x) => !isAside(x));
+    const nIss = toDecide.length;
+    const seen = toDecide.filter((x) => (js.verdicts || {})[x.id]?.verdict).length;
     const total = oks.length + nIss;
     const got = done + seen;
     const m = $("#st-meter");
