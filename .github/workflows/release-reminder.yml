@@ -1,0 +1,48 @@
+name: Release reminder
+
+# `make demo` and `make studio` download the image of the latest release. When changes have waited on main
+# for two weeks, this opens one issue as a reminder, keeps it up to date, and closes it after the release.
+# It never publishes anything: the maintainer does that.
+
+on:
+  schedule:
+    - cron: "17 8 * * 1"   # Mondays, 08:17 UTC
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: release-reminder
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0   # the script compares main with the latest release tag
+          persist-credentials: false
+      - name: Compare main with the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: "Reminder: time to publish a new release"
+        run: |
+          code=0
+          said=$(scripts/check-release.sh) || code=$?
+          echo "$said"
+          if (( code != 0 && code != 10 )); then exit "$code"; fi
+          open=$(gh issue list --state open --author "app/github-actions" --limit 100 --json number,title \
+            --jq "[.[] | select(.title == env.TITLE)][0].number // empty")
+          if (( code == 10 )); then
+            body=$(printf '%s\n\n%s\n' "$said" "How to publish: update the version in \`studio/pyproject.toml\`, \`studio/m2lab/__init__.py\` and \`studio/uv.lock\`, then [create the release](https://github.com/$GH_REPO/releases/new). The image is built from its tag. This issue closes by itself afterwards.")
+            if [[ -n "$open" ]]; then gh issue edit "$open" --body "$body"; else gh issue create --title "$TITLE" --body "$body"; fi
+          elif [[ -n "$open" ]]; then
+            gh issue close "$open" --comment "$said"
+          fi
