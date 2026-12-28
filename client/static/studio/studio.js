@@ -885,6 +885,20 @@
     btn.textContent = label;
     setTimeout(() => { if (btn.isConnected) { btn.textContent = was; delete btn.dataset.armed; } }, 3500);
   }
+  /* Lists are asked for again every few seconds. Draw one only when it changed, and keep the pictures that are
+     already on the page: a new <img> is fetched again, and blinks. False when there was nothing to draw. */
+  function drawList(box, html, force = false) {
+    if (!force && box.drawn === html) return false;
+    const have = new Map($$("img[src]", box).filter((i) => i.complete && i.naturalWidth).map((i) => [i.getAttribute("src"), i]));
+    box.innerHTML = html;
+    box.drawn = html;
+    $$("img[src]", box).forEach((i) => {
+      const src = i.getAttribute("src"), was = have.get(src);
+      if (was) { have.delete(src); i.replaceWith(was); }
+    });
+    return true;
+  }
+
   function bindStopButtons(root, redraw) {
     $$("[data-stop]", root).forEach((b) => b.addEventListener("click", (e) => {
       e.preventDefault(); e.stopPropagation();
@@ -960,7 +974,7 @@
     } catch (e) { toast(e.message); }
   }
 
-  async function drawJobs() {
+  async function drawJobs(force = false) {
     const box = $("#jobs");
     if (!box) return;
     let jobs;
@@ -973,13 +987,13 @@
     b.hidden = !nReview; b.textContent = nReview;
     if (!jobs.length) {
       $("#drop")?.classList.remove("compact");
-      box.innerHTML = `
+      const fresh = drawList(box, `
         <div class="empty card">
           <h2>Nothing here yet</h2>
           <p>Drop a file above, or put files in <span class="mono">${h((app.state.settings.inbox_label || app.state.settings.inbox) + (curProject().builtin ? "" : "/" + curProject().folder))}</span>.</p>
           <p><button class="btn" id="try" type="button">Try with sample files</button></p>
-        </div>`;
-      $("#try", box).addEventListener("click", async (ev) => {
+        </div>`, force);
+      if (fresh) $("#try", box).addEventListener("click", async (ev) => {
         ev.target.disabled = true;
         try { await api("/samples", { method: "POST", body: { project: proj.id } }); toast("Sample files added. Watch them being processed."); drawJobs(); }
         catch (e) { toast(e.message); ev.target.disabled = false; }
@@ -990,9 +1004,9 @@
     const groups = collapseRepeats(jobs);
     const review = groups.filter((g) => g.job.status === "needs_review");
     const rest = groups.filter((g) => g.job.status !== "needs_review");
-    box.innerHTML = (review.length ? `<h2 class="ibx-h">Needs your review <span class="ws-count">${review.length}</span></h2><ol class="rows">${review.map(jobRow).join("")}</ol>` : "")
-      + (rest.length ? `<h2 class="ibx-h">${review.length ? "Everything else" : "Recent files"}</h2><ol class="rows">${rest.map(jobRow).join("")}</ol>` : "");
-    bindStopButtons(box, drawJobs);
+    const fresh = drawList(box, (review.length ? `<h2 class="ibx-h">Needs your review <span class="ws-count">${review.length}</span></h2><ol class="rows">${review.map(jobRow).join("")}</ol>` : "")
+      + (rest.length ? `<h2 class="ibx-h">${review.length ? "Everything else" : "Recent files"}</h2><ol class="rows">${rest.map(jobRow).join("")}</ol>` : ""), force);
+    if (fresh) bindStopButtons(box, () => drawJobs(true));  // after a button: always, so that one that failed can be pressed again
   }
 
   /* The same file dropped again shows once: the newest run, with the earlier ones behind it. */
@@ -1330,7 +1344,7 @@
     try { jobs = await api("/jobs"); } catch { return; }
     if (!box.isConnected) return;
     const mine = jobs.filter((j) => /^(receipt|book|note|document)--/.test(j.name)).sort((a, b) => b.created_at - a.created_at).slice(0, 8);
-    box.innerHTML = mine.length ? mine.map(jobRow).join("") : `<p class="small muted">Nothing scanned yet.</p>`;
+    drawList(box, mine.length ? mine.map(jobRow).join("") : `<p class="small muted">Nothing scanned yet.</p>`);
   }
 
   /* ── expenses ──────────────────────────────────────────────────────────── */
