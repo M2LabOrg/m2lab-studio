@@ -20,6 +20,7 @@ then starts it. Afterwards, `source .venv/bin/activate` gives you the `m2lab` co
 | `m2lab ask "question"` | Ask the knowledge graph and knowledge base |
 | `m2lab samples DIR` | Write the sample files |
 | `m2lab forecast [FILE] --demo` | Build, backtest and explain a forecast (see [forecasting](../docs/studio/forecasting.md)) |
+| `m2lab mcp` | Let Claude Desktop or another MCP app read your projects, read-only (see [setup](../docs/studio/claude-desktop.md)) |
 | `m2lab doctor` | Check model, MCP servers and folders |
 
 Everything is configured from the Studio's first-run screen, or with environment

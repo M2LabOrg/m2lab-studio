@@ -167,6 +167,9 @@ Studio calls these MCP servers, which live in this repository. Each is an indepe
 { "mcpServers": { "m2lab-document": { "command": "python", "args": ["-m", "mcp_project.server"] } } }
 ```
 
+To ask about your own projects and see what waits for review from Claude Desktop, use Studio's read-only
+connection: [set it up in three steps](docs/studio/claude-desktop.md).
+
 ## Contributing
 
 Contributions are welcome! Please open an issue first to discuss what you'd like to change. See [CONTRIBUTING.md](CONTRIBUTING.md).
