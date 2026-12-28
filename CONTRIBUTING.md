@@ -56,6 +56,16 @@ reportlab and statsforecast) is installed by default. The web app tests skip the
 network and no API key. The **Tests** workflow
 runs them on Python 3.11 and 3.13 for every pull request.
 
+The same workflow also opens every page in a real browser at phone, window and desktop widths, approves a
+sample file, and fails on page errors or cut-off text. To run that part yourself:
+
+```bash
+pip install playwright && playwright install chromium
+cd studio && python -m pytest tests/browser
+```
+
+Without Playwright those tests skip themselves.
+
 ## Making Changes
 
 - **Bug fixes and small improvements** — open a PR directly.
