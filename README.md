@@ -138,12 +138,19 @@ More: [docs/studio/README.md](docs/studio/README.md) (architecture, recipes, hum
 ## Reviewer accuracy
 
 A small [benchmark](benchmark/reviewer/) of drawings, BOMs and a specification with 8 planted mistakes and 2 clean
-packages. The rule checker alone finds all 5 rule-type mistakes with no false alarms; the 3 that need judgement
-across files are the agent's job. Run it with your own key to add a model's row.
+packages. The rule checker alone finds all 5 rule-type mistakes with no false alarms. The other 3 need judgement
+across files, which is the agent's job: both models below found 2 of them.
 
-| Reviewer | Found | Rule checks | Judgement | False alarms |
-|---|---|---|---|---|
-| Rules only (no AI) | 5 of 8 | 5/5 | 0/3 | 0 |
+| Reviewer | Found | Rule checks | Judgement | False alarms | Cost | Time |
+|---|---|---|---|---|---|---|
+| Rules only (no AI) | 5 of 8 | 5/5 | 0/3 | 0 | $0.00 | 25 s |
+| DeepSeek V4 Pro | 7 of 8 | 5/5 | 2/3 | 11 | $0.82 | 84 min, one case at a time |
+| DeepSeek V4.1 Flash | 7 of 8 | 5/5 | 2/3 | 30 | $0.18 | 19 min, ten cases at once |
+
+<sub>One run each for all ten cases, on 18 December 2026 through OpenRouter, so expect other runs to differ. A false
+alarm is any critical, major or minor finding that is not one of the planted mistakes. Some are fair engineering
+points, some are repeats and a few are misreadings. Both models missed a shaft material that breaks the specification.
+[Full results, method and limits](benchmark/reviewer/README.md).</sub>
 
 ## MCP servers
 
