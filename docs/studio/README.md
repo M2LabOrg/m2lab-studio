@@ -58,6 +58,10 @@ In the Studio you see why it paused, the findings so far, and the fields that we
 read, which you can correct before approving. On the command line:
 `m2lab run FILE --hitl always`.
 
+To hear about it when Studio is behind other windows, turn on **Settings > Inbox > Tell me when a file needs my
+review**. The browser then shows a notification while a Studio tab is open. It is off until you ask for it, applies to
+that browser only, and is made on your computer: nothing is sent to a notification service.
+
 ## The agent
 
 Built with [Deep Agents](https://github.com/langchain-ai/deepagents) on

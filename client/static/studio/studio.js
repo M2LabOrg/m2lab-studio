@@ -165,6 +165,62 @@
   }
   setInterval(() => { if (!document.hidden && app.state && !isPhone()) refreshSpend(); }, 5 * 60 * 1000);
 
+  // ── "needs your review" notifications: opt-in, per browser, while a Studio tab is open ──
+  // Everything stays on this computer: the page asks its own Studio for the list and the browser shows the note.
+  const NOTIFY_ON = "m2lab.notify", NOTIFY_SEEN = "m2lab.notify.seen";
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch { return null; } },  // private mode
+    set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
+  };
+  const canNotify = () => "Notification" in window && window.isSecureContext;
+  const notifyOn = () => canNotify() && Notification.permission === "granted" && store.get(NOTIFY_ON) === "1";
+  function notifySeen() {  // null: nothing remembered yet, so what waits now is not news
+    try { const x = JSON.parse(store.get(NOTIFY_SEEN)); return Array.isArray(x) ? x : null; } catch { return null; }
+  }
+  function notifyUser(title, body, hash, tag) {
+    let n;
+    try { n = new Notification(title, { body, tag, icon: "/static/studio/icon-180.png" }); } catch { return; }
+    n.onclick = () => { window.focus(); location.hash = hash; n.close(); };
+  }
+  async function checkWaiting() {
+    if (!notifyOn() || !app.state || isPhone()) return;
+    let jobs;
+    try { jobs = await api("/jobs"); } catch { return; }
+    const waiting = collapseRepeats(jobs).map((g) => g.job).filter((j) => j.status === "needs_review");
+    const seen = notifySeen();  // read after the wait: another tab may have shown them meanwhile
+    store.set(NOTIFY_SEEN, JSON.stringify(waiting.map((j) => j.id)));
+    const fresh = seen ? waiting.filter((j) => !seen.includes(j.id)) : [];
+    if (!fresh.length) return;
+    const b = $("#badge-review");
+    b.hidden = false; b.textContent = waiting.length;
+    if (document.hasFocus()) return;  // already looking at Studio: the badge is enough
+    if (fresh.length > 2) return notifyUser(`${fresh.length} files need your review`, "Open the Inbox to see them.", "#/inbox", "m2lab-review");
+    fresh.forEach((j) => notifyUser(`${docTitle(j.name, j.doc && j.doc.title)} needs your review`, j.status_detail || "It waits for you in the Inbox.", `#/job/${enc(j.id)}`, `m2lab-${j.id}`));
+  }
+  setInterval(checkWaiting, 20 * 1000);
+
+  const notifyHelp = () => !canNotify() ? "This browser can't show notifications here. Open Studio on this computer at localhost."
+    : Notification.permission === "denied" ? "This browser blocks notifications from Studio. Allow them in the browser's settings for this site, then come back."
+    : notifyOn() ? "On in this browser, while a Studio tab is open. It shows the file's title, also on a locked screen if your computer allows that."
+    : "A note from your browser while a Studio tab is open, even behind other windows.";
+  function bindNotify() {
+    const box = $("#notify"), note = $("#notify-note");
+    const draw = () => { box.checked = notifyOn(); box.disabled = !canNotify(); note.textContent = notifyHelp(); };
+    draw();
+    box.addEventListener("change", async () => {
+      if (!box.checked) { store.set(NOTIFY_ON, "0"); draw(); return; }
+      let ok = Notification.permission;
+      if (ok === "default") { try { ok = await Notification.requestPermission(); } catch { ok = "default"; } }
+      store.set(NOTIFY_ON, ok === "granted" ? "1" : "0");
+      draw();
+      if (!notifyOn()) return;
+      store.set(NOTIFY_SEEN, "");
+      checkWaiting();  // remember what waits already
+      notifyUser("Notifications are on", "Studio will tell you when a file needs your review.", "#/inbox", "m2lab-test");
+      note.textContent = "On. A test notification was just sent. If you don't see it, allow notifications for this browser in your computer's settings.";
+    });
+  }
+
   function route() {
     const raw = location.hash.replace(/^#\/?/, "") || "inbox";
     const [path, query = ""] = raw.split("?");
@@ -4868,6 +4924,8 @@
           : `<label class="field">Watched folder<input type="text" id="inbox" value="${h(s.inbox)}" spellcheck="false"></label>`}
         <div class="field">Ask me to review
           <div class="seg" role="group" aria-label="When to ask for review">${[["auto", "When something looks wrong"], ["always", "Every file"], ["off", "Never"]].map(([v, l]) => `<button type="button" data-hitl="${v}" aria-pressed="${s.hitl === v}">${l}</button>`).join("")}</div></div>
+        <div><label class="small"><input type="checkbox" id="notify" aria-describedby="notify-note"> Tell me when a file needs my review</label>
+          <p class="small muted" id="notify-note" role="status"></p></div>
         <label class="small"><input type="checkbox" id="vision"${s.vision ? " checked" : ""}> Let the model look at page images (needs a vision model; images are not redacted)</label>
         <div class="row"><button class="btn primary" id="isave" type="button">Save</button></div>
       </div>
@@ -4953,6 +5011,7 @@
       try { await api("/setup", { method: "POST", body: { provider: app.state.settings.provider, inbox: $("#inbox").value, hitl, vision: $("#vision").checked } }); await loadState(); toast("Saved."); }
       catch (e) { toast(e.message); }
     });
+    bindNotify();
     bindLessons(ldata);
     drawBackup();
     drawSpendCard();
