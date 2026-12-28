@@ -23,6 +23,9 @@ Edit it in **Studio → Settings → Privacy and safety policy**, or in
 | `audit.enabled` | `true` | One JSON line per call |
 | `audit.log_content` | `false` | Prompt and answer text are never logged unless you turn this on |
 
+Apps that read your projects through [`m2lab mcp`](claude-desktop.md) count as a cloud model here: the mode, folder
+rules, redaction and audit log apply to them, and `mcp-app` in `providers.block` keeps them out.
+
 The OpenRouter settings are sent as OpenRouter's
 [provider routing](https://openrouter.ai/docs/features/provider-routing) object, so
 OpenRouter enforces them as well.

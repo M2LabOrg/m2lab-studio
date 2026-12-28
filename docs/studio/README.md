@@ -80,6 +80,9 @@ the facts are given to the model as numbered citations `[G1]`. The read-only
 `servers/graph` MCP server exposes `graph_search`, `where_used`, `revisions` and
 `graph_stats` to any MCP host.
 
+To ask about your projects from Claude Desktop, with Studio's privacy rules applied, use `m2lab mcp`: see
+[claude-desktop.md](claude-desktop.md).
+
 ## Models
 
 OpenRouter (your key), Ollama, any OpenAI-compatible server, or none. You can switch back

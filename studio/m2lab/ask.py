@@ -84,29 +84,38 @@ def _in_scope(name: str, path: str, names: set[str] | None, folder: Path | None)
     return (name or "") in names
 
 
-def answer(question: str, s: Settings, history: list[dict] | None = None, scope: set[str] | None = None,
-           folder: Path | None = None, rel_root: str | None = None) -> dict:
-    """``scope``/``folder``: only use these files (a project). ``rel_root`` picks the folder's privacy rules."""
-    question = (question or "").strip()[:2000]
-    graph = GraphStore(s.graph_db)
+def _matches(question: str, s: Settings, graph: GraphStore, scope: set[str] | None, folder: Path | None) -> tuple[dict, list[dict]]:
+    """What the graph and the files say about a question, within one project if ``scope`` is given."""
     g = graph.search(question)
     passages = _kb_passages(question, s, k=12 if scope is not None else 6)
     if scope is not None:
         folder = folder.resolve() if folder is not None else None
         g["facts"] = [f for f in g["facts"] if f.get("file", "") in scope]
         passages = [c for c in passages if _in_scope(c.get("file_name", ""), c.get("file_path", ""), scope, folder)][:6]
+    return g, passages
+
+
+def _keep_away(policy: dict, s: Settings, g: dict, passages: list[dict]) -> tuple[list[dict], int]:
+    """Never send text from a folder whose rules keep it away from this model. Returns what may go, and how many may not."""
+    blocked = _blocked_names(policy, s)
+    before = len(passages) + len(g["facts"])
+    passages = [c for c in passages if _file_allowed(policy, s, c.get("file_path", "")) and c.get("file_name") not in blocked]
+    g["facts"] = [f for f in g["facts"] if f.get("file", "") not in blocked]
+    return passages, before - len(passages) - len(g["facts"])
+
+
+def answer(question: str, s: Settings, history: list[dict] | None = None, scope: set[str] | None = None,
+           folder: Path | None = None, rel_root: str | None = None) -> dict:
+    """``scope``/``folder``: only use these files (a project). ``rel_root`` picks the folder's privacy rules."""
+    question = (question or "").strip()[:2000]
+    graph = GraphStore(s.graph_db)
+    g, passages = _matches(question, s, graph, scope, folder)
 
     policy = connections.policy_for(s, pol.load_policy())
     decision = pol.decide(policy, s.provider, s.model, rel_root, s.base_url) if s.agent_enabled else pol.Decision(False, "offline")
     withheld = 0
     if decision.allowed and policy.get("folders"):
-        # never send text from a folder whose rules keep it away from this model
-        blocked = _blocked_names(policy, s)
-        before = len(passages) + len(g["facts"])
-        passages = [c for c in passages if _file_allowed(policy, s, c.get("file_path", ""))
-                    and c.get("file_name") not in blocked]
-        g["facts"] = [f for f in g["facts"] if f.get("file", "") not in blocked]
-        withheld = before - len(passages) - len(g["facts"])
+        passages, withheld = _keep_away(policy, s, g, passages)
 
     sources, ctx_lines = [], []
     for i, f in enumerate(g["facts"][:25], start=1):

@@ -8,6 +8,7 @@
     m2lab forecast FILE        backtest, forecast and explain a CSV/Excel time series
     m2lab forecast --demo      the same on built-in sample planning data (no key needed)
     m2lab samples DIR          write the sample files to DIR (--receipt-photos: phone photos of receipts)
+    m2lab mcp                  let Claude Desktop or another MCP app read your projects (read-only)
     m2lab doctor               check the setup (model, MCP servers, folders)
 """
 
@@ -353,6 +354,21 @@ def cmd_restore(args) -> int:
     return 0
 
 
+def cmd_mcp(args) -> int:
+    from . import mcp_server
+
+    def load():
+        return load_settings(inbox=args.inbox, outbox=args.outbox)
+
+    s = load()
+    mcp_server.use_policy_of(s.outbox)
+    if args.config:
+        print(mcp_server.config(s, args.inbox))
+        return 0
+    mcp_server.build(load).run("stdio")  # stdout belongs to the protocol; logging writes to stderr
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="m2lab", description=f"{PRODUCT_NAME}: drop files, get answers.")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -413,6 +429,10 @@ def main(argv: list[str] | None = None) -> int:
     rs.add_argument("--outbox")
     rs.add_argument("--yes", action="store_true", help="Do not ask before replacing")
     rs.set_defaults(fn=cmd_restore)
+    mc = sub.add_parser("mcp", help="Let Claude Desktop or another MCP app read your projects (read-only)")
+    common(mc)
+    mc.add_argument("--config", action="store_true", help="Print the lines to paste into the app's settings, and stop")
+    mc.set_defaults(fn=cmd_mcp)
     dr = sub.add_parser("doctor", help="Check the setup")
     common(dr)
     dr.set_defaults(fn=cmd_doctor)
