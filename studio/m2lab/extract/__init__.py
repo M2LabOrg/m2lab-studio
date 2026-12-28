@@ -19,7 +19,7 @@ from collections import Counter
 from pathlib import Path
 
 from .. import personal, sheets
-from . import parsers, receipts
+from . import odt, parsers, receipts
 
 TEXT_CHUNK_CHARS = 900
 MAX_TEXT_CHARS = 400_000  # per file, guards memory on huge text files
@@ -66,7 +66,7 @@ def sniff_kind(path: Path) -> str:
     if head[:4] == b"PK\x03\x04":
         if ext in sheets.EXCEL | sheets.ODS:
             return "spreadsheet"
-        if ext == ".docx":
+        if ext in {".docx", ".odt"}:
             return "word"
         return "binary"  # other zip containers are not opened (zip-bomb safety)
     if ext in {".step", ".stp", ".iges", ".igs"}:
@@ -140,7 +140,7 @@ def extract_file(path: Path, file_id: str, out_dir: Path, rel_path: str | None =
         elif kind in {"spreadsheet", "csv"}:
             lines, tables = _read_sheets(path, b, warnings)
         elif kind == "word":
-            lines, tables = _read_docx(path, b)
+            lines, tables = _read_odt(path, b, warnings) if path.suffix.lower() == ".odt" else _read_docx(path, b)
         elif kind == "image":
             metadata = _image_meta(path)
             previews = _copy_image_preview(path, file_id, out_dir, warnings)
@@ -735,13 +735,24 @@ def _read_docx(path: Path, b: _Builder):
             raise ValueError("This Word file is too large when unpacked.")
         sheets.no_entities(z)
     d = docx.Document(str(path))
+    return _document([p.text for p in d.paragraphs], [[[c.text.strip() for c in r.cells] for r in t.rows] for t in d.tables], b)
+
+
+def _read_odt(path: Path, b: _Builder, warnings: list[str]):
+    paragraphs, found, whole = odt.read(path, MAX_TEXT_CHARS, MAX_SHEET_ROWS)
+    if not whole:
+        warnings.append("This is a very long document: only the first part was read.")
+    return _document(paragraphs, found, b)
+
+
+def _document(paragraphs: list[str], found: list[list[list[str]]], b: _Builder):
+    """The text and tables of a Word or OpenDocument file, each with its place."""
     lines, tables = [], []
-    for i, p in enumerate(d.paragraphs, start=1):
-        if p.text.strip():
-            lines.append((p.text, f"paragraph {i}"))
+    for i, p in enumerate(paragraphs, start=1):
+        if p.strip():
+            lines.append((p, f"paragraph {i}"))
     b.add_text("\n".join(t for t, _ in lines), "body")
-    for t_i, t in enumerate(d.tables, start=1):
-        rows = [[c.text.strip() for c in r.cells] for r in t.rows]
+    for t_i, rows in enumerate(found, start=1):
         if rows:
             who = personal.columns(rows[0], rows[1:])
             tables.append({"name": f"Table {t_i}", "columns": rows[0], "rows": rows[1:200],

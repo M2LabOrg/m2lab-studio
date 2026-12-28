@@ -53,7 +53,7 @@ def ref_label(text: str) -> str:
     m = YEAR.search(t)
     year = (m.group(1) or m.group(2)) if m else ""
     head = t[: m.start()] if m else t[:80]
-    first = re.split(r"[,(]", head, 1)[0].strip()
+    first = re.split(r"[,(]", head, maxsplit=1)[0].strip()
     first = re.sub(r"\s+[A-Z]\.?$", "", first).strip() or head[:40].strip()
     many = head.count(",") >= 3 or " et al" in head or "&" in head or " and " in head
     return f"{first}{' et al.' if many else ''} {year}".strip()

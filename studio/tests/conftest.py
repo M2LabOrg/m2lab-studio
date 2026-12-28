@@ -64,3 +64,20 @@ class ScriptedModel:
                 return "scripted-fake"
 
         return _M(responses=responses)
+
+
+def odt_table(rows: list[list[str]]) -> str:
+    cells = ["".join(f"<table:table-cell><text:p>{c}</text:p></table:table-cell>" for c in r) for r in rows]
+    return "<table:table>" + "".join(f"<table:table-row>{c}</table:table-row>" for c in cells) + "</table:table>"
+
+
+def write_odt(path: Path, body: str, head: str = "") -> None:
+    """An OpenDocument text file with this XML as its body."""
+    import zipfile
+
+    ns = "".join(f' xmlns:{n}="urn:oasis:names:tc:opendocument:xmlns:{u}:1.0"' for n, u in
+                 (("office", "office"), ("text", "text"), ("table", "table"), ("draw", "drawing")))
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("mimetype", "application/vnd.oasis.opendocument.text", zipfile.ZIP_STORED)
+        z.writestr("content.xml", f'<?xml version="1.0" encoding="UTF-8"?>{head}<office:document-content{ns}><office:body>'
+                                  f"<office:text>{body}</office:text></office:body></office:document-content>")

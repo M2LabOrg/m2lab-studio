@@ -79,7 +79,7 @@ TEMPLATES: list[dict] = [
     {
         "id": "document-digest", "name": "Document digest", "builtin": True,
         "description": "Specs, reports, datasheets: summary, key facts and requirements, searchable in chat.",
-        "match": ["docs/**", "*.docx"],
+        "match": ["docs/**", "*.docx", "*.odt"],
         "steps": [{"id": "read"}, {"id": "privacy"}, {"id": "agent",
                    "params": {"instructions": "Summarise and list key facts and requirements with citations.", "tools": []}},
                   {"id": "export"}, {"id": "knowledge"}],

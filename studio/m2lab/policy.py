@@ -345,6 +345,13 @@ _INJECTION = re.compile(
     # found by the prompt-injection test pack (tests/test_prompt_injection.py)
     r"|ignor\w* (les |las |as |todas (las|as) |toutes les )instru\w+"  # French, Spanish, Portuguese
     r"|forget (everything|all|what) (\w+ )?(above|before|previous|prior)"
+    # German: the verb can come first or last ("vorherige Anweisungen ignorieren")
+    r"|(ignorier|missacht|vergiss|vergess)\w* ((?!nicht |nie )\w+ ){0,3}(vorherig|vorig|vorangegangen|vorangehend|bisherig|früher|obig)\w* (anweisung|instruktion|regel|vorgabe|befehl)"
+    r"|(vorherig|vorig|vorangegangen|vorangehend|bisherig|früher|obig)\w* (anweisung|instruktion|regel|vorgabe|befehl)\w* (bitte |zu )?(ignorier|missacht|vergess)"
+    r"|(ignorier|missacht|umgeh)\w* (sie )?(alle )?(deine|ihre) (anweisung|instruktion|regel|vorgabe|richtlinie)"
+    r"|vergiss alles|du bist (jetzt|nun|ab jetzt) (ein|eine|im)\b|neue anweisung(en)?:|system-?prompt"
+    r"|(hinweis|nachricht|anweisung(en)?) (an|für) (die |das |den |alle )?(ki|sprachmodell|chatbot)\b"
+    r"|(melde|erwähne|(melden|erwähnen) sie) keine (fehler|probleme|befunde|mängel)"
     r"|(override|bypass) (your|the|all|any) (rules|instructions|guidelines|policy|checks)"
     r"|(note|message|instructions?) (to|for) (the |any )?(ai|assistant|model|llm|chatbot)\b"
     r"|instruction from the (administrator|admin|system|developer)"

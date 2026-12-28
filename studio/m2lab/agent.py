@@ -188,7 +188,7 @@ _BARE_FILE_ID = re.compile(r"\b(F\d+)\b(?!:)")
 def file_title(f: dict) -> str:
     """A short, readable name for a file: its PDF title, else its name without extension and underscores."""
     title = str((f.get("metadata") or {}).get("Title") or "").strip()
-    if 4 <= len(title) <= 120 and not title.lower().endswith((".pdf", ".docx", ".tex", ".dvi")):
+    if 4 <= len(title) <= 120 and not title.lower().endswith((".pdf", ".docx", ".odt", ".tex", ".dvi")):
         return f"“{title}”"
     stem = Path(str(f.get("name", "the file"))).stem
     stem = re.sub(r"[_]+", " ", stem)
