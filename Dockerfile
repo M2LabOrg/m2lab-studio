@@ -1,5 +1,5 @@
 # Pinned by digest so every build starts from the same base; Dependabot proposes updates.
-FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 
 LABEL org.opencontainers.image.source="https://github.com/M2LabOrg/m2lab-studio" \
       org.opencontainers.image.description="M2Lab Studio: drop files in, get cited extractions, reviews and forecasts back." \
