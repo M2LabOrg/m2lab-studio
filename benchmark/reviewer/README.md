@@ -47,6 +47,7 @@ had finished are still scored. Results are saved in
 | deepseek/deepseek-v4-pro-0813 | 7 of 8 | 5/5 | 2/3 | 11 | 0.389 | $0.82 | 84 min ¹ | 2026-12-18 |
 | deepseek/deepseek-v4.1-flash | 7 of 8 | 5/5 | 2/3 | 30 | 0.189 | $0.18 | 19 min | 2026-12-18 |
 | deepseek/deepseek-v4.1-flash | 8 of 8 | 5/5 | 3/3 | 90 ² | 0.082 | $0.29 | 4 min | 2027-01-02 |
+| deepseek/deepseek-v4.1-flash | 8 of 8 | 5/5 | 3/3 | 69 ³ | 0.104 | $0.28 | 3 min | 2027-01-02 |
 
 Each model row is one run on one day through OpenRouter. Costs and times vary by model, provider and load.
 
@@ -55,6 +56,9 @@ almost all of it waiting on the model.
 
 ² Studio folds 55 of them under "Also noticed", which leaves 35 in the main list. None of the ten cases fell back to
 rules only. The raw file of this run is not in `results/`.
+
+³ The same day, with the "Missing details" card: 37 are folded under "Also noticed", and the 32 in the main list take
+14 rows. None fell back. The raw file is not in `results/` either.
 
 What the two model runs of 18 December show:
 
@@ -66,10 +70,12 @@ What the two model runs of 18 December show:
 - V4.1 Flash costs about a fifth as much but raised almost three times as many false alarms, including 5 on
   the clean bracket. V4 Pro stayed quiet on the clean bracket but not on the clean pump.
 
-What the run of 2 January shows:
+What the two runs of 2 January show:
 
-- V4.1 Flash found every planted mistake, including the shaft material, but did not raise fewer false alarms. The main
-  list is about as long as in December.
+- V4.1 Flash found every planted mistake both times, including the shaft material, but did not raise fewer false alarms
+  than in December: 90, then 69 with the same model and files, so runs differ a lot by chance.
+- The "Missing details" card does not change what the model writes, only the room it takes: 32 remarks in 14 rows in the
+  second run, and the 35 of the first run would take 16. Every planted contradiction kept its own row.
 - The December run probably looked quieter than it was: in four of its ten cases the model raised nothing beyond the
   rules and cost very little, as if it had stopped early. That run did not record whether a case fell back.
 - Many of the extra points are fair remarks about the sample files (no material in the parts list, galvanising not
