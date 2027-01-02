@@ -148,7 +148,7 @@ across files, which is the agent's job: the two models below found 2 and 3 of th
 | DeepSeek V4.1 Flash | 8 of 8 | 5/5 | 3/3 | 69, in 14 rows of the main list | $0.28 | 3 min, ten cases at once |
 
 <sub>One run each for all ten cases through OpenRouter, so expect other runs to differ: V4.1 Flash on 2 January 2027, the
-others on 18 December 2026. Another V4.1 Flash run that day gave 90. Studio folds smaller points under "Also noticed"
+others on 18 December 2026. Another V4.1 Flash run on 2 January 2027 gave 90. Studio folds smaller points under "Also noticed"
 and shows remarks about missing details as one card, which is why 69 take only 14 rows. A false alarm is any critical,
 major or minor finding that is not one of the planted mistakes. Many are fair engineering points, some are repeats and
 a few are misreadings. V4 Pro missed a shaft material that breaks the specification.
