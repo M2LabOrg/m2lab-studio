@@ -35,6 +35,7 @@ from pydantic import BaseModel, Field
 
 from . import personal
 from . import policy as pol
+from .gaps import is_gap
 from .repeats import SEVERITY_RANK, find_repeat
 from .rules import DOC_TYPES, SEVERITIES, SKILL_FOR_TYPE
 from .settings import Settings
@@ -389,6 +390,7 @@ def build_tools(ctx: JobContext) -> list[StructuredTool]:
         h = ctx.humanize
         new = {"severity": severity, "category": category, "title": h(title.strip()), "detail": h(detail.strip()),
                "evidence": evidence_ids, "recommendation": h(recommendation.strip()), "origin": "agent"}
+        new["gap"] = is_gap(new)
         with ctx.findings_lock:
             old = find_repeat(new, [x for x in ctx.findings if x.get("id") != different_from])
             if old:

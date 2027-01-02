@@ -490,6 +490,14 @@ main.is-studio { max-width: none; padding: 0; }
 .st-issue.on { border-color: var(--accent-mark); box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 22%, transparent); }
 .st-idetail { color: var(--ink-2); font-size: 13px; }
 .st-ifix { color: var(--muted); font-size: 12.5px; }
+.st-gaps > details { border: 1px solid var(--line); border-radius: 12px; }
+.st-gaps > details > summary { cursor: pointer; padding: 10px 12px; font-size: 14px; list-style-position: inside; }
+.st-gaps summary .sev { margin-right: 6px; }
+.st-gaps summary strong { color: var(--ink); }
+.st-gaps summary .muted { margin-left: 4px; font-size: 13px; white-space: nowrap; }
+.st-gaplist { display: grid; gap: 7px; line-height: 1.35; margin-top: 6px; color: var(--ink-2); font-size: 13px; }
+.st-gaps > details[open] .st-gaplist { display: none; }
+.st-gaps > details > .st-issues { padding: 0 8px 8px; }
 .st-also summary { cursor: pointer; padding: 8px 4px; font-size: 13.5px; font-weight: 600; color: var(--ink-2); }
 .st-also summary .muted { font-weight: 400; margin-left: 4px; }
 .st-also details[open] > summary { margin-bottom: 4px; }

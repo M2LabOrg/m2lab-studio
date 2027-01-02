@@ -58,10 +58,20 @@ def score_case(case: dict, findings: list[dict]) -> dict:
 
 def judged(case: dict, findings: list[dict]) -> list[dict]:
     """Every finding with its severity and where Studio shows it, so a later change can be compared with this run."""
+    from m2lab.gaps import is_gap
     from m2lab.repeats import is_aside
 
     return [{"severity": f.get("severity"), "title": f.get("title"), "detail": f.get("detail"), "origin": f.get("origin"),
-             "also_noticed": is_aside(f), "planted": [e["id"] for e in case["expected"] if matches(e, f)]} for f in findings]
+             "category": f.get("category"), "gap": is_gap(f), "also_noticed": is_aside(f),
+             "planted": [e["id"] for e in case["expected"] if matches(e, f)]} for f in findings]
+
+
+def rows_to_read(rows: list[dict]) -> int:
+    """How many lines the false alarms take in the main list, where "Missing details" counts as one."""
+    from m2lab.gaps import together
+
+    return sum(len(together([f for f in r.get("findings", [])
+                             if f["severity"] in COUNTED and not f["also_noticed"] and not f["planted"]])) for r in rows)
 
 
 def folded(rows: list[dict]) -> int:
@@ -179,23 +189,27 @@ def run_model(model: str | None, only: list[str] | None = None, keep: Path | Non
         done = threading.Event()
         if max_usd is not None:
             threading.Thread(target=_stop_at, args=(max_usd, work / "runs", pool, done), daemon=True).start()
-        rows, cost = [], 0.0
+        rows, cost, unfinished = [], 0.0, []
         for (case, _), fut in zip(built, futs):
             try:
                 row, c = fut.result()
             except BrokenProcessPool:
-                raise SystemExit("The run stopped before it finished, so there is no score.") from None
+                unfinished.append(case["id"])
+                continue
             rows.append(row)
             cost += c
             print(f"  {case['id']:<22} found {len(row['found'])}/{len(case['expected'])}"
                   f"  false alarms {len(row['false_alarms'])}  ({row['status']}, {row['mode'] or '-'}, {row['seconds']} s)", flush=True)
         done.set()
-    summary = summarise(rows, [c for c, _ in built])
+    if unfinished:
+        print(f"  Not finished, and left out of the score: {', '.join(unfinished)}", flush=True)
+        cost = sum(spent(a) for a in (work / "runs").glob("*/outbox/.state/llm-audit.jsonl"))
+    summary = summarise(rows, [c for c, _ in built if c["id"] not in unfinished])
     label = model if not model or mode == "single" else f"{model} ({mode})"
     return {"model": label or "rules only (no AI)", "agent_mode": mode if model else None, "date": time.strftime("%Y-%m-%d"), "seconds": round(time.time() - t0),
             "case_seconds": sum(r["seconds"] for r in rows), "parallel": workers,
-            "cost_usd": round(cost, 4), **summary, "false_alarms_folded": folded(rows),
-            "fell_back": sum(1 for r in rows if model and r.get("mode") != "agent"), "cases": rows}
+            "cost_usd": round(cost, 4), **summary, "false_alarms_folded": folded(rows), "false_alarm_rows": rows_to_read(rows),
+            "unfinished": unfinished, "fell_back": sum(1 for r in rows if model and r.get("mode") != "agent"), "cases": rows}
 
 
 def _duration(seconds: int) -> str:
@@ -234,7 +248,7 @@ def main(argv=None) -> int:
         out.mkdir(parents=True, exist_ok=True)
         name = re.sub(r"[^A-Za-z0-9.-]+", "_", r["model"]).strip("_")
         (out / f"{r['date']}_{name}.json").write_text(json.dumps(r, indent=2))
-        print(f"  => found {r['found']} of {r['planted']}, {r['false_alarms']} false alarm(s) ({r['false_alarms_folded']} of them folded away), ${r['cost_usd']:.2f}, {r['seconds']} s, "
+        print(f"  => found {r['found']} of {r['planted']}, {r['false_alarms']} false alarm(s) ({r['false_alarms_folded']} of them folded away, the rest in {r['false_alarm_rows']} rows), ${r['cost_usd']:.2f}, {r['seconds']} s, "
               f"{r.get('fell_back', 0)} case(s) fell back to rules only")
     if args.markdown:
         print("\n" + markdown(results))

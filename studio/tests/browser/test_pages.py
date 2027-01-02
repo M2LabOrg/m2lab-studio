@@ -84,6 +84,33 @@ def test_approve_a_sample_file(open_page, studio, width):
     assert page.request.get(f"{studio.url}/api/studio/jobs/{job}/files/report.md").ok
 
 
+@pytest.mark.parametrize("width", WIDTHS.values(), ids=WIDTHS.keys())
+def test_missing_details_are_one_card(open_page, studio, width):
+    job = studio.job("AC-1042")["id"]
+    page = open_page(f"job/{job}", width)
+    remarks = [{"id": f"A{i}", "severity": "major", "origin": "agent", "category": "missing_information", "title": t,
+                "detail": "Why it matters.", "evidence": [], "recommendation": "", "gap": gap}
+               for i, (t, gap) in enumerate([("Plate height is not dimensioned", True), ("The bore will close up", False),
+                                             ("Parts list omits the material", True)], 1)]
+
+    def add(route):
+        r = route.fetch()
+        body = r.json()
+        body["result"]["findings"] = remarks + body["result"]["findings"]
+        route.fulfill(response=r, json=body)
+
+    page.route(f"**/api/studio/jobs/{job}", add)
+    page.reload()
+    group = page.locator(".st-gaps")
+    group.locator("summary", has_text="2 remarks").wait_for()
+    assert group.locator(".st-gaplist span:visible").all_inner_texts() == [remarks[0]["title"], remarks[2]["title"]]
+    check(page, f"missing details at {width} px")
+    group.locator("summary").click()
+    group.locator("[data-verdict=dismiss]").first.click()  # one remark at a time, and the group stays open
+    assert group.locator(".st-icard.is-dismiss").count() == 1 and group.locator(".st-icard:visible").count() == 2
+    check(page, f"missing details, open, at {width} px")
+
+
 def test_the_checks_notice_a_broken_page(open_page):
     """The checks above are only worth having if they fail when something is wrong."""
     page = open_page("inbox", 390)

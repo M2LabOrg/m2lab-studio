@@ -39,6 +39,7 @@ def test_findings_are_saved_with_their_severity_and_place():
         {"severity": "info", "title": "A note", "origin": "agent"}])
     assert [(f["also_noticed"], f["planted"]) for f in got] == [(False, ["rev"]), (False, []), (True, []), (True, [])]
     assert run.folded([{"findings": got}]) == 1  # info is never counted
+    assert run.rows_to_read([{"findings": got + [{**got[1], "title": "No material"}]}]) == 1  # two remarks, one row
 
 
 def test_a_run_over_its_limit_is_stopped(tmp_path):
