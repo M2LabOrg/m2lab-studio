@@ -35,7 +35,8 @@ OPENROUTER_API_KEY=sk-or-... python benchmark/reviewer/run.py \
 The ten cases run side by side, each in its own process (`--jobs 1` runs them one by one). Almost all of a model
 run is waiting on the model, so this brings the time down to about that of the slowest case. A model run costs from
 about $0.20 to $1 with your key, depending on the model, and follows your `m2lab-policy.yaml` if `M2LAB_POLICY`
-points to it. Results are saved in [`results/`](results/) as JSON; `--markdown` prints the table for the README.
+points to it. Add `--max-usd 0.30` to stop a run that costs more than that. Results are saved in
+[`results/`](results/) as JSON, with the severity of every finding and whether Studio shows it under "Also noticed"; `--markdown` prints the table for the README.
 
 ## Results
 
@@ -44,12 +45,17 @@ points to it. Results are saved in [`results/`](results/) as JSON; `--markdown` 
 | rules only (no AI) | 5 of 8 | 5/5 | 0/3 | 0 | 1.0 | $0.00 | 25 s | 2026-12-18 |
 | deepseek/deepseek-v4-pro-0813 | 7 of 8 | 5/5 | 2/3 | 11 | 0.389 | $0.82 | 84 min ¹ | 2026-12-18 |
 | deepseek/deepseek-v4.1-flash | 7 of 8 | 5/5 | 2/3 | 30 | 0.189 | $0.18 | 19 min | 2026-12-18 |
+| deepseek/deepseek-v4.1-flash | 8 of 8 | 5/5 | 3/3 | 90 ² | 0.082 | $0.29 | 4 min | 2027-01-02 |
 
 Each model row is one run on one day through OpenRouter. Costs and times vary by model, provider and load.
+
 ¹ Run with the cases one after another, before they ran side by side; each case took 1.5 to 14 minutes,
 almost all of it waiting on the model.
 
-What the two model runs show:
+² Studio folds 55 of them under "Also noticed", which leaves 35 in the main list. None of the ten cases fell back to
+rules only. The raw file of this run is not in `results/`.
+
+What the two model runs of 18 December show:
 
 - Both found every rule mistake and 2 of the 3 judgement mistakes. Both missed the shaft material that breaks
   the specification.
@@ -58,6 +64,15 @@ What the two model runs show:
   other words, and a few are misreadings (V4 Pro read the bolt callout M8x30 as a thread pitch of 30).
 - V4.1 Flash costs about a fifth as much but raised almost three times as many false alarms, including 5 on
   the clean bracket. V4 Pro stayed quiet on the clean bracket but not on the clean pump.
+
+What the run of 2 January shows:
+
+- V4.1 Flash found every planted mistake, including the shaft material, but did not raise fewer false alarms. The main
+  list is about as long as in December.
+- The December run probably looked quieter than it was: in four of its ten cases the model raised nothing beyond the
+  rules and cost very little, as if it had stopped early. That run did not record whether a case fell back.
+- Many of the extra points are fair remarks about the sample files (no material in the parts list, galvanising not
+  repeated on the drawing, no certificate named), and the same few come back in most cases.
 
 ## What it has found so far
 
