@@ -30,6 +30,34 @@ def test_scoring_counts_found_missed_and_false_alarms():
     assert "| x | 1 of 2 |" in table and "| $0.82 | 84 min | 0 of 0 | d |" in table and "| 25 s |" in table
 
 
+def test_findings_are_saved_with_their_severity_and_place():
+    case = {"id": "c", "expected": [{"id": "rev", "kind": "rule", "match": ["revision"]}]}
+    got = run.judged(case, [
+        {"severity": "major", "title": "Wrong revision", "origin": "rule"},
+        {"severity": "major", "title": "Thread depth missing", "origin": "agent"},
+        {"severity": "minor", "title": "Scale missing", "origin": "agent"},
+        {"severity": "info", "title": "A note", "origin": "agent"}])
+    assert [(f["also_noticed"], f["planted"]) for f in got] == [(False, ["rev"]), (False, []), (True, []), (True, [])]
+    assert run.folded([{"findings": got}]) == 1  # info is never counted
+
+
+def test_a_run_over_its_limit_is_stopped(tmp_path):
+    import threading
+    from types import SimpleNamespace
+
+    log = tmp_path / "a" / "outbox" / ".state" / "llm-audit.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text('{"cost_usd": 0.2}\nnot json\n{"cost_usd": 0.2}\n')
+    stopped = []
+    pool = SimpleNamespace(_processes={1: SimpleNamespace(terminate=lambda: stopped.append(1))})
+    done = threading.Event()
+    threading.Timer(1.5, done.set).start()
+    run._stop_at(0.5, tmp_path, pool, done)
+    assert not stopped
+    run._stop_at(0.3, tmp_path, pool, threading.Event())
+    assert stopped == [1]
+
+
 def test_every_case_builds_and_ids_are_unique(tmp_path):
     built = cases.build(tmp_path)
     assert len({c["id"] for c, _ in built}) == len(cases.CASES)

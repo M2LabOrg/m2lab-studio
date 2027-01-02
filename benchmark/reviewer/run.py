@@ -56,6 +56,20 @@ def score_case(case: dict, findings: list[dict]) -> dict:
     return {"case": case["id"], "found": found, "missed": missed, "false_alarms": false_alarms}
 
 
+def judged(case: dict, findings: list[dict]) -> list[dict]:
+    """Every finding with its severity and where Studio shows it, so a later change can be compared with this run."""
+    from m2lab.repeats import is_aside
+
+    return [{"severity": f.get("severity"), "title": f.get("title"), "detail": f.get("detail"), "origin": f.get("origin"),
+             "also_noticed": is_aside(f), "planted": [e["id"] for e in case["expected"] if matches(e, f)]} for f in findings]
+
+
+def folded(rows: list[dict]) -> int:
+    """How many of the false alarms sit under "Also noticed" instead of with the main issues."""
+    return sum(1 for r in rows for f in r.get("findings", [])
+               if f["severity"] in COUNTED and f["also_noticed"] and not f["planted"])
+
+
 def summarise(rows: list[dict], cases: list[dict]) -> dict:
     kinds = {e["id"]: e["kind"] for c in cases for e in c["expected"]}
     planted = sum(len(c["expected"]) for c in cases)
@@ -112,24 +126,42 @@ def _run_case(model: str | None, case_id: str, folder: str, cw: str, policy: str
     # "agent" means the model finished the review; "degraded" means it did not answer and the job fell back to rules
     row["mode"] = res.get("mode") or job.get("mode") or ""
     row["seconds"] = round(time.time() - t0)
+    row["findings"] = judged(case, findings)
+    cost = spent(s.state_dir / "llm-audit.jsonl")
+    row["cost_usd"] = round(cost, 4)
+    return row, cost
+
+
+def spent(audit: Path) -> float:
     cost = 0.0
-    audit = s.state_dir / "llm-audit.jsonl"
     if audit.exists():
         for line in audit.read_text().splitlines():
             try:
                 cost += float(json.loads(line).get("cost_usd") or 0)
             except (ValueError, json.JSONDecodeError):
                 pass
-    row["cost_usd"] = round(cost, 4)
-    return row, cost
+    return cost
+
+
+def _stop_at(limit: float, runs: Path, pool, done) -> None:
+    """Stop every case as soon as the calls so far cost more than ``limit``. Calls already on their way still count."""
+    while not done.wait(1):
+        cost = sum(spent(a) for a in runs.glob("*/outbox/.state/llm-audit.jsonl"))
+        if cost > limit:
+            print(f"  Stopped: ${cost:.2f} spent, over the limit of ${limit:.2f}. What was done is in {runs}", flush=True)
+            for p in list((getattr(pool, "_processes", None) or {}).values()):
+                p.terminate()
+            return
 
 
 def run_model(model: str | None, only: list[str] | None = None, keep: Path | None = None, jobs: int = 0,
-              mode: str = "single") -> dict:
+              mode: str = "single", max_usd: float | None = None) -> dict:
     """Run every case for one model. Cases run side by side (``jobs`` at a time, default all of them):
     a model run is almost all waiting on the model, so this cuts the wall-clock time to about the slowest case."""
     import multiprocessing as mp
+    import threading
     from concurrent.futures import ProcessPoolExecutor
+    from concurrent.futures.process import BrokenProcessPool
 
     import cases as bench
 
@@ -144,18 +176,25 @@ def run_model(model: str | None, only: list[str] | None = None, keep: Path | Non
     with ProcessPoolExecutor(max_workers=workers, mp_context=mp.get_context("spawn")) as pool:
         futs = [pool.submit(_run_case, model, case["id"], str(folder), str(work / "runs" / case["id"]), policy, mode)
                 for case, folder in built]
+        done = threading.Event()
+        if max_usd is not None:
+            threading.Thread(target=_stop_at, args=(max_usd, work / "runs", pool, done), daemon=True).start()
         rows, cost = [], 0.0
         for (case, _), fut in zip(built, futs):
-            row, c = fut.result()
+            try:
+                row, c = fut.result()
+            except BrokenProcessPool:
+                raise SystemExit("The run stopped before it finished, so there is no score.") from None
             rows.append(row)
             cost += c
             print(f"  {case['id']:<22} found {len(row['found'])}/{len(case['expected'])}"
                   f"  false alarms {len(row['false_alarms'])}  ({row['status']}, {row['mode'] or '-'}, {row['seconds']} s)", flush=True)
+        done.set()
     summary = summarise(rows, [c for c, _ in built])
     label = model if not model or mode == "single" else f"{model} ({mode})"
     return {"model": label or "rules only (no AI)", "agent_mode": mode if model else None, "date": time.strftime("%Y-%m-%d"), "seconds": round(time.time() - t0),
             "case_seconds": sum(r["seconds"] for r in rows), "parallel": workers,
-            "cost_usd": round(cost, 4), **summary,
+            "cost_usd": round(cost, 4), **summary, "false_alarms_folded": folded(rows),
             "fell_back": sum(1 for r in rows if model and r.get("mode") != "agent"), "cases": rows}
 
 
@@ -183,18 +222,19 @@ def main(argv=None) -> int:
     ap.add_argument("--jobs", type=int, default=0, help="Cases to run at once (default: all of them; 1 runs them one by one)")
     ap.add_argument("--mode", choices=("single", "parallel", "swarm"), default="single",
                     help="How the agents split the review: one Deep Agent (default), its subagents all at once, or a swarm")
+    ap.add_argument("--max-usd", type=float, help="Stop the run when its calls have cost more than this")
     ap.add_argument("--markdown", action="store_true", help="Print a markdown table for the README")
     args = ap.parse_args(argv)
     results = []
     for model in args.model or [None]:
         print(f"\n{model or 'Rules only (no AI)'}" + (f" ({args.mode})" if model and args.mode != "single" else ""))
-        r = run_model(model, args.case, jobs=args.jobs, mode=args.mode)
+        r = run_model(model, args.case, jobs=args.jobs, mode=args.mode, max_usd=args.max_usd)
         results.append(r)
         out = Path(args.out)
         out.mkdir(parents=True, exist_ok=True)
         name = re.sub(r"[^A-Za-z0-9.-]+", "_", r["model"]).strip("_")
         (out / f"{r['date']}_{name}.json").write_text(json.dumps(r, indent=2))
-        print(f"  => found {r['found']} of {r['planted']}, {r['false_alarms']} false alarm(s), ${r['cost_usd']:.2f}, {r['seconds']} s, "
+        print(f"  => found {r['found']} of {r['planted']}, {r['false_alarms']} false alarm(s) ({r['false_alarms_folded']} of them folded away), ${r['cost_usd']:.2f}, {r['seconds']} s, "
               f"{r.get('fell_back', 0)} case(s) fell back to rules only")
     if args.markdown:
         print("\n" + markdown(results))
