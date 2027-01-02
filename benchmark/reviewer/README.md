@@ -35,7 +35,8 @@ OPENROUTER_API_KEY=sk-or-... python benchmark/reviewer/run.py \
 The ten cases run side by side, each in its own process (`--jobs 1` runs them one by one). Almost all of a model
 run is waiting on the model, so this brings the time down to about that of the slowest case. A model run costs from
 about $0.20 to $1 with your key, depending on the model, and follows your `m2lab-policy.yaml` if `M2LAB_POLICY`
-points to it. Add `--max-usd 0.30` to stop a run that costs more than that. Results are saved in
+points to it. Add `--max-usd 0.30` to stop a run that costs more than that; the cases that
+had finished are still scored. Results are saved in
 [`results/`](results/) as JSON, with the severity of every finding and whether Studio shows it under "Also noticed"; `--markdown` prints the table for the README.
 
 ## Results

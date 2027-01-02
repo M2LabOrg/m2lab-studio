@@ -1601,8 +1601,23 @@
   function fileFindings(js, fid) {
     const all = (js.data.result && js.data.result.findings) || [];
     const many = ((js.data.job.review || {}).files || []).length > 1;
-    return all.filter((x) => !many || (x.evidence || []).some((e) => e.startsWith(fid + ":")) || !(x.evidence || []).length)
+    const list = all.filter((x) => !many || (x.evidence || []).some((e) => e.startsWith(fid + ":")) || !(x.evidence || []).length)
       .sort((a, b) => isAside(a) - isAside(b) || (SEV_ORDER[shownIssue(a).severity] ?? 9) - (SEV_ORDER[shownIssue(b).severity] ?? 9));
+    // remarks that something is missing sit together, where the first of them was
+    const gaps = list.filter(isGap);
+    return list.flatMap((x) => (x === gaps[0] ? gaps : isGap(x) ? [] : [x]));
+  }
+  /* remarks that something is not there are shown as one group (the same rule as in_group in gaps.py, for the report) */
+  const isGap = (x) => !!x.gap && x.origin === "agent" && x.severity === "major" && !x.user_edit;
+  // two or more of them become one card that still names each one
+  function gapCards(js, items, cards) {
+    const at = items.findIndex(isGap), n = items.filter(isGap).length;
+    if (n < 2) return cards;
+    const group = `<li class="st-gaps"><details${js.gapsOpen ? " open" : ""}>
+      <summary><span class="sev major">major</span><strong>Missing details</strong> <span class="muted">${n} remarks</span>
+        <span class="st-gaplist">${items.slice(at, at + n).map((x) => `<span>${h(x.title)}</span>`).join("")}</span></summary>
+      <ol class="st-issues">${cards.slice(at, at + n).join("")}</ol></details></li>`;
+    return [...cards.slice(0, at), group, ...cards.slice(at + n)];
   }
   /* smaller points go under "Also noticed" (the same rule as is_aside in repeats.py, which the report uses) */
   function isAside(x0) {
@@ -1612,14 +1627,15 @@
   // the main issues, then the smaller ones folded away; when there are only smaller ones, they are simply the list
   function issueCards(js, items, cards) {
     const n = items.filter((x) => !isAside(x)).length;
-    if (!n || n === items.length) return cards.join("");
-    return `${cards.slice(0, n).join("")}<li class="st-also"><details${js.asideOpen ? " open" : ""}>
+    if (!n || n === items.length) return gapCards(js, items, cards).join("");
+    return `${gapCards(js, items.slice(0, n), cards.slice(0, n)).join("")}<li class="st-also"><details${js.asideOpen ? " open" : ""}>
       <summary>Also noticed <span class="muted">${items.length - n} smaller point${items.length - n > 1 ? "s" : ""}</span></summary>
       <ol class="st-issues">${cards.slice(n).join("")}</ol></details></li>`;
   }
   const mainCount = (items) => items.filter((x) => !isAside(x)).length || items.length;
   function bindAside(js, root) {
     $(".st-also > details", root)?.addEventListener("toggle", (e) => { js.asideOpen = e.target.open; });
+    $(".st-gaps > details", root)?.addEventListener("toggle", (e) => { js.gapsOpen = e.target.open; });
   }
   // an issue as you see it: your edit, where you made one, over the agent's wording
   function shownIssue(x) {
@@ -2735,7 +2751,7 @@
     js.seenIssues.add(`${viewerFile(js)?.file_id}:${js.issueIdx}`);
     $$(".st-icard").forEach((b) => b.classList.toggle("on", +b.dataset.icard === js.issueIdx));
     const fold = $(`.st-icard[data-icard="${js.issueIdx}"]`)?.closest("details");
-    if (fold) { fold.open = true; js.asideOpen = true; }
+    if (fold) { fold.open = true; js[fold.closest(".st-gaps") ? "gapsOpen" : "asideOpen"] = true; }
     $(`.st-icard[data-icard="${js.issueIdx}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     const f = viewerFile(js);
     const ev = (x.evidence || []).find((e) => (f.boxes || {})[e]) || (x.evidence || [])[0];

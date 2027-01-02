@@ -6,6 +6,7 @@ import json
 import re
 from pathlib import Path
 
+from . import gaps
 from .repeats import is_aside
 from .rules import DOC_TYPES
 
@@ -113,6 +114,27 @@ def _cite(ids: list[str], evidence_index: dict) -> str:
     return ", ".join(parts)
 
 
+def _finding_lines(x: dict, job: dict, ev: dict, level: str) -> list[str]:
+    L: list[str] = []
+    L.append(f"{level} {SEV_ICON.get(x['severity'], '')} {x['title']}")
+    L.append("")
+    L.append(f"**{x['severity'].title()}** · {x['category'].replace('_', ' ')} · found by {x['origin']}")
+    L.append("")
+    if x.get("detail"):
+        L += [x["detail"], ""]
+    if x.get("recommendation"):
+        L += [f"**Recommendation:** {x['recommendation']}", ""]
+    L += [f"Evidence: {_cite(x['evidence'], ev)}", ""]
+    if x.get("user_edit"):
+        orig = next((y for y in job["findings"] if y.get("id") == x.get("id")), x)
+        L += [f"*Edited by you. The agent said: {orig['title']} ({orig['severity']}).*", ""]
+    if x.get("review"):
+        rv = x["review"]
+        L += [f"**Reviewer:** {'agreed' if rv.get('verdict') == 'agree' else 'dismissed'}"
+              + (f" — {rv['reason']}" if rv.get("reason") else ""), ""]
+    return L
+
+
 def write_report(job: dict, path: Path) -> str:
     files = job["files"]
     ev = {}
@@ -146,25 +168,13 @@ def write_report(job: dict, path: Path) -> str:
         L.append("No issues found.")
     ordered = sorted(findings, key=lambda x: (is_aside(x), SEV_ORDER.get(x["severity"], 9)))
     first_aside = next((x for x in ordered if is_aside(x)), None) if any(not is_aside(x) for x in ordered) else None
-    for x in ordered:
-        if x is first_aside:
+    for row in gaps.together(ordered):
+        if row[0] is first_aside:
             L += ["## Also noticed", "", "*Smaller points that are unlikely to stop the work.*", ""]
-        L.append(f"### {SEV_ICON.get(x['severity'], '')} {x['title']}")
-        L.append("")
-        L.append(f"**{x['severity'].title()}** · {x['category'].replace('_', ' ')} · found by {x['origin']}")
-        L.append("")
-        if x.get("detail"):
-            L += [x["detail"], ""]
-        if x.get("recommendation"):
-            L += [f"**Recommendation:** {x['recommendation']}", ""]
-        L += [f"Evidence: {_cite(x['evidence'], ev)}", ""]
-        if x.get("user_edit"):
-            orig = next((y for y in job["findings"] if y.get("id") == x.get("id")), x)
-            L += [f"*Edited by you. The agent said: {orig['title']} ({orig['severity']}).*", ""]
-        if x.get("review"):
-            rv = x["review"]
-            L += [f"**Reviewer:** {'agreed' if rv.get('verdict') == 'agree' else 'dismissed'}"
-                  + (f" — {rv['reason']}" if rv.get("reason") else ""), ""]
+        if len(row) > 1:
+            L += [f"### {SEV_ICON.get(row[0]['severity'], '')} {gaps.HEADING} ({len(row)})", ""]
+        for x in row:
+            L += _finding_lines(x, job, ev, "####" if len(row) > 1 else "###")
     if job.get("forecasts"):
         from .forecast.report import _text
 
